@@ -900,4 +900,10 @@ Tilillesi käytetyt jaot yhteensä: %3$,d/%4$,d</string>
     <string name="sensor_measurements_outdated">Mittaustiedot saattavat olla vanhentuneita.</string>
     <string name="registered_fcm_tokens">Rekisteröidyt FCM-tunnukset</string>
     <string name="device_time_set_manually">Laitteesi päivämäärä ja aika on asetettu manuaalisesti. Ota automaattinen päivämäärä ja aika käyttöön järjestelmäasetuksissa.</string>
+    <string name="week">viikko</string>
+    <string name="weeks">viikkoa</string>
+    <string name="month">kuukausi</string>
+    <string name="months">kuukautta</string>
+    <string name="year">vuosi</string>
+    <string name="years">vuotta</string>
 </resources>

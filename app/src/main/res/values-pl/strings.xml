@@ -903,4 +903,10 @@
     <string name="sensor_measurements_outdated">Pomiary mogą być nieaktualne.</string>
     <string name="registered_fcm_tokens">Zarejestrowane tokeny FCM</string>
     <string name="device_time_set_manually">Data i godzina na urządzeniu są ustawione ręcznie. Włącz automatyczne ustawianie daty i godziny w ustawieniach systemowych.</string>
+    <string name="week">Tydzień</string>
+    <string name="weeks">Tygodnie</string>
+    <string name="month">Miesiąc</string>
+    <string name="months">Miesiące</string>
+    <string name="year">Rok</string>
+    <string name="years">Lata</string>
 </resources>

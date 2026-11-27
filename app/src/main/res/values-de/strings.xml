@@ -911,4 +911,10 @@ Wenn die Beanspruchung nicht erfolgreich war oder NFC auf Ihrem Gerät nicht ver
     <string name="sensor_measurements_outdated">Die Messwerte sind möglicherweise veraltet.</string>
     <string name="registered_fcm_tokens">Registrierte FCM-Token</string>
     <string name="device_time_set_manually">Datum und Uhrzeit Ihres Geräts sind manuell eingestellt. Aktivieren Sie in den Systemeinstellungen die automatische Einstellung von Datum und Uhrzeit.</string>
+    <string name="week">Woche</string>
+    <string name="weeks">Wochen</string>
+    <string name="month">Monat</string>
+    <string name="months">Monate</string>
+    <string name="year">Jahr</string>
+    <string name="years">Jahre</string>
 </resources>
