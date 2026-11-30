@@ -20,12 +20,14 @@ import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Alignment.Companion.CenterEnd
 import androidx.compose.ui.Alignment.Companion.CenterVertically
 import androidx.compose.ui.Alignment.Companion.Top
 import androidx.compose.ui.Alignment.Companion.TopEnd
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -36,6 +38,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -573,7 +576,44 @@ fun DashboardItems(
     refreshing: Boolean,
     onShowStaleToast: () -> Unit,
 ) {
-    val itemHeight = 160.dp * LocalDensity.current.fontScale
+    val gridState = dragDropListState.getLazyListState()
+    val density = LocalDensity.current
+    val sensorCard: @Composable (Int, RuuviTag, Boolean, Boolean, Modifier) -> Unit =
+        { index, sensor, draggedPreview, interactionEnabled, cardModifier ->
+            when (dashboardType) {
+                DashboardType.SIMPLE_VIEW ->
+                    DashboardItemSimple(
+                        lazyGridState = gridState,
+                        itemIndex = index,
+                        sensor = sensor,
+                        userEmail = userEmail,
+                        setName = setName,
+                        displacementOffset = null,
+                        itemIsDragged = draggedPreview,
+                        interactionEnabled = interactionEnabled,
+                        isStale = sensor.id in staleSensorIds,
+                        moveItem = onMove,
+                        onShowStaleToast = onShowStaleToast,
+                        modifier = cardModifier,
+                    )
+                DashboardType.IMAGE_VIEW ->
+                    DashboardItem(
+                        lazyGridState = gridState,
+                        itemIndex = index,
+                        sensor = sensor,
+                        userEmail = userEmail,
+                        displacementOffset = null,
+                        itemIsDragged = draggedPreview,
+                        interactionEnabled = interactionEnabled,
+                        isStale = sensor.id in staleSensorIds,
+                        setName = setName,
+                        moveItem = onMove,
+                        getDefaultImageResource = getDefaultImageResource,
+                        onShowStaleToast = onShowStaleToast,
+                        modifier = cardModifier,
+                    )
+            }
+        }
 
     val pullRefreshState = rememberPullRefreshState(
         refreshing = refreshing,
@@ -587,7 +627,10 @@ fun DashboardItems(
 
     val pullToRefreshModifier = Modifier.pullRefresh(pullRefreshState)
 
-    Box(modifier = pullToRefreshModifier) {
+    Box(
+        modifier = pullToRefreshModifier.clipToBounds(),
+        contentAlignment = AbsoluteAlignment.TopLeft,
+    ) {
         LazyVerticalStaggeredGrid(
             modifier = Modifier
                 .bottomFadingEdge(
@@ -604,53 +647,50 @@ fun DashboardItems(
             ),
             verticalItemSpacing = RuuviStationTheme.dimensions.medium,
             horizontalArrangement = Arrangement.spacedBy(RuuviStationTheme.dimensions.medium),
-            state = dragDropListState.getLazyListState()
+            state = gridState,
         ) {
             itemsIndexed(
                 items = items,
                 key = { index, sensor -> dragDropListState.itemKey(index, sensor.id) },
+                contentType = { _, _ -> dashboardType },
             ) { index, sensor ->
-                // Matched by sensor, not by slot: the sensor list updates a frame after a move.
                 val itemIsDragged = dragDropListState.isDraggedItem(sensor.id)
-                // Places the dragged card under the finger and slides the other cards when a move
-                // reflows the grid; it replaces the displacement offset.
-                val placementModifier = Modifier.dragAndDropPlacement(
-                    state = dragDropListState,
-                    key = sensor.id,
-                )
-                when (dashboardType) {
-                    DashboardType.SIMPLE_VIEW ->
-                        DashboardItemSimple(
-                            lazyGridState = dragDropListState.getLazyListState(),
-                            itemIndex = index,
-                            sensor = sensor,
-                            userEmail = userEmail,
-                            setName = setName,
-                            displacementOffset = null,
-                            itemIsDragged = itemIsDragged,
-                            isStale = sensor.id in staleSensorIds,
-                            moveItem = onMove,
-                            onShowStaleToast = onShowStaleToast,
-                            modifier = placementModifier,
-                        )
-                    DashboardType.IMAGE_VIEW ->
-                        DashboardItem(
-                            lazyGridState = dragDropListState.getLazyListState(),
-                            itemIndex = index,
-                            sensor = sensor,
-                            userEmail = userEmail,
-                            displacementOffset = null,
-                            itemIsDragged = itemIsDragged,
-                            isStale = sensor.id in staleSensorIds,
-                            setName = setName,
-                            moveItem = onMove,
-                            getDefaultImageResource = getDefaultImageResource,
-                            onShowStaleToast = onShowStaleToast,
-                            modifier = placementModifier,
-                        )
-                }
+                val placementModifier = Modifier
+                    .dragAndDropPlacement(dragDropListState, sensor.id)
+                    .then(
+                        if (itemIsDragged) {
+                            Modifier.graphicsLayer { alpha = 0f }.clearAndSetSemantics { }
+                        } else {
+                            Modifier
+                        }
+                    )
+
+                sensorCard(index, sensor, false, !itemIsDragged, placementModifier)
             }
-            item(span = StaggeredGridItemSpan.FullLine) { Box(modifier = Modifier.navigationBarsPadding()) }
+            item(
+                key = DASHBOARD_BOTTOM_INSET_KEY,
+                contentType = DASHBOARD_BOTTOM_INSET_KEY,
+                span = StaggeredGridItemSpan.FullLine,
+            ) {
+                Box(modifier = Modifier.navigationBarsPadding())
+            }
+        }
+        // The grid can recycle the original slot while the finger is still in the viewport.
+        val draggedKey = dragDropListState.draggedKey
+        if (draggedKey != null) {
+            items.firstOrNull { it.id == draggedKey }?.let { sensor ->
+                val width = with(density) { dragDropListState.draggedItemWidth.toDp() }
+                sensorCard(
+                    dragDropListState.getCurrentIndexOfDraggedListItem(),
+                    sensor,
+                    true,
+                    false,
+                    Modifier
+                        .absoluteOffset { dragDropListState.draggedItemPosition() }
+                        .width(width)
+                        .wrapContentHeight(align = Alignment.Top, unbounded = true),
+                )
+            }
         }
         PullRefreshIndicator(
             refreshing = refreshing,

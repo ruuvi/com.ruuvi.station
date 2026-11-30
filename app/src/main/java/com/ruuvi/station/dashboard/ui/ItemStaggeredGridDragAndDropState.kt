@@ -24,7 +24,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.round
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -47,11 +46,13 @@ fun Modifier.dragGestureHandler(
             itemStaggeredGridDragAndDropState.onDragStart(offset)
                       },
         onDragEnd = {
+            overscrollJob.value?.cancel()
             itemStaggeredGridDragAndDropState.onDragInterrupted(false)
-                    },
+        },
         onDragCancel = {
+            overscrollJob.value?.cancel()
             itemStaggeredGridDragAndDropState.onDragInterrupted(true)
-                       },
+        },
     )
 }
 
@@ -110,7 +111,6 @@ class ItemStaggeredGridDragAndDropState(
     private var dragStartPoint by mutableStateOf(Offset.Zero)
     private var initiallyDraggedElement by mutableStateOf<LazyStaggeredGridItemInfo?>(null)
     private var currentIndexOfDraggedItem by mutableIntStateOf(-1)
-    private var overscrollJob by mutableStateOf<Job?>(null)
 
     var isDragInProgress by mutableStateOf(false)
         private set
@@ -129,15 +129,17 @@ class ItemStaggeredGridDragAndDropState(
         private set
     private var draggedOrigin: IntOffset? = null
 
+    val draggedItemWidth: Int
+        get() = initiallyDraggedElement?.size?.width ?: 0
+
+    fun draggedItemPosition(): IntOffset =
+        (draggedOrigin ?: IntOffset.Zero) + draggedDistance.round()
+
     // Retrieve the currently dragged element's info
     private val currentElement: LazyStaggeredGridItemInfo?
         get() = currentIndexOfDraggedItem.let { currentIndex ->
             lazyListState.getVisibleItemInfoFor(absoluteIndex = currentIndex)
         }
-
-    // Calculate the initial offsets of the dragged element
-    private val initialOffsets: IntOffset?
-        get() = initiallyDraggedElement?.let { it.offset }
 
     // Calculate the displacement of the dragged element
     val elementDisplacement: IntOffset?
@@ -149,59 +151,55 @@ class ItemStaggeredGridDragAndDropState(
 
     // Functions for handling drag gestures
     fun onDragStart(offset: Offset) {
-        isDragInProgress = true
+        val item = lazyListState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.key != DASHBOARD_BOTTOM_INSET_KEY && it.pointInside(offset) }
+            ?: return
+
         dragStartPoint = offset
-        lazyListState.layoutInfo.visibleItemsInfo
-            .firstOrNull { item -> offset.y.toInt() in item.offset.y..(item.offset.y + item.size.height)
-                    && offset.x.toInt() in item.offset.x..(item.offset.x + item.size.width)
-            }
-            ?.also {
-                currentIndexOfDraggedItem = it.index
-                initiallyDraggedElement = it
-                // Items still have their own keys here: the slot keys only apply after this.
-                draggedKey = it.key
-                draggedOrigin = placements[it.key]?.let { placement ->
-                    placement.position?.plus(placement.currentOffset())
-                }
-            }
+        currentIndexOfDraggedItem = item.index
+        initiallyDraggedElement = item
+        draggedOrigin = placements[item.key]?.let { placement ->
+            placement.position?.plus(placement.currentOffset())
+        } ?: item.offset
+        draggedKey = item.key
+        isDragInProgress = true
     }
 
     fun onDrag(offset: Offset) {
+        if (!isDragInProgress) return
         draggedDistance += offset
-        val initial = initialOffsets ?: return
-        val (startOffset, endOffset) = calculateOffsets(initial)
+        moveToHoveredItem()
+    }
 
+    private fun moveToHoveredItem() {
+        val initial = initiallyDraggedElement ?: return
         val fingerOffset = dragStartPoint + draggedDistance
-
         val hoveredElement = currentElement
+        val targetItem = lazyListState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+            item.index != currentIndexOfDraggedItem &&
+                item.key != DASHBOARD_BOTTOM_INSET_KEY &&
+                item.pointInside(fingerOffset)
+        } ?: return
+
         if (hoveredElement != null) {
-            val validItems = lazyListState.layoutInfo.visibleItemsInfo.filter { item ->
-                hoveredElement.index != item.index && item.pointInside(fingerOffset)
+            val startOffset = initial.offset + draggedDistance.round()
+            val endY = startOffset.y + initial.size.height
+            val acrossColumns = hoveredElement.offset.x != targetItem.offset.x
+            if (acrossColumns && abs(targetItem.offset.x - startOffset.x) >= targetItem.size.width * 0.2f) {
+                return
             }
-
-            val targetItem = validItems.firstOrNull { item ->
-                val delta = startOffset - hoveredElement.offset
-
-                val multiColumnCheck = if (hoveredElement.offset.x != item.offset.x) {
-                    abs(item.offset.x - startOffset.x) < item.size.width * 0.2f
-                } else {
-                    true
-                }
-
-                multiColumnCheck && when {
-                    delta.y > 0 -> endOffset.y > item.offset.y + item.size.height
-                    else -> startOffset.y < item.offset.y
-                }
+            val overlapsTarget = when {
+                startOffset.y > hoveredElement.offset.y -> endY > targetItem.offset.y + targetItem.size.height
+                startOffset.y < hoveredElement.offset.y -> startOffset.y < targetItem.offset.y
+                else -> acrossColumns
             }
-
-            if (targetItem != null) {
-                // Items are keyed by slot while dragging (see itemKey), so this swap does not move
-                // the scroll position in any column.
-                rememberPositionsBeforeMove()
-                onMove.invoke(currentIndexOfDraggedItem, targetItem.index)
-                currentIndexOfDraggedItem = targetItem.index
-            }
+            if (!overlapsTarget) return
         }
+
+        // Slot keys keep the grid anchored while the reordered list is applied.
+        rememberPositionsBeforeMove()
+        onMove(currentIndexOfDraggedItem, targetItem.index)
+        currentIndexOfDraggedItem = targetItem.index
     }
 
     /**
@@ -256,39 +254,26 @@ class ItemStaggeredGridDragAndDropState(
 
     internal fun itemOffset(key: Any): IntOffset {
         val placement = placements[key] ?: return IntOffset.Zero
-        val position = placement.position ?: return IntOffset.Zero
-        val origin = draggedOrigin
-        if (key == draggedKey && origin != null) {
-            // Computed here, during placement, from this frame's position, so the card stays under
-            // the finger even in the frame where its slot moves.
-            return origin + IntOffset(draggedDistance.x.roundToInt(), draggedDistance.y.roundToInt()) - position
-        }
         return placement.currentOffset()
     }
 
     // Handle interrupted drag gesture
     fun onDragInterrupted(canceled: Boolean) {
+        if (!isDragInProgress) return
         isDragInProgress = false
         positionsBeforeMove.clear()
         // Let the dropped card slide from under the finger into its slot instead of jumping there.
         val dropped = draggedKey
-        val droppedPosition = dropped?.let { key -> placements[key]?.position?.plus(itemOffset(key)) }
-        if (dropped != null && droppedPosition != null) positionsBeforeMove[dropped] = droppedPosition
+        if (dropped != null && currentElement != null) {
+            positionsBeforeMove[dropped] = draggedItemPosition()
+        }
         draggedKey = null
         draggedOrigin = null
         dragStartPoint = Offset.Unspecified
         draggedDistance = Offset.Zero
         currentIndexOfDraggedItem = -1
         initiallyDraggedElement = null
-        overscrollJob?.cancel()
         if (!canceled) onDoneDragging.invoke()
-    }
-
-    private fun calculateOffsets(offset: IntOffset): Pair<IntOffset, IntOffset> {
-        val startOffset = offset + IntOffset(draggedDistance.x.toInt(), draggedDistance.y.toInt())
-        val currentElementSize = currentElement?.size ?: IntSize.Zero
-        val endOffset = offset + IntOffset(draggedDistance.x.toInt(), draggedDistance.y.toInt()) + IntOffset(currentElementSize.width, currentElementSize.height)
-        return startOffset to endOffset
     }
 
     fun LazyStaggeredGridItemInfo.pointInside(offset: Offset): Boolean {
@@ -296,36 +281,34 @@ class ItemStaggeredGridDragAndDropState(
                 offset.y >= this.offset.y && offset.y < (this.offset.y + this.size.height)
     }
 
-    /**
-     * Scrolls a little every frame while the dragged card is past the top or bottom edge, faster
-     * the further past it is. Scrolling the whole overlap at once made the grid jump.
-     */
+    /** Scroll while the pointer is near an edge, even if it is held still. */
     suspend fun autoScroll() {
+        var previousFrame = withFrameNanos { it }
         while (isDragInProgress) {
-            val overscroll = checkForOverScroll()
-            if (overscroll == 0f) return
-            val step = (overscroll * AUTO_SCROLL_FRACTION_PER_FRAME)
-                .coerceIn(-MAX_AUTO_SCROLL_PER_FRAME, MAX_AUTO_SCROLL_PER_FRAME)
-            withFrameNanos { }
+            val frame = withFrameNanos { it }
+            val elapsed = (frame - previousFrame).coerceAtMost(32_000_000L)
+            previousFrame = frame
+            val edgeFraction = checkForOverScroll()
+            if (edgeFraction == 0f) return
+            val step = edgeFraction * MAX_AUTO_SCROLL_PER_SECOND * (elapsed / 1_000_000_000f)
             if (lazyListState.scrollBy(step) == 0f) return
+            moveToHoveredItem()
         }
     }
 
     fun checkForOverScroll(): Float {
-        return initiallyDraggedElement?.let {
-            val startOffset = it.offset.y + draggedDistance.y
-            val endOffset = it.offset.y + it.size.height + draggedDistance.y
+        if (!isDragInProgress) return 0f
+        val viewportEnd = lazyListState.layoutInfo.viewportEndOffset.toFloat()
+        val edgeSize = viewportEnd * AUTO_SCROLL_EDGE_FRACTION
+        if (edgeSize <= 0f) return 0f
 
-            return@let when {
-                draggedDistance.y > 0 -> {
-                    (endOffset - lazyListState.layoutInfo.viewportEndOffset).takeIf { diff -> diff > 0 }
-                }
-                draggedDistance.y < 0 -> {
-                    (startOffset - lazyListState.layoutInfo.viewportStartOffset).takeIf { diff -> diff < 0 }
-                }
-                else -> null
-            }
-        } ?: 0f
+        val fingerY = dragStartPoint.y + draggedDistance.y
+        return when {
+            fingerY < edgeSize -> ((fingerY - edgeSize) / edgeSize).coerceAtLeast(-1f)
+            fingerY > viewportEnd - edgeSize ->
+                ((fingerY - (viewportEnd - edgeSize)) / edgeSize).coerceAtMost(1f)
+            else -> 0f
+        }
     }
 
     fun getLazyListState(): LazyStaggeredGridState {
@@ -345,8 +328,9 @@ fun LazyStaggeredGridState.getVisibleItemInfoFor(absoluteIndex: Int): LazyStagge
 }
 
 private const val REORDER_SLIDE_MILLIS = 250
-private const val AUTO_SCROLL_FRACTION_PER_FRAME = 0.15f
-private const val MAX_AUTO_SCROLL_PER_FRAME = 40f
+internal const val DASHBOARD_BOTTOM_INSET_KEY = "dashboard-bottom-inset"
+private const val AUTO_SCROLL_EDGE_FRACTION = 0.18f
+private const val MAX_AUTO_SCROLL_PER_SECOND = 1_800f
 
 /** One card's slide to a new place after a move. */
 private class ItemPlacement {

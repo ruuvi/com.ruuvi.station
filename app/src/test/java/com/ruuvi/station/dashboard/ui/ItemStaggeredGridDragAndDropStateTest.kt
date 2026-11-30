@@ -58,7 +58,12 @@ class ItemStaggeredGridDragAndDropStateTest {
     private lateinit var compositionScope: CoroutineScope
 
     /** [itemHeight] is per item (not per slot), so a card keeps its height when it is moved. */
-    private fun setContent(columns: Int = 1, count: Int = 10, itemHeight: (item: Int) -> Int = { 50 }) {
+    private fun setContent(
+        columns: Int = 1,
+        count: Int = 10,
+        includeBottomInset: Boolean = false,
+        itemHeight: (item: Int) -> Int = { 50 },
+    ) {
         items.addAll(0 until count)
         compose.setContent {
             gridState = rememberLazyStaggeredGridState()
@@ -92,6 +97,11 @@ class ItemStaggeredGridDragAndDropStateTest {
                             .height(itemHeight(item).dp)
                     )
                 }
+                if (includeBottomInset) {
+                    item(key = DASHBOARD_BOTTOM_INSET_KEY) {
+                        Box(Modifier.fillMaxWidth().height(50.dp))
+                    }
+                }
             }
         }
         compose.waitForIdle()
@@ -124,7 +134,7 @@ class ItemStaggeredGridDragAndDropStateTest {
         setContent(count = 2)
         onState { onDragStart(Offset(50f, 150f)) }
 
-        assertTrue(state.isDragInProgress)
+        assertFalse(state.isDragInProgress)
         assertEquals(-1, state.getCurrentIndexOfDraggedListItem())
         assertNull(state.elementDisplacement)
 
@@ -141,9 +151,33 @@ class ItemStaggeredGridDragAndDropStateTest {
         assertFalse(state.isDragInProgress)
     }
 
+    @Test
+    fun `bottom inset cannot start a drag or receive a dropped card`() {
+        setContent(count = 1, includeBottomInset = true)
+        onState { onDragStart(Offset(50f, 75f)) }
+        assertFalse(state.isDragInProgress)
+
+        onState { onDragStart(Offset(50f, 25f)) }
+        onState { onDrag(Offset(0f, 60f)) }
+        assertTrue(state.isDragInProgress)
+        assertTrue(moves.isEmpty())
+    }
+
     // endregion
 
     // region moving
+
+    @Test
+    fun `the dragged card can reorder after its slot scrolls out of view`() {
+        setContent(count = 20)
+        onState { onDragStart(Offset(50f, 25f)) }
+        scrollTo(index = 6)
+
+        onState { onDrag(Offset(0f, 10f)) }
+
+        assertEquals(listOf(0 to 6), moves)
+        assertEquals(6, items.indexOf(0))
+    }
 
     @Test
     fun `small drag only displaces the item`() {
@@ -389,9 +423,9 @@ class ItemStaggeredGridDragAndDropStateTest {
     }
 
     @Test
-    fun `no overscroll before the item moves`() {
-        setContent()
-        onState { onDragStart(Offset(50f, 25f)) }
+    fun `a tall card does not trigger overscroll with the finger in the middle`() {
+        setContent(itemHeight = { 300 })
+        onState { onDragStart(Offset(50f, 100f)) }
         assertEquals(0f, state.checkForOverScroll())
     }
 
@@ -399,7 +433,7 @@ class ItemStaggeredGridDragAndDropStateTest {
     fun `no overscroll while the item stays inside the viewport`() {
         setContent()
         onState { onDragStart(Offset(50f, 25f)) }
-        onState { onDrag(Offset(0f, 10f)) }
+        onState { onDrag(Offset(0f, 20f)) }
         assertEquals(0f, state.checkForOverScroll())
     }
 
@@ -408,8 +442,7 @@ class ItemStaggeredGridDragAndDropStateTest {
         setContent()
         onState { onDragStart(Offset(50f, 25f)) }
         onState { onDrag(Offset(0f, 180f)) }
-        // Item bottom 50 + 180 = 230, viewport ends at 200.
-        assertEquals(30f, state.checkForOverScroll())
+        assertEquals(1f, state.checkForOverScroll())
     }
 
     @Test
@@ -417,8 +450,10 @@ class ItemStaggeredGridDragAndDropStateTest {
         setContent()
         scrollTo(index = 4)
         onState { onDragStart(Offset(50f, 25f)) }
-        onState { onDrag(Offset(0f, -20f)) }
-        assertEquals(-20f, state.checkForOverScroll())
+        onState { onDrag(Offset(0f, -7f)) }
+        assertEquals(-0.5f, state.checkForOverScroll())
+        onState { onDrag(Offset(0f, -30f)) }
+        assertEquals(-1f, state.checkForOverScroll())
     }
 
     // endregion
@@ -540,10 +575,10 @@ class ItemStaggeredGridDragAndDropStateTest {
         assertEquals(listOf(0 to 2), moves)
         // Card 0 now sits in a slot in the other column, but is drawn where the finger took it.
         assertTrue(slotPosition(0).x != 0)
-        assertEquals(IntOffset(0, 130), drawnPosition(0))
+        assertEquals(IntOffset(0, 130), state.draggedItemPosition())
 
         compose.mainClock.advanceTimeBy(500)
-        assertEquals(IntOffset(0, 130), drawnPosition(0))
+        assertEquals(IntOffset(0, 130), state.draggedItemPosition())
     }
 
     @Test
@@ -588,7 +623,7 @@ class ItemStaggeredGridDragAndDropStateTest {
         onState { onDrag(Offset(0f, 30f)) }
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
-        assertEquals(IntOffset(0, 30), drawnPosition(0))
+        assertEquals(IntOffset(0, 30), state.draggedItemPosition())
 
         onState { onDragInterrupted(false) }
         compose.mainClock.advanceTimeByFrame()
@@ -604,8 +639,7 @@ class ItemStaggeredGridDragAndDropStateTest {
         setContent(count = 30)
         onState { onDragStart(Offset(50f, 25f)) }
         onState { onDrag(Offset(0f, 250f)) }
-        // Item bottom 50 + 250 = 300, viewport ends at 200.
-        assertEquals(100f, state.checkForOverScroll())
+        assertEquals(1f, state.checkForOverScroll())
 
         compose.mainClock.autoAdvance = false
         val job = compose.runOnIdle { compositionScope.launch { state.autoScroll() } }
@@ -613,8 +647,7 @@ class ItemStaggeredGridDragAndDropStateTest {
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
         val firstSteps = compose.runOnIdle { gridState.firstVisibleItemScrollOffset + gridState.firstVisibleItemIndex * 50 }
-        // 15% of the overlap per frame, not the whole overlap at once.
-        assertTrue("scrolled $firstSteps", firstSteps in 1..40)
+        assertTrue("scrolled $firstSteps", firstSteps in 1 until 50)
 
         compose.mainClock.advanceTimeBy(1_000)
         val later = compose.runOnIdle { gridState.firstVisibleItemScrollOffset + gridState.firstVisibleItemIndex * 50 }
@@ -626,12 +659,24 @@ class ItemStaggeredGridDragAndDropStateTest {
     }
 
     @Test
-    fun `auto scroll stops at once when nothing is past the edge`() {
-        setContent()
-        onState { onDragStart(Offset(50f, 25f)) }
-        compose.runOnIdle { runBlocking { state.autoScroll() } }
-        assertEquals(0, gridState.firstVisibleItemIndex)
-        assertEquals(0, gridState.firstVisibleItemScrollOffset)
+    fun `auto scroll stops when the finger leaves the edge`() {
+        setContent(count = 30)
+        onState { onDragStart(Offset(50f, 125f)) }
+        onState { onDrag(Offset(0f, 65f)) }
+        compose.mainClock.autoAdvance = false
+        val job = compose.runOnIdle { compositionScope.launch { state.autoScroll() } }
+        compose.mainClock.advanceTimeBy(64)
+        val edgeScroll = compose.runOnIdle {
+            gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+        }
+        assertTrue(edgeScroll != (0 to 0))
+
+        onState { onDrag(Offset(0f, -90f)) }
+        compose.mainClock.advanceTimeBy(64)
+        assertTrue(job.isCompleted)
+        assertEquals(edgeScroll, compose.runOnIdle {
+            gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+        })
     }
 
     // endregion
