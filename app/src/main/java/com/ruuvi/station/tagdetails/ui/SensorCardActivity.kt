@@ -22,8 +22,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.painter.ColorPainter
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -43,14 +41,15 @@ import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.*
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import coil.size.Scale
 import com.ruuvi.station.R
 import com.ruuvi.station.alarm.ui.AlarmItemsViewModel
 import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.app.ui.components.limitScaleTo
 import com.ruuvi.station.app.ui.components.modifier.fadingEdge
+import com.ruuvi.station.app.ui.components.SensorBackgroundImage
+import com.ruuvi.station.app.ui.components.backgroundImageRequest
+import com.ruuvi.station.app.ui.components.SensorBackgroundOverlay
 import com.ruuvi.station.app.ui.components.scaleUpTo
 import com.ruuvi.station.app.ui.theme.*
 import com.ruuvi.station.dashboard.DashboardTapAction
@@ -617,64 +616,38 @@ fun SensorCardLowBattery(
     }
 }
 
-/** The sensor's background photo, without the dark overlay drawn over it. */
+/**
+ * The sensor's background photo with the coded sensor details overlay drawn over it in one
+ * pass. Every layer of the background cross-fade draws its own overlay: the overlay is the same
+ * on each, so fading an opaque layer in over another looks the same as fading only the photos.
+ */
 @Composable
-fun SensorCardBackgroundPhoto(
+fun SensorCardBackgroundImage(
     userBackground: Uri?,
     @DrawableRes defaultBackground: Int,
-    size: IntSize,
     modifier: Modifier = Modifier,
     onLoaded: () -> Unit = {},
 ) {
-    val context = LocalContext.current
-    val backgroundRequest = remember(context, userBackground, defaultBackground, size) {
-        sensorBackgroundRequest(context, userBackground, defaultBackground, size)
-    }
-
-    AsyncImage(
+    SensorBackgroundImage(
+        model = userBackground ?: defaultBackground,
+        overlay = SensorBackgroundOverlay.SensorDetails,
         modifier = modifier.fillMaxSize(),
-        model = backgroundRequest,
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        onSuccess = { onLoaded() },
-        onError = {
-            Timber.e(it.result.throwable, "Failed to load sensor background")
-            onLoaded()
-        },
-    )
-}
-
-/** The dark overlay drawn once over the sensor background photos. */
-@Composable
-fun SensorCardBackgroundOverlay() {
-    AsyncImage(
-        modifier = Modifier.fillMaxSize(),
-        model = R.drawable.tag_bg_layer,
-        placeholder = ColorPainter(DefaultSensorBackgroundDark),
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        onError = { Timber.e(it.result.throwable, "Failed to load sensor background overlay") },
+        onError = { Timber.e(it, "Failed to load sensor background") },
+        onLoaded = onLoaded,
     )
 }
 
 /**
- * The request for a sensor card background. Preloading must use this same request, with the
- * same size and scale as the card, so Coil can reuse the preloaded bitmap from its memory cache
- * instead of decoding the file again.
+ * The request [SensorCardBackgroundImage] loads its photo with for a view of [size]. Preloading
+ * must use this same request so Coil can reuse the preloaded bitmap from its memory cache instead
+ * of decoding the file again.
  */
 internal fun sensorBackgroundRequest(
     context: Context,
     userBackground: Uri?,
     @DrawableRes defaultBackground: Int,
     size: IntSize,
-): ImageRequest = ImageRequest.Builder(context)
-    .data(userBackground ?: defaultBackground)
-    .size(size.width, size.height)
-    .scale(Scale.FILL)
-    // The sensor detail background runs its own fade between photos; a second Coil fade on the
-    // incoming image would make the two layers fade independently and dip in brightness.
-    .crossfade(false)
-    .build()
+): ImageRequest = backgroundImageRequest(context, userBackground ?: defaultBackground, size)
 
 internal fun sensorCardUpdatedTextColor(
     useDarkBackground: Boolean,

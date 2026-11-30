@@ -856,8 +856,7 @@ private fun SensorDetailBackground(
 
         PreloadSensorBackgrounds(neighbours, imageSize)
 
-        SensorBackgroundLayers(target = sensorBackground(sensor), size = imageSize)
-        SensorCardBackgroundOverlay()
+        SensorBackgroundLayers(target = sensorBackground(sensor))
     }
 
     val overlayColor by animateColorAsState(
@@ -935,7 +934,7 @@ private class SensorBackgroundLayer(val id: Long, val background: SensorBackgrou
  * don't fade at all.
  */
 @Composable
-private fun SensorBackgroundLayers(target: SensorBackground, size: IntSize) {
+private fun SensorBackgroundLayers(target: SensorBackground) {
     var nextId by remember { mutableLongStateOf(1L) }
     val layers = remember { mutableStateListOf(SensorBackgroundLayer(0L, target, alpha = 1f)) }
 
@@ -948,10 +947,9 @@ private fun SensorBackgroundLayers(target: SensorBackground, size: IntSize) {
     Box(modifier = Modifier.fillMaxSize()) {
         layers.forEach { layer ->
             key(layer.id) {
-                SensorCardBackgroundPhoto(
+                SensorCardBackgroundImage(
                     userBackground = layer.background.userBackground,
                     defaultBackground = layer.background.defaultBackground,
-                    size = size,
                     modifier = Modifier.graphicsLayer { alpha = layer.alpha.value },
                     onLoaded = { layer.loaded = true },
                 )

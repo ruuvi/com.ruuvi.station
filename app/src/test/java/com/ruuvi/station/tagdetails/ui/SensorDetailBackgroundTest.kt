@@ -5,7 +5,7 @@ import android.net.Uri
 import androidx.compose.ui.unit.IntSize
 import androidx.test.core.app.ApplicationProvider
 import coil.size.Scale
-import coil.transition.Transition
+import coil.size.Precision
 import coil.size.Size
 import kotlinx.coroutines.runBlocking
 import com.ruuvi.station.R
@@ -72,7 +72,7 @@ class SensorDetailBackgroundTest {
     }
 
     @Test
-    fun `background request decodes at the card size with crop scaling`() = runBlocking {
+    fun `background request matches the coded background image request`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val request = sensorBackgroundRequest(
             context = context,
@@ -84,8 +84,9 @@ class SensorDetailBackgroundTest {
         assertEquals(Size(1080, 2400), request.sizeResolver.size())
         assertEquals(Scale.FILL, request.scale)
         assertEquals(Uri.parse("file:///data/background_a.jpg"), request.data)
-        // Coil's own fade is off: the background transition is the only animation.
-        assertEquals(Transition.Factory.NONE, request.transitionFactory)
+        // Same request the coded background image loads with, so a preload is a cache hit.
+        assertEquals(Precision.INEXACT, request.precision)
+        assertEquals(false, request.allowHardware)
     }
 
     private fun sensor(
