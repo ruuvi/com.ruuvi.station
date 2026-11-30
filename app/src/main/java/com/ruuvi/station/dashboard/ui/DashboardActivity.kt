@@ -1196,7 +1196,8 @@ fun ItemBottomUpdatedInfo(
         val lifecycle = LocalLifecycleOwner.current
 
         // Keyed by sensor: while dragging, a card slot can show another sensor.
-        var updatedText by remember(sensor.id) {
+        // Keys match the refresh effect below so it always writes to the displayed state.
+        var updatedText by remember(sensor.id, sensor.latestMeasurement.updatedAt) {
             mutableStateOf(sensor.latestMeasurement.updatedAt?.describingTimeSince(context) ?: "")
         }
 
@@ -1267,7 +1268,7 @@ fun ItemBottomUpdatedInfo(
             }
         }
 
-        LaunchedEffect(key1 = lifecycle, key2 = sensor.latestMeasurement.updatedAt) {
+        LaunchedEffect(lifecycle, sensor.id, sensor.latestMeasurement.updatedAt) {
             lifecycle.whenStarted {
                 while (true) {
                     updatedText = sensor.latestMeasurement.updatedAt?.describingTimeSince(context) ?: ""

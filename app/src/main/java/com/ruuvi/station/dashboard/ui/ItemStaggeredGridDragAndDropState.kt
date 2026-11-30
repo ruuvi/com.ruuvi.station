@@ -246,7 +246,11 @@ class ItemStaggeredGridDragAndDropState(
         // The dragged card follows the finger instead.
         if (key == draggedKey) return
         val delta = before - position
-        if (delta != IntOffset.Zero) placement.slideFrom(delta, animationScope)
+        // Also retarget a running slide when a reversed move puts the card back where it is
+        // drawn, or the old offset would push it away from its new place.
+        if (delta != IntOffset.Zero || placement.currentOffset() != IntOffset.Zero) {
+            placement.slideFrom(delta, animationScope)
+        }
     }
 
     /** Whether the card whose own key is [key] is the one being dragged. */
