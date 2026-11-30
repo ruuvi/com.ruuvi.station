@@ -20,8 +20,8 @@ import com.ruuvi.station.util.ui.ToastDuration
 internal fun isAutomaticTimeEnabled(context: Context): Boolean {
     val resolver = context.contentResolver
     // Missing settings count as automatic, the platform default, so no false warning is shown.
-    return Settings.Global.getInt(resolver, Settings.Global.AUTO_TIME, 1) != 0 &&
-        Settings.Global.getInt(resolver, Settings.Global.AUTO_TIME_ZONE, 1) != 0
+    return (Settings.Global.getInt(resolver, Settings.Global.AUTO_TIME, 1) != 0) &&
+        (Settings.Global.getInt(resolver, Settings.Global.AUTO_TIME_ZONE, 1) != 0)
 }
 
 /**
@@ -35,7 +35,7 @@ internal object ManualTimeWarning {
     fun shouldWarn(automatic: Boolean): Boolean {
         val previous = lastAutomatic
         lastAutomatic = automatic
-        return !automatic && previous != false
+        return !automatic && (previous != false)
     }
 
     internal fun reset() {
@@ -58,7 +58,7 @@ internal fun ManualTimeToastEffect() {
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START &&
+            if ((event == Lifecycle.Event.ON_START) &&
                 ManualTimeWarning.shouldWarn(isAutomaticTimeEnabled(context))
             ) {
                 RuuviToast.show(
