@@ -37,6 +37,7 @@ enum class ToastDuration(internal val toastLength: Int, internal val visibleMill
     // Matches the system's Toast.LENGTH_SHORT / LENGTH_LONG display times.
     Short(Toast.LENGTH_SHORT, 2_000L),
     Long(Toast.LENGTH_LONG, 3_500L),
+    ExtraLong(Toast.LENGTH_LONG, 5_000L),
 }
 
 // Layout of Android's default toast (frameworks text_toast.xml): a rounded pill sized to its

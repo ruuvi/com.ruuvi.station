@@ -910,4 +910,5 @@ Wenn die Beanspruchung nicht erfolgreich war oder NFC auf Ihrem Gerät nicht ver
     <string name="disable_developer_mode">Entwicklermodus deaktivieren</string>
     <string name="sensor_measurements_outdated">Die Messwerte sind möglicherweise veraltet.</string>
     <string name="registered_fcm_tokens">Registrierte FCM-Token</string>
+    <string name="device_time_set_manually">Datum und Uhrzeit Ihres Geräts sind manuell eingestellt. Aktivieren Sie automatisches Datum, Uhrzeit und Zeitzone, damit die Messzeiten korrekt sind.</string>
 </resources>
