@@ -905,5 +905,5 @@ Total des partages utilisés pour votre compte : %3$,d/%4$,d</string>
     <string name="disable_developer_mode">Désactiver le mode développeur</string>
     <string name="sensor_measurements_outdated">Les données de mesure ne sont peut-être plus à jour.</string>
     <string name="registered_fcm_tokens">Jetons FCM enregistrés</string>
-    <string name="device_time_set_manually">La date et l\'heure de votre appareil sont réglées manuellement. Activez la date, l\'heure et le fuseau horaire automatiques pour des heures de mesure correctes.</string>
+    <string name="device_time_set_manually">La date et l’heure de votre appareil sont réglées manuellement. Activez le réglage automatique de la date, de l’heure et du fuseau horaire dans les paramètres système.</string>
 </resources>

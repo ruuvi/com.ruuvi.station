@@ -899,5 +899,5 @@ Tilillesi käytetyt jaot yhteensä: %3$,d/%4$,d</string>
     <string name="disable_developer_mode">Poista kehittäjätila käytöstä</string>
     <string name="sensor_measurements_outdated">Mittaustiedot saattavat olla vanhentuneita.</string>
     <string name="registered_fcm_tokens">Rekisteröidyt FCM-tunnukset</string>
-    <string name="device_time_set_manually">Laitteesi päivämäärä ja aika on asetettu manuaalisesti. Ota automaattinen päivämäärä, aika ja aikavyöhyke käyttöön, jotta mittausten ajat ovat oikein.</string>
+    <string name="device_time_set_manually">Laitteesi päivämäärä ja aika on asetettu manuaalisesti. Ota automaattinen päivämäärä, aika ja aikavyöhyke käyttöön järjestelmäasetuksissa.</string>
 </resources>

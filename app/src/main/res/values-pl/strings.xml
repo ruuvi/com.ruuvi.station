@@ -902,5 +902,5 @@
     <string name="disable_developer_mode">Wyłącz tryb deweloperski</string>
     <string name="sensor_measurements_outdated">Pomiary mogą być nieaktualne.</string>
     <string name="registered_fcm_tokens">Zarejestrowane tokeny FCM</string>
-    <string name="device_time_set_manually">Data i godzina urządzenia są ustawione ręcznie. Włącz automatyczną datę, godzinę i strefę czasową, aby czasy pomiarów były prawidłowe.</string>
+    <string name="device_time_set_manually">Data i godzina na urządzeniu są ustawione ręcznie. Włącz automatyczne ustawianie daty, godziny i strefy czasowej w ustawieniach systemowych.</string>
 </resources>

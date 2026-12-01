@@ -900,5 +900,5 @@ Totalt antal använda delningar för ditt konto: %3$,d/%4$,d</string>
     <string name="disable_developer_mode">Inaktivera utvecklarläge</string>
     <string name="sensor_measurements_outdated">Mätvärdena kan vara inaktuella.</string>
     <string name="registered_fcm_tokens">Registrerade FCM-token</string>
-    <string name="device_time_set_manually">Enhetens datum och tid är inställda manuellt. Aktivera automatiskt datum, tid och tidszon för korrekta mättider.</string>
+    <string name="device_time_set_manually">Enhetens datum och tid är inställda manuellt. Aktivera automatiskt datum, automatisk tid och automatisk tidszon i systeminställningarna.</string>
 </resources>
