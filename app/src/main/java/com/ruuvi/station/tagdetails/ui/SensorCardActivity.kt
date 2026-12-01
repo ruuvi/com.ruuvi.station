@@ -633,6 +633,7 @@ fun SensorCardBackgroundImage(
         overlay = SensorBackgroundOverlay.SensorDetails,
         modifier = modifier.fillMaxSize(),
         onError = { Timber.e(it, "Failed to load sensor background") },
+        fallback = defaultBackground,
         onLoaded = onLoaded,
     )
 }

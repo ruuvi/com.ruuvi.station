@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.ruuvi.station.dashboard.ui.DashboardImage
 import com.ruuvi.station.tagdetails.ui.SensorCardBackgroundImage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -119,6 +120,59 @@ class SensorBackgroundGradientLayerTest {
             assertEquals(message, 160f / 255 * keep, pixel.green, TOLERANCE)
             assertEquals(message, 80f / 255 * keep, pixel.blue, TOLERANCE)
         }
+    }
+
+    @Test
+    fun `a photo that fails to load is replaced by the fallback before reporting loaded`() {
+        val missing = Uri.fromFile(temporaryFolder.root.resolve("deleted.png"))
+        val fallback = Uri.fromFile(solidPhoto("default.png", android.graphics.Color.rgb(240, 160, 80)))
+        var errors = 0
+        var loaded = false
+
+        compose.setContent {
+            Box(Modifier.size(40.dp, 40.dp).background(Color.Black).testTag("sensor_photo")) {
+                SensorBackgroundImage(
+                    model = missing,
+                    overlay = SensorBackgroundOverlay.SensorDetails,
+                    modifier = Modifier.fillMaxSize(),
+                    onError = { errors++ },
+                    fallback = fallback,
+                    onLoaded = { loaded = true },
+                )
+            }
+        }
+
+        compose.waitUntil(timeoutMillis = 5_000) { capture(); loaded }
+        compose.waitForIdle()
+        assertEquals(1, errors)
+        // The fallback photo shows through the overlay instead of just the dark backdrop.
+        assertTrue(capture()[5, 5].red > 0.3f)
+    }
+
+    @Test
+    fun `a failed load without a fallback still reports loaded`() {
+        var loaded = false
+        compose.setContent {
+            Box(Modifier.size(40.dp, 40.dp).testTag("sensor_photo")) {
+                SensorBackgroundImage(
+                    model = Uri.fromFile(temporaryFolder.root.resolve("deleted.png")),
+                    overlay = SensorBackgroundOverlay.SensorDetails,
+                    modifier = Modifier.fillMaxSize(),
+                    onLoaded = { loaded = true },
+                )
+            }
+        }
+
+        // Reading the node pumps the main looper, where Coil delivers its result.
+        compose.waitUntil(timeoutMillis = 5_000) { capture(); loaded }
+    }
+
+    private fun solidPhoto(name: String, color: Int): java.io.File {
+        val photo = temporaryFolder.newFile(name)
+        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(color)
+        photo.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return photo
     }
 
     private fun capture() = compose.onNodeWithTag("sensor_photo").captureToImage().toPixelMap()

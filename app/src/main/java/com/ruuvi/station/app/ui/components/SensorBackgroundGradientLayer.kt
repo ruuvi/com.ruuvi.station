@@ -104,21 +104,27 @@ fun SensorBackgroundImage(
     overlay: SensorBackgroundOverlay,
     modifier: Modifier = Modifier,
     onError: (Throwable) -> Unit = {},
-    /** Called once the image has loaded or failed to, so a caller can wait to show it. */
+    /**
+     * Shown instead when [model] fails to load, such as the sensor's default background when
+     * its photo is missing, so the view does not turn to just the dark overlay.
+     */
+    fallback: Any? = null,
+    /**
+     * Called once the image (or [fallback]) has loaded or failed to, so a caller can wait to
+     * show it.
+     */
     onLoaded: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val currentOnLoaded by rememberUpdatedState(onLoaded)
+    val currentOnError by rememberUpdatedState(onError)
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
-    var background by remember(model) { mutableStateOf<Bitmap?>(null) }
+    var background by remember(model, fallback) { mutableStateOf<Bitmap?>(null) }
 
-    LaunchedEffect(model, viewSize) {
+    LaunchedEffect(model, fallback, viewSize) {
         if (model == null || viewSize == IntSize.Zero) return@LaunchedEffect
-        val request = backgroundImageRequest(context, model, viewSize)
-        when (val result = context.imageLoader.execute(request)) {
-            is SuccessResult -> background = (result.drawable as? BitmapDrawable)?.bitmap
-            is ErrorResult -> onError(result.throwable)
-        }
+        background = loadBackground(context, model, viewSize, currentOnError)
+            ?: fallback?.takeIf { it != model }?.let { loadBackground(context, it, viewSize, currentOnError) }
         currentOnLoaded()
     }
 
@@ -140,6 +146,20 @@ fun SensorBackgroundImage(
                 }
             }
     )
+}
+
+/** The bitmap of [model] for a view of [viewSize], or null after reporting why it failed. */
+private suspend fun loadBackground(
+    context: Context,
+    model: Any,
+    viewSize: IntSize,
+    onError: (Throwable) -> Unit,
+): Bitmap? = when (val result = context.imageLoader.execute(backgroundImageRequest(context, model, viewSize))) {
+    is SuccessResult -> (result.drawable as? BitmapDrawable)?.bitmap
+    is ErrorResult -> {
+        onError(result.throwable)
+        null
+    }
 }
 
 /**
