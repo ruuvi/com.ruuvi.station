@@ -48,6 +48,21 @@ class DateTest {
     }
 
     @Test
+    fun `never describes a future timestamp as a negative time`() {
+        val context = mockk<Context>(relaxed = true)
+        every { context.getString(any(), *anyVararg()) } answers {
+            "${(args[1] as Array<*>).firstOrNull()} ago"
+        }
+        every { context.getString(any()) } returns "s"
+        val future = Date(System.currentTimeMillis() + 3_723 * 1_000)
+
+        val text = future.describingTimeSince(context)
+
+        assertFalse(text.contains("-"))
+        assertEquals("0 s ago", text)
+    }
+
+    @Test
     fun `describes old timestamps using localized date and time`() {
         val context = contextWithLocale(englishFinnishLocale())
         val date = Date(System.currentTimeMillis() - hours24 - 1_000)
