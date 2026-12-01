@@ -195,11 +195,58 @@ class ItemStaggeredGridDragAndDropState(
             }
             if (!overlapsTarget) return
         }
+        if (!landsInColumnOf(targetItem)) return
 
         // Slot keys keep the grid anchored while the reordered list is applied.
         rememberPositionsBeforeMove()
         onMove(currentIndexOfDraggedItem, targetItem.index)
         currentIndexOfDraggedItem = targetItem.index
+    }
+
+    /**
+     * Whether swapping the dragged card with [target] would put the dragged card in the column of
+     * [target], the one under the finger.
+     *
+     * A staggered grid puts each item into the column that is shortest at that point. Swapping
+     * cards of different heights changes those column heights, so the dragged card's new slot,
+     * the empty space left for it, can land in the other column, away from the finger. The swap is
+     * then skipped until the finger reaches a card where it lands in the right column. The layout
+     * is predicted with the grid's own rule (shortest column first, the leftmost on a tie) from
+     * the visible items; when a needed slot is not visible the swap is allowed.
+     */
+    private fun landsInColumnOf(target: LazyStaggeredGridItemInfo): Boolean {
+        val from = currentIndexOfDraggedItem
+        val to = target.index
+        val layoutInfo = lazyListState.layoutInfo
+        val items = layoutInfo.visibleItemsInfo.filter { it.key != DASHBOARD_BOTTOM_INSET_KEY }
+        val laneCount = (items.maxOfOrNull { it.lane } ?: 0) + 1
+        if (laneCount < 2) return true
+        val byIndex = items.associateBy { it.index }
+        val first = minOf(from, to)
+        val spacing = layoutInfo.mainAxisItemSpacing
+
+        val laneEnds = IntArray(laneCount) { lane ->
+            val inLane = items.filter { it.lane == lane }
+            val before = inLane.filter { it.index < first }
+            when {
+                before.isNotEmpty() -> before.maxOf { it.offset.y + it.size.height } + spacing
+                inLane.isNotEmpty() -> inLane.minOf { it.offset.y }
+                else -> items.minOf { it.offset.y }
+            }
+        }
+        for (index in first..maxOf(from, to)) {
+            val slotContent = when (index) {
+                from -> to
+                to -> from
+                else -> index
+            }
+            val height = byIndex[slotContent]?.size?.height ?: return true
+            if (byIndex[index] == null) return true
+            val lane = laneEnds.indices.minBy { laneEnds[it] }
+            if (index == to) return lane == target.lane
+            laneEnds[lane] += height + spacing
+        }
+        return true
     }
 
     /**

@@ -336,6 +336,11 @@ class ItemStaggeredGridDragAndDropStateTest {
         if (start.y < 0) return null
         onState { onDragStart(start) }
         onState { onDrag(Offset(0f, distance)) }
+        if (moves.isEmpty() && swapChangesColumn(dragged.index, target.index)) {
+            // Skipped on purpose: the dragged card's slot would land in the other column.
+            onState { onDragInterrupted(true) }
+            return null
+        }
         assertEquals("scroll $scroll", listOf(dragged.index to target.index), moves)
 
         val after = compose.runOnIdle { gridState.layoutInfo.visibleItemsInfo.toList() }
@@ -350,8 +355,7 @@ class ItemStaggeredGridDragAndDropStateTest {
     fun `dragging the first visible card never moves the other column at any scroll position`() {
         // Uneven cards, including swaps of cards with different heights, and scroll positions where
         // the first visible card is in either column.
-        val heights = listOf(70, 40, 55, 80, 45, 90, 60, 50, 75, 65, 85, 40, 70, 55, 60, 80, 45, 95, 50, 70)
-        setContent(columns = 2, count = heights.size, itemHeight = { heights[it] })
+        setContent(columns = 2, count = sweepHeights.size, itemHeight = { sweepHeights[it] })
 
         var checked = 0
         for (scroll in 15..400 step 15) {
@@ -372,6 +376,26 @@ class ItemStaggeredGridDragAndDropStateTest {
         onState { onDrag(Offset(90f, -1f)) }
 
         assertEquals(listOf(0 to 1), moves)
+    }
+
+    @Test
+    fun `a swap that would put the dragged card in the other column is skipped`() {
+        // Card 0 fills the left column to 160, short card 1 and card 2 sit in the right column.
+        // Swapping 1 and 2 would leave both columns 160 tall, so card 1's slot would go to the
+        // left column, away from the finger in the right one.
+        val heights = listOf(160, 85, 160, 170, 160, 150)
+        setContent(columns = 2, count = heights.size, itemHeight = { heights[it] })
+        compose.runOnIdle {
+            val info = gridState.layoutInfo.visibleItemsInfo.associateBy { it.index }
+            assertEquals(1, info.getValue(1).lane)
+            assertEquals(1, info.getValue(2).lane)
+        }
+
+        onState { onDragStart(Offset(150f, 40f)) }
+        onState { onDrag(Offset(0f, 165f)) }
+
+        assertTrue(moves.isEmpty())
+        assertEquals(1, state.getCurrentIndexOfDraggedListItem())
     }
 
     @Test
@@ -532,12 +556,11 @@ class ItemStaggeredGridDragAndDropStateTest {
 
     @Test
     fun `cards moved by a reflow slide from where they were drawn`() {
-        // Swapping the short card 0 with the tall card 2 reflows the grid: card 3 moves from the
-        // right column to the left one.
-        val heights = listOf(60, 100, 120, 70, 140, 65, 110, 90)
-        setContent(columns = 2, count = heights.size, itemHeight = { heights[it] })
-        val before = drawnPosition(3)
-        assertEquals(IntOffset(100, 100), before)
+        // Swapping the tall card 0 with the short card 3, both in the left column, reflows the
+        // grid: card 2 moves from the right column to the left one, card 0 stays in the left one.
+        setContent(columns = 2, count = reflowHeights.size, itemHeight = { reflowHeights[it] })
+        val before = drawnPosition(2)
+        assertEquals(IntOffset(100, 130), before)
 
         compose.mainClock.autoAdvance = false
         onState { onDragStart(Offset(50f, 30f)) }
@@ -546,24 +569,23 @@ class ItemStaggeredGridDragAndDropStateTest {
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
 
-        assertEquals(listOf(0 to 2), moves)
-        val target = slotPosition(3)
-        assertTrue("card 3 changed column", target.x != before.x)
+        assertEquals(listOf(0 to 3), moves)
+        val target = slotPosition(2)
+        assertTrue("card 2 changed column", target.x != before.x)
         // The first frame after the move still draws the card where it was.
-        assertEquals(before, drawnPosition(3))
+        assertEquals(before, drawnPosition(2))
 
         compose.mainClock.advanceTimeBy(120)
-        val midway = drawnPosition(3)
-        assertTrue("card 3 is sliding, at $midway", midway != before && midway != target)
+        val midway = drawnPosition(2)
+        assertTrue("card 2 is sliding, at $midway", midway != before && midway != target)
 
         compose.mainClock.advanceTimeBy(400)
-        assertEquals(target, drawnPosition(3))
+        assertEquals(target, drawnPosition(2))
     }
 
     @Test
     fun `the dragged card stays under the finger when its slot moves`() {
-        val heights = listOf(60, 100, 120, 70, 140, 65, 110, 90)
-        setContent(columns = 2, count = heights.size, itemHeight = { heights[it] })
+        setContent(columns = 2, count = reflowHeights.size, itemHeight = { reflowHeights[it] })
 
         compose.mainClock.autoAdvance = false
         onState { onDragStart(Offset(50f, 30f)) }
@@ -572,9 +594,9 @@ class ItemStaggeredGridDragAndDropStateTest {
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
 
-        assertEquals(listOf(0 to 2), moves)
-        // Card 0 now sits in a slot in the other column, but is drawn where the finger took it.
-        assertTrue(slotPosition(0).x != 0)
+        assertEquals(listOf(0 to 3), moves)
+        // Card 0 now sits in a slot further down, but is drawn where the finger took it.
+        assertEquals(IntOffset(0, 125), slotPosition(0))
         assertEquals(IntOffset(0, 130), state.draggedItemPosition())
 
         compose.mainClock.advanceTimeBy(500)
@@ -583,8 +605,7 @@ class ItemStaggeredGridDragAndDropStateTest {
 
     @Test
     fun `cards that keep their place do not slide`() {
-        val heights = listOf(60, 100, 120, 70, 140, 65, 110, 90)
-        setContent(columns = 2, count = heights.size, itemHeight = { heights[it] })
+        setContent(columns = 2, count = reflowHeights.size, itemHeight = { reflowHeights[it] })
         val before = drawnPosition(1)
 
         compose.mainClock.autoAdvance = false
@@ -594,6 +615,7 @@ class ItemStaggeredGridDragAndDropStateTest {
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
 
+        assertEquals(listOf(0 to 3), moves)
         assertEquals(before, slotPosition(1))
         assertEquals(before, drawnPosition(1))
     }
@@ -681,7 +703,28 @@ class ItemStaggeredGridDragAndDropStateTest {
 
     // endregion
 
+    /**
+     * Whether swapping the cards in [from] and [to] would put the card from [from] in another
+     * column, by laying the grid out from the top with the staggered grid's rule.
+     */
+    private fun swapChangesColumn(from: Int, to: Int): Boolean {
+        fun lanes(order: List<Int>): List<Int> {
+            val ends = IntArray(2)
+            return order.map { item ->
+                val lane = if (ends[0] <= ends[1]) 0 else 1
+                ends[lane] += sweepHeights[item]
+                lane
+            }
+        }
+        val order = items.toList()
+        val swapped = order.toMutableList().apply { this[from] = order[to]; this[to] = order[from] }
+        return lanes(order)[from] != lanes(swapped)[to]
+    }
+
     private companion object {
+        // Card 0 and card 3 are in the left column; swapping them moves card 2 to the left one.
+        val reflowHeights = listOf(145, 130, 70, 55, 100, 65, 130, 75)
+        val sweepHeights = listOf(70, 40, 55, 80, 45, 90, 60, 50, 75, 65, 85, 40, 70, 55, 60, 80, 45, 95, 50, 70)
         const val GRID = "grid"
         fun itemTag(item: Int) = "item-$item"
     }
