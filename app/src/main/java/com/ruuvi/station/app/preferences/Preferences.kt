@@ -13,6 +13,7 @@ import com.ruuvi.station.units.model.UnitType.*
 import com.ruuvi.station.util.BackgroundScanModes
 import androidx.core.content.edit
 import java.security.MessageDigest
+import java.util.Locale
 
 internal const val MIN_DASHBOARD_CARD_TIMEOUT_SECONDS = 1L
 
@@ -56,10 +57,9 @@ class Preferences (val context: Context) {
 
     var temperatureUnit: TemperatureUnit
         get() {
-            return when (sharedPreferences.getString(
-                PREF_TEMPERATURE_UNIT,
-                defaultTemperatureUnitCode()
-            )) {
+            // Charts read this once per point, so only look up the OS default when it is needed.
+            return when (sharedPreferences.getString(PREF_TEMPERATURE_UNIT, null)
+                ?: localeDefaultTemperatureUnitCode()) {
                 "C" -> TemperatureUnit.Celsius
                 "F" -> TemperatureUnit.Fahrenheit
                 "K" -> TemperatureUnit.Kelvin
@@ -787,9 +787,8 @@ class Preferences (val context: Context) {
         SharedPreferenceStringLiveData(
             sharedPreferences,
             PREF_TEMPERATURE_UNIT,
-            defaultTemperatureUnitCode(),
-            ::defaultTemperatureUnitCode
-        )
+            localeDefaultTemperatureUnitCode(),
+        ) { localeDefaultTemperatureUnitCode() }
 
     fun getHumidityUnitCodeLiveData() =
         SharedPreferenceIntLiveData(sharedPreferences, PREF_HUMIDITY_UNIT, 0)
@@ -948,6 +947,26 @@ class Preferences (val context: Context) {
             LocalePreferences.TemperatureUnit.KELVIN -> TemperatureUnit.Kelvin.unitCode
             else -> TemperatureUnit.Celsius.unitCode
         }
+
+        @Volatile
+        private var cachedLocaleTemperatureDefault: Pair<Locale, String>? = null
+
+        /**
+         * [defaultTemperatureUnitCode] for [locale], looked up once per locale. From Android 13
+         * the lookup goes through ICU and takes milliseconds, which the dew point history chart
+         * paid for every point. The format locale carries the OS temperature preference, so a
+         * change to it is picked up.
+         */
+        internal fun localeDefaultTemperatureUnitCode(
+            locale: Locale = Locale.getDefault(Locale.Category.FORMAT),
+            lookup: () -> String = { defaultTemperatureUnitCode() },
+        ): String {
+            cachedLocaleTemperatureDefault?.let { (cachedLocale, code) ->
+                if (cachedLocale == locale) return code
+            }
+            return lookup().also { cachedLocaleTemperatureDefault = locale to it }
+        }
+
         private const val DEFAULT_DATA_FORWARDING_URL = ""
         private const val DEFAULT_DEVICE_ID = ""
         private const val DEFAULT_GRAPH_POINT_INTERVAL = 1

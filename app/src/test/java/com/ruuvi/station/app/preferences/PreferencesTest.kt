@@ -188,6 +188,46 @@ class PreferencesTest {
         verify(exactly = 0) { sharedPreferences.edit() }
     }
 
+    @Test
+    fun `looks up the OS temperature default once per locale`() {
+        var lookups = 0
+        val lookup = { lookups++; TemperatureUnit.Fahrenheit.unitCode }
+        val locale = java.util.Locale.forLanguageTag("en-US-u-mu-fahrenhe")
+
+        repeat(1_000) {
+            assertEquals(
+                TemperatureUnit.Fahrenheit.unitCode,
+                Preferences.localeDefaultTemperatureUnitCode(locale, lookup),
+            )
+        }
+        assertEquals(1, lookups)
+
+        // A different locale (or OS temperature preference) is looked up again.
+        val celsius = Preferences.localeDefaultTemperatureUnitCode(java.util.Locale.forLanguageTag("fi-FI")) {
+            lookups++
+            TemperatureUnit.Celsius.unitCode
+        }
+        assertEquals(TemperatureUnit.Celsius.unitCode, celsius)
+        assertEquals(2, lookups)
+    }
+
+    @Test
+    fun `a saved temperature unit is read without looking up the OS default`() {
+        val sharedPreferences = mockk<SharedPreferences>(relaxed = true)
+        every { sharedPreferences.getString("pref_temperature_unit", any()) } returns
+            TemperatureUnit.Kelvin.unitCode
+        mockkStatic(LocalePreferences::class)
+        try {
+            val preferences = preferencesUsing(sharedPreferences)
+
+            assertEquals(TemperatureUnit.Kelvin, preferences.temperatureUnit)
+            verify { sharedPreferences.getString("pref_temperature_unit", null) }
+            verify(exactly = 0) { LocalePreferences.getTemperatureUnit() }
+        } finally {
+            unmockkStatic(LocalePreferences::class)
+        }
+    }
+
     private fun preferencesUsing(sharedPreferences: SharedPreferences): Preferences {
         val context = mockk<Context>()
         mockkStatic(PreferenceManager::class)
