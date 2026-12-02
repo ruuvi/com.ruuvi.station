@@ -3,6 +3,10 @@ package com.ruuvi.station.graph
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Matrix
+import com.ruuvi.station.history.HistoryWindow
+import com.ruuvi.station.history.HistoryPlot
+import com.ruuvi.station.history.HistoryController
 import android.view.View
 import com.github.mikephil.charting.charts.LineChart
 import com.github.mikephil.charting.components.LimitLine
@@ -65,10 +69,20 @@ class HistoryRenderingTest {
                 chart.legend.isEnabled = false; chart.description.isEnabled = false
                 chart.xAxis.axisMinimum = -10000f; chart.xAxis.axisMaximum = maxOf(10000f, fixture.last().first + 10000)
                 if (limits) { chart.axisLeft.addLimitLine(LimitLine(3f)); chart.axisLeft.addLimitLine(LimitLine(1.5f)) }
-                val set = LineDataSet(entries(fixture), "")
-                set.maximumGapBetweenPoints = 3_600_000f; set.lineWidth = 1f; set.circleRadius = 1.5f
-                set.setDrawFilled(true); set.setDrawCircles(dots); set.setDrawCircleHole(false); set.setDrawValues(false)
-                chart.data = LineData(set)
+                val samples = entries(fixture).map { it.data as HistorySample }
+                val window = HistoryWindow(samples.first().timestamp, samples.last().timestamp)
+                val selected = samples[samples.size / 2]
+                val minute = HistoryWindow(selected.timestamp, selected.timestamp)
+                val overview = HistoryPlot(window, mapOf("t" to samples), coverage = listOf(window), complete = true)
+                val detail = HistoryPlot(minute, mapOf("t" to listOf(selected.copy(segment = 0))), coverage = listOf(minute), complete = true)
+                val groups = if (history) HistoryController.State(overview = overview, detail = detail).groups("t") else listOf(samples)
+                val sets = groups.map { group -> object : LineDataSet(group.map { Entry(it.timestamp * 1000f, it.value.toFloat(), it) }, "") {
+                    override fun getCircleColor(index: Int): Int = super.getCircleColor(0)
+                }.apply {
+                    maximumGapBetweenPoints = 3_600_000f; lineWidth = 1f; circleRadius = 1.5f
+                    setDrawFilled(true); setDrawCircles(dots); setDrawCircleHole(false); setDrawValues(false)
+                } }
+                chart.data = LineData(sets)
                 if (history) chart.renderer = HistoryLineChartRenderer(chart)
                 chart.measure(View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY))
                 chart.layout(0,0,600,300); chart.notifyDataSetChanged()
@@ -91,6 +105,45 @@ class HistoryRenderingTest {
         assertFalse((result.getEntryForIndex(1) as GapEntry).isGap)
         assertFalse((result.getEntryForIndex(0) as GapEntry).isSinglePoint)
     }
+    @Test fun `maximum minute zoom retains the original continuous line and fill`() {
+        val range = HistoryWindow(0, 10 * 86400)
+        val middle = range.until / 2
+        val samples = listOf(HistorySample(middle - 60, 2.0, 0), HistorySample(middle, 2.5, 0), HistorySample(middle + 60, 3.0, 0))
+        val overview = HistoryPlot(range, mapOf("t" to samples), coverage = listOf(range), complete = true)
+        val minute = HistoryWindow(middle - 30, middle + 30)
+        val detail = HistoryPlot(minute, mapOf("t" to listOf(samples[1])), coverage = listOf(minute), complete = true)
+        val state = HistoryController.State(overview = overview, detail = detail, visible = minute)
+        for (dots in listOf(false, true)) for (alerts in listOf(false, true)) {
+            fun render(history: Boolean): Bitmap {
+                val chart = LineChart(RuntimeEnvironment.getApplication())
+                chart.setViewPortOffsets(20f, 20f, 20f, 20f)
+                chart.axisLeft.axisMinimum = 0f; chart.axisLeft.axisMaximum = 5f
+                chart.axisRight.isEnabled = false; chart.axisLeft.isEnabled = false; chart.xAxis.isEnabled = false
+                chart.legend.isEnabled = false; chart.description.isEnabled = false
+                chart.xAxis.axisMinimum = 0f; chart.xAxis.axisMaximum = range.until * 1000f
+                if (alerts) { chart.axisLeft.addLimitLine(LimitLine(2.6f)); chart.axisLeft.addLimitLine(LimitLine(2.4f)) }
+                val groups = if (history) state.groups("t") else listOf(samples)
+                val sets = groups.map { group -> object : LineDataSet(group.map { Entry(it.timestamp * 1000f, it.value.toFloat(), it) }, "") {
+                    override fun getCircleColor(index: Int): Int = super.getCircleColor(0)
+                }.apply {
+                    maximumGapBetweenPoints = 3_600_000f; lineWidth = 1f; circleRadius = 1.5f
+                    setDrawFilled(true); setDrawCircles(dots); setDrawCircleHole(false); setDrawValues(false)
+                } }
+                chart.data = LineData(sets)
+                if (history) chart.renderer = HistoryLineChartRenderer(chart)
+                chart.measure(View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY))
+                chart.layout(0, 0, 600, 300); chart.notifyDataSetChanged()
+                chart.viewPortHandler.setMaximumScaleX(14400f)
+                val matrix = Matrix().apply { setValues(floatArrayOf(14400f, 0f, -7199.5f * chart.viewPortHandler.contentWidth(), 0f, 1f, 0f, 0f, 0f, 1f)) }
+                chart.viewPortHandler.refresh(matrix, chart, false)
+                return Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888).also { chart.draw(Canvas(it)) }
+            }
+            val expected = render(false); val actual = render(true)
+            assertTrue("Minute zoom dots=$dots alerts=$alerts must match local rendering", expected.sameAs(actual))
+            expected.recycle(); actual.recycle()
+        }
+    }
+
     @Test fun `long axis remains bounded and dates round trip across DST`() {
         val chart = LineChart(RuntimeEnvironment.getApplication())
         chart.viewPortHandler.setChartDimens(600f,300f)

@@ -132,6 +132,8 @@ fun ChartViewPrototype(
     val icon = unitType.iconRes
     var description by remember(lineChart, unitsConverter, unitType) { mutableStateOf("") }
     var renderedHistory by remember(lineChart) { mutableStateOf<HistoryChartData?>(null) }
+    var renderedStyle by remember(lineChart) { mutableStateOf<Triple<Boolean, Pair<Double, Double>?, UnitType>?>(null) }
+    val drawingStyle = Triple(graphDrawDots, limits, unitType)
     val getRawValue = remember(unitsConverter, unitType) { unitsConverter.rawValueFormatter(unitType) }
 
     val latestPoint = chartData.lastOrNull()
@@ -260,6 +262,11 @@ fun ChartViewPrototype(
                 )
 
                 var longPressActive = false
+                var touchStartX = 0f
+                var touchStartY = 0f
+                var verticalScroll = false
+                var horizontalDrag = false
+                val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
 
                 val detector = GestureDetector(context,
                     object : GestureDetector.SimpleOnGestureListener() {
@@ -294,6 +301,22 @@ fun ChartViewPrototype(
 
                     when (event.actionMasked) {
                         MotionEvent.ACTION_MOVE -> {
+                            if (!longPressActive && event.pointerCount == 1 && chart.viewPortHandler.scaleY <= 1.001f) {
+                                val dx = kotlin.math.abs(event.x - touchStartX)
+                                val dy = kotlin.math.abs(event.y - touchStartY)
+                                if (!horizontalDrag && !verticalScroll) {
+                                    // MPAndroidChart starts dragging before Android's scroll slop.
+                                    // Let the parent accumulate movement until the direction is clear.
+                                    if (maxOf(dx, dy) < touchSlop) return@setOnTouchListener true
+                                    verticalScroll = dy > dx
+                                    horizontalDrag = !verticalScroll
+                                }
+                                if (verticalScroll) {
+                                    // A horizontal zoom must not steal scrolling through the chart list.
+                                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                                    return@setOnTouchListener true
+                                }
+                            }
                             if (longPressActive) {
 
                                 v.parent?.requestDisallowInterceptTouchEvent(true)
@@ -311,7 +334,10 @@ fun ChartViewPrototype(
                         }
                         MotionEvent.ACTION_DOWN -> {
                             longPressActive = false
+                            touchStartX = event.x; touchStartY = event.y
+                            verticalScroll = false; horizontalDrag = false
                         }
+                        MotionEvent.ACTION_POINTER_DOWN -> { verticalScroll = false; horizontalDrag = true }
                     }
 
                     longPressActive
@@ -322,7 +348,9 @@ fun ChartViewPrototype(
             update = { view ->
                 Timber.d("ChartView AndroidView - update $from pointsCount = ${chartData.size}")
 
-                if (history != null && renderedHistory !== history) {
+                if (history != null && (renderedHistory == null ||
+                        renderedHistory?.state?.overview !== history.state.overview ||
+                        renderedHistory?.state?.detail !== history.state.detail || renderedStyle != drawingStyle)) {
                     val matrix = Matrix(view.viewPortHandler.matrixTouch)
                     val previous = renderedHistory
                     val oldY = view.axisLeft.axisMinimum to view.axisLeft.axisMaximum
@@ -340,6 +368,7 @@ fun ChartViewPrototype(
                     } else view.fitScreen()
                     (view.marker as ChartMarkerView).getFrom = { from }
                     renderedHistory = history
+                    renderedStyle = drawingStyle
                     view.invalidate()
                 } else if (history == null && (view.data == null || view.highestVisibleX >= view.data.xMax)) {
                     addDataToChart(context, chartData, view, "", graphDrawDots, limits, from, to)

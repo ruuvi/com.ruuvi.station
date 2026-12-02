@@ -340,3 +340,44 @@ new localization strings are introduced.
 Six focused statistics/toolbar/empty-state Compose tests passed, including row
 bounds and absence of placeholder text from the accessibility tree. The APK built
 successfully; build 20261131 was installed in place with account/history preserved.
+
+
+### Raw detail continuity and maximum zoom, 2026-12-02
+
+On `feature/long-history`, the ten-day synthetic emulator reproduction reached the
+fork's maximum pinch zoom and found that one continuous line became three datasets:
+overview before the viewport, the detailed reading, and overview after it. That
+request boundary removed the connecting line/fill. A native bitmap regression also
+failed before the correction.
+
+`HistoryController.State.groups` now combines raw overview/detail samples in time
+order, gives detail priority within downloaded coverage, and preserves the original
+raw segment identity across the seam. Sampled vertices can be hours apart within a
+known continuous raw segment. True measurement gaps keep the fork's existing gap
+flags within the dataset (splitting them into datasets changes its fill style);
+unknown downloaded intervals still use separate datasets. Display context never
+becomes input to statistics or export. The transport, cache coverage, zoom detail
+producer and periodic delta refresh are unchanged.
+
+Validated on the existing Pixel 4 emulator with a separate synthetic application:
+14,401 minute readings over ten days, three synchronized charts, real pinches and
+pans, an exact one-minute matrix-boundary check, visible fill on both sides of the
+detailed reading, and repeated full zoom-out. The fixed journey made zero additional
+cloud-page calls and no extra Downloading progress cycles after initial coverage.
+The pre-fix app failed the same journey with three pieces instead of one. The shipped
+fork refuses pinch steps that overshoot its cap, so the test separately checks the
+exact matrix cap as well as the last accepted real pinch. The existing vertical-scroll,
+in-flight-download and Clear menu emulator regression also passed; its baseline now
+waits for the first Compose render before comparing dataset identity.
+
+Host validation: 74 distinct history/graph tests passed across the suite and the
+additional uncached-detail regression; the optional live API test was skipped.
+Checks include pixel parity with the original renderer (dots, fills, alerts and
+isolated stems), real gaps, missing coverage, sampling-wide seams, cancelled detail
+on full zoom-out, and an empty viewport between readings. Explicitly verified that
+zooming into an undownloaded two-hour interval still requests that interval and
+exposes all 121 minute readings and their raw statistics. Both emulator tests passed.
+The normal `withoutFileLogsDebug` APK built successfully and `git diff --check` passed.
+No account payloads, real cloud requests, backend changes, commits or pushes were used
+for this validation. The initially attempted tablet emulator had System UI/package
+installation stalls; the phone emulator supplied the successful gesture results.
