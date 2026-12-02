@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -27,6 +28,23 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [35], qualifiers = "en-rUS-w411dp-h900dp-port")
 class HistorySyncControlTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun `history dialogs have readable text in light and dark themes`() {
+        var dark by mutableStateOf(false)
+        var exporting by mutableStateOf(false)
+        compose.setContent { RuuviTheme(darkTheme = dark) { HistoryStatus(true, exporting, null, {}, {}) } }
+        for (mode in listOf(false, true)) for (export in listOf(false, true)) {
+            compose.runOnIdle { dark = mode; exporting = export }
+            val text = if (export) "Preparing export" else "Could not load history"
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(text).assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val foreground = layouts.single().layoutInput.style.color
+            val background = if (mode) com.ruuvi.station.app.ui.theme.darkPalette.background else com.ruuvi.station.app.ui.theme.lightPalette.background
+            val high = maxOf(foreground.luminance(), background.luminance())
+            val low = minOf(foreground.luminance(), background.luminance())
+            assertTrue("Readable dialog in dark=$mode export=$export", (high + .05f) / (low + .05f) >= 4.5f)
+        }
+    }
 
     @Test fun `first statistics reserve their row without showing or announcing dashes`() {
         var display by mutableStateOf(com.ruuvi.station.history.HistoryStatisticsDisplay(
@@ -117,7 +135,7 @@ class HistorySyncControlTest {
             compose.runOnIdle { width = size }
             val plot = compose.onNodeWithTag("plot").fetchSemanticsNode().boundsInRoot
             val duration = compose.onNodeWithTag("historyDuration").fetchSemanticsNode().boundsInRoot
-            for ((fraction, title) in listOf(0f to "Downloading (0%)", .38f to "Downloading (38%)", 1f to "Downloading (100%)", null to "Sync")) {
+            for ((fraction, title) in listOf(0f to "Downloading (0%)", .0009f to "Downloading (<1%)", .999f to "Downloading (99%)", .38f to "Downloading (38%)", 1f to "Downloading (100%)", null to "Sync")) {
                 compose.runOnIdle { progress = fraction }
                 compose.onNodeWithText(title).assertIsDisplayed()
                 val layouts = mutableListOf<TextLayoutResult>()

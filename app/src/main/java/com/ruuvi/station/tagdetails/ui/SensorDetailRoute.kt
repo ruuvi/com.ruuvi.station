@@ -778,9 +778,12 @@ private fun ColumnScope.SensorHistoryContent(
         historyProgress = historyState.progress.takeIf { longerHistory && historyState.sensor == sensor.id },
     )
 
-    if (longerHistory && (historyDays > 0 || historySetupError)) HistoryStatus(
-        historySetupError || historyState.error > 0 && historyState.progress == null,
-        exporting, historyCustom, viewModel::retryLongerHistory, viewModel::cancelHistoryExport)
+    // Pager neighbors are composed too. Their dialogs must never use the active sensor's error.
+    if (selected && longerHistory && (historyDays > 0 || historySetupError == sensor.id)) key(sensor.id) {
+        HistoryStatus(
+            historySetupError == sensor.id || historyState.failureFor(sensor.id),
+            exporting, historyCustom, viewModel::retryLongerHistory, viewModel::cancelHistoryExport)
+    }
 
     ChartsView(
         modifier = Modifier.weight(1f),

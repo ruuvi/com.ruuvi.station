@@ -21,10 +21,15 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
         snapshots(sensor, window, metrics, scope, decoderKey, refresh, local, decode, null)
 
     fun snapshots(sensor: String, window: HistoryWindow, metrics: List<String>, scope: String, decoderKey: String,
-                  refresh: HistoryRefresh?, local: HistoryLocalLoad, decode: HistoryDecode, previewKey: String?): Flow<HistoryProgress> = flow {
+                  refresh: HistoryRefresh?, local: HistoryLocalLoad, decode: HistoryDecode, previewKey: String?,
+                  initialLocal: (suspend () -> HistoryPlot?)? = null): Flow<HistoryProgress> = flow {
         val savedPreview = previewKey?.let { cache.previews.read(scope, sensor, it, window) }
         savedPreview?.let { emit(HistoryProgress(it, 0f, 0, 0, preview = true)) }
         val now = clock(); val split = now / 1000 - 86400
+        val candidates = cache.candidates(scope, sensor, now)
+        val localPreview = if (savedPreview == null && candidates.none { it.window.intersect(window) != null })
+            HistoryDiagnostics.measure("local_preview") { initialLocal?.invoke() } else null
+        localPreview?.let { emit(HistoryProgress(it, 0f, 0, 0)) }
         val run = Run(sensor, window, metrics, split, local, decode)
         val revalidate = refresh != null && refresh.networkSince == null && refresh.since != Long.MAX_VALUE
         val preview = if (revalidate) Run(sensor, window, metrics, split, local, decode) else run
@@ -33,11 +38,12 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
         suspend fun publish(state: Run, force: Boolean = false, complete: Boolean = false) {
             if (!force && clock() - lastPublish < 250) return
             lastPublish = clock()
-            val update = state.progress(complete)
+            val raw = state.progress(complete)
+            val update = if (localPreview != null) raw.copy(plot = raw.plot.withLocalPreview(localPreview)) else raw
             // Conflation must never replace the ready preview with a half-rebuilt graph.
             emit(if (savedPreview != null && !complete) update.copy(plot = savedPreview, preview = true) else update)
         }
-        for (entry in cache.candidates(scope, sensor, now)) {
+        for (entry in candidates) {
             currentCoroutineContext().ensureActive()
             // A downloaded second remains available when it ages past the 24-hour split.
             val range = entry.window.intersect(window) ?: continue
@@ -71,7 +77,7 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
             loader.pages(request) { page, query, checked ->
                 val values = run.include(page, listOf(checked), query.mode, null)
                 run.networkPages++; run.networkCovered += checked.seconds
-                cache.save(page, query, checked, scope, clock(), decoderKey, values)
+                HistoryDiagnostics.measure("archive_write") { cache.save(page, query, checked, scope, clock(), decoderKey, values) }
                 if (!(staleRecent && refresh != null && checked.since >= refresh.since)) publish(run, force = run.networkPages == 1)
             }
         }
@@ -94,12 +100,16 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
         }
         suspend fun include(page: HistoryPage, ranges: List<HistoryWindow>, mode: HistoryMode,
                             prepared: List<Map<String, Double>>?): List<Map<String, Double>> {
-            val values = prepared ?: page.readings.map { currentCoroutineContext().ensureActive(); decode(it) }
+            val values = prepared ?: HistoryDiagnostics.measure("decode") {
+                page.readings.map { currentCoroutineContext().ensureActive(); decode(it) }
+            }
             for (range in ranges) {
                 val rows = page.readings.mapIndexedNotNull { index, row ->
                     if (row.timestamp in range) HistoryValues(row.timestamp, values[index]) else null
                 }
-                HistoryLocalMerger.merge(rows, range, { it.timestamp }, local) { summary.addPage(it) }
+                HistoryDiagnostics.measure("local_merge") {
+                    HistoryLocalMerger.merge(rows, range, { it.timestamp }, local) { summary.addPage(it) }
+                }
                 coverage.getValue(mode).insert(range)
             }
             return values

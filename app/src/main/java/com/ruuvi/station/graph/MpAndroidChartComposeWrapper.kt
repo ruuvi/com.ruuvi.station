@@ -3,8 +3,6 @@ package com.ruuvi.station.graph
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
-import java.text.SimpleDateFormat
-import java.util.Locale
 import com.github.mikephil.charting.renderer.LineChartRenderer
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -609,7 +607,7 @@ private fun addDataToChart(
     chart.axisLeft.axisMinimum = bounds?.first?.toFloat()?.minus(1f) ?: if (data.isEmpty()) 0f else set.yMin - 1f
     chart.axisLeft.axisMaximum = bounds?.second?.toFloat()?.plus(1f) ?: if (data.isEmpty()) 1f else set.yMax + 1f
     chart.axisLeft.setDrawTopYLabelEntry(false)
-    chart.axisLeft.valueFormatter = object : IAxisValueFormatter {
+    chart.axisLeft.valueFormatter = if (history != null) HistoryNumberAxisFormatter() else object : IAxisValueFormatter {
         override fun getFormattedValue(p0: Double, p1: AxisBase?): String {
             return formatDoubleToString(p0)
         }
@@ -617,14 +615,10 @@ private fun addDataToChart(
 
     chart.data = LineData(sets)
     chart.data.isHighlightEnabled = true
-    chart.xAxis.valueFormatter = object : IAxisValueFormatter {
+    chart.xAxis.valueFormatter = if (history != null) HistoryDateAxisFormatter(context, from) { chart.visibleXRange.toDouble() } else object : IAxisValueFormatter {
         override fun getFormattedValue(value: Double, p1: AxisBase?): String {
             val date = Date(value.toLong() + from)
-            return if (history != null && chart.visibleXRange >= 60L * 86400_000) {
-                SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(date)
-            } else if (history != null && chart.visibleXRange >= 2L * 86400_000) {
-                date.localizedDate(context, includeYear = chart.visibleXRange > 365L * 86400_000)
-            } else if (date.isStartOfTheDay()) {
+            return if (date.isStartOfTheDay()) {
                 date.localizedDate(context, includeYear = false)
             } else {
                 DateFormat.getTimeInstance(DateFormat.SHORT).format(date).replace(" ","")

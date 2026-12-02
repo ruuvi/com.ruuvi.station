@@ -16,6 +16,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -105,16 +107,26 @@ class ProgressiveHistoryRepository(
         TagSensorReading(BluetoothLibrary.decode(sensor, row.data, row.rssi ?: 0), Date(row.timestamp * 1000))
             .copy(rssi = row.rssi)
     } catch (_: Exception) { throw HistoryFailure.Invalid() }
-    fun snapshots(access: Access, window: HistoryWindow, metrics: List<String>, refresh: HistoryRefresh, previewKey: String? = null, valueRevision: String = "",
-                  values: (TagSensorReading) -> Map<String, Double>) = stream(access).snapshots(
-        access.sensor, window, metrics, access.scope, access.revision + (if (valueRevision.isEmpty()) "" else "|$valueRevision") + "|" + metrics.sorted().joinToString(), refresh,
-        local = { range, cursor ->
-            authorize(access)
-            val page = local.readHistoryPage(access.sensor, range, cursor)
-            HistoryLocalPage(page.rows.map { HistoryValues(it.createdAt.time / 1000, values(access.calibrate(it))) }, page.next)
-        }, decode = { values(access.calibrate(decode(access.sensor, it))) }, previewKey = previewKey)
-        .onEach { authorize(access) }
-        .flowOn(Dispatchers.IO)
+    fun snapshots(access: Access, window: HistoryWindow, metrics: List<String>, refresh: HistoryRefresh,
+                  previewKey: String? = null, valueRevision: String = "",
+                  values: (TagSensorReading) -> Map<String, Double>) = flow {
+        HistoryWorkCoordinator.shared.foreground {
+            val localLoad: HistoryLocalLoad = { range, cursor ->
+                authorize(access)
+                val page = local.readHistoryPage(access.sensor, range, cursor)
+                HistoryLocalPage(page.rows.map {
+                    HistoryValues(it.createdAt.time / 1000, values(access.calibrate(it)))
+                }, page.next)
+            }
+            val decoderKey = access.revision + (if (valueRevision.isEmpty()) "" else "|$valueRevision") +
+                "|" + metrics.sorted().joinToString()
+            emitAll(stream(access).snapshots(
+                access.sensor, window, metrics, access.scope, decoderKey, refresh,
+                local = localLoad, decode = { values(access.calibrate(decode(access.sensor, it))) },
+                previewKey = previewKey,
+                initialLocal = { HistoryLocalPreview.load(window, metrics, localLoad) }))
+        }
+    }.onEach { authorize(access) }.flowOn(Dispatchers.IO)
 
     suspend fun records(access: Access, window: HistoryWindow, consume: suspend (List<TagSensorReading>) -> Unit) = withContext(Dispatchers.IO) {
         authorize(access)

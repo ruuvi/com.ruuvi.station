@@ -81,7 +81,7 @@ fun HistoryDurationMenu(period: Period, days: Int, presets: Boolean, custom: His
                 items(historyDurationHours(days, presets)) { hours ->
                     DropdownMenuItem(onClick = { select(hours); expanded = false }) {
                         Text(durationLabel(hours, presets), color = if (custom == null && period.value == hours)
-                            RuuviStationTheme.colors.accent else RuuviStationTheme.colors.buttonText)
+                            RuuviStationTheme.colors.accent else RuuviStationTheme.colors.settingsTitleText)
                     }
                 }
             }
@@ -126,7 +126,7 @@ fun HistoryCalendar(days: Int, window: HistoryWindow?, select: (HistoryWindow) -
         val colors = RuuviStationTheme.colors
         androidx.compose.material3.MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme(
             primary = colors.accent, surface = colors.background, surfaceContainerHigh = colors.background,
-            onSurface = colors.buttonText, onSurfaceVariant = colors.buttonText
+            onSurface = colors.settingsTitleText, onSurfaceVariant = colors.settingsTitleText
         )) {
             DatePickerDialog(onDismissRequest = { expanded = false }, confirmButton = {
                 TextButton(enabled = state.selectedStartDateMillis != null && state.selectedEndDateMillis != null, onClick = {
@@ -139,7 +139,7 @@ fun HistoryCalendar(days: Int, window: HistoryWindow?, select: (HistoryWindow) -
             }, dismissButton = {
                 TextButton(onClick = { expanded = false }) { Text(stringResource(R.string.cancel), color = colors.accent) }
             }) {
-                DateRangePicker(state, title = { Text(stringResource(R.string.history_custom_dates), modifier = Modifier.padding(16.dp), color = colors.buttonText) },
+                DateRangePicker(state, title = { Text(stringResource(R.string.history_custom_dates), modifier = Modifier.padding(16.dp), color = colors.settingsTitleText) },
                     headline = null, showModeToggle = false, modifier = Modifier.fillMaxWidth()
                         .heightIn(max = (LocalConfiguration.current.screenHeightDp - 140).coerceAtLeast(180).dp))
             }
@@ -166,13 +166,13 @@ fun HistoryStatus(failed: Boolean, exporting: Boolean, custom: HistoryWindow?, r
     if (exporting) {
         AlertDialog(onDismissRequest = cancel,
             backgroundColor = RuuviStationTheme.colors.background,
-            contentColor = RuuviStationTheme.colors.buttonText,
+            contentColor = RuuviStationTheme.colors.settingsTitleText,
             text = { Text(stringResource(R.string.history_preparing_export)) },
             confirmButton = { TextButton(onClick = cancel) { Text(stringResource(R.string.cancel), color = RuuviStationTheme.colors.accent) } })
     } else if (failed && !dismissed) {
         AlertDialog(onDismissRequest = { dismissed = true },
             backgroundColor = RuuviStationTheme.colors.background,
-            contentColor = RuuviStationTheme.colors.buttonText,
+            contentColor = RuuviStationTheme.colors.settingsTitleText,
             text = { Text(stringResource(R.string.history_load_failed)) },
             confirmButton = { TextButton(onClick = { dismissed = true; retry() }) { Text(stringResource(R.string.try_again), color = RuuviStationTheme.colors.accent) } },
             dismissButton = { TextButton(onClick = { dismissed = true }) { Text(stringResource(R.string.close), color = RuuviStationTheme.colors.accent) } })

@@ -20,6 +20,11 @@ data class HistoryChartData(
     fun statistics(): HistoryStatistics? = state.statistics(metric)
     fun statisticsDisplay() = state.statisticsDisplay(metric)
     fun bounds(): Pair<Double, Double>? {
+        // Only settled, fully prepared detail can change automatic Y bounds.
+        // Explicit Y zoom is preserved separately by the chart wrapper.
+        val detail = state.detail?.takeIf { state.zoomed && !state.moving && it.complete &&
+            !it.statisticsPartial && it.window == state.visible }
+        detail?.statistics?.get(metric)?.let { return it.minimum to it.maximum }
         val values = listOfNotNull(state.overview?.statistics?.get(metric), state.detail?.statistics?.get(metric))
         // Retained archive context can outlive raw cache pages. Keep its visible extrema
         // inside the Y axis even when the statistics are explicitly partial.
@@ -34,7 +39,18 @@ data class HistoryChartData(
  * Only replace its distance-based gap classification with raw-reading segment identity.
  */
 class HistoryLineChartRenderer(chart: LineChart) : LineChartRenderer(chart, chart.animator, chart.viewPortHandler) {
+    // Attached history datasets are immutable; new plots install a new renderer.
+    // The fork rebuilds intersections on every draw. Reuse the finished geometry
+    // until either the dataset or its alert limits change.
+    private data class Prepared(val top: Float?, val bottom: Float?, val data: ILineDataSet)
+    private val prepared = java.util.IdentityHashMap<ILineDataSet, Prepared>()
+    override fun releaseBitmap() {
+        prepared.clear()
+        super.releaseBitmap()
+    }
     override fun buildLineDataSetWithIntersections(data: ILineDataSet, top: Float?, bottom: Float?, maximumGap: Float): ILineDataSet {
+        val cached = prepared[data]
+        if (cached != null && cached.top == top && cached.bottom == bottom) return cached.data
         val original = (0 until data.entryCount).map { data.getEntryForIndex(it) }
         if (original.isEmpty() || original.any { it.data !is HistorySample })
             return super.buildLineDataSetWithIntersections(data, top, bottom, maximumGap)
@@ -49,6 +65,8 @@ class HistoryLineChartRenderer(chart: LineChart) : LineChartRenderer(chart, char
             entry.isGap = index == 0 || rawGap(low)
             entry.isSinglePoint = actual && (low == 0 || rawGap(low)) && (low == original.lastIndex || rawGap(low + 1))
         }
+        if (prepared.size >= 16) prepared.clear()
+        prepared[data] = Prepared(top, bottom, built)
         return built
     }
 }

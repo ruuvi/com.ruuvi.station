@@ -82,8 +82,8 @@ class SensorCardViewModel(
     private var historyExportJob: Job? = null
     private var historyAccess: ProgressiveHistoryRepository.Access? = null
     private var activeHistorySensor: String? = null
-    private var historySetupFailed = MutableStateFlow(false)
-    val historySetupError: StateFlow<Boolean> = historySetupFailed
+    private var historySetupFailed = MutableStateFlow<String?>(null)
+    val historySetupError: StateFlow<String?> = historySetupFailed
     fun usesLongerHistory(sensor: RuuviTag) = progressiveHistory?.enabled() == true && sensor.networkSensor
     fun useHistoryDurationPresets() = progressiveHistory?.presets() ?: true
 
@@ -108,7 +108,7 @@ class SensorCardViewModel(
                     _historyDays.value = access.days
                     val selectableHours = (if (access.days > 0) access.days else GlobalSettings.historyLengthDays) * 24
                     if (chartViewPeriod.value.value > selectableHours) setViewPeriod(selectableHours)
-                    historySetupFailed.value = false
+                    historySetupFailed.value = null
                     if (access.days > 0) {
                         val now = System.currentTimeMillis() / 1000
                         val allowance = HistoryWindow(maxOf(0, now - access.days * 86400L), now)
@@ -131,7 +131,8 @@ class SensorCardViewModel(
                     } else historyController.stop(clear = true)
                 } catch (error: Exception) {
                     currentCoroutineContext().ensureActive()
-                    historySetupFailed.value = true
+                    historySetupFailed.value = sensorId
+                    HistoryDiagnostics.failure("access", error)
                     if (error is HistoryFailure.Access || error is HistoryFailure.Http && error.status in listOf(401, 403)) {
                         historyAccess?.let { repository.remove(it) }
                         historyController.stop(clear = true)
@@ -157,7 +158,7 @@ class SensorCardViewModel(
         historyWake.trySend(Unit)
         historyExportJob?.cancel()
     }
-    fun retryLongerHistory() { historySetupFailed.value = false; historyWake.trySend(Unit); historyController.refresh() }
+    fun retryLongerHistory() { historySetupFailed.value = null; historyWake.trySend(Unit); historyController.refresh() }
     fun cancelHistoryExport() { historyExportJob?.cancel() }
 
     private fun progressiveChartData(sensorId: String): Flow<MutableList<ChartContainer>> = historyState

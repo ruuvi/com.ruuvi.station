@@ -25,20 +25,22 @@ class HistoryTransport(private val client: OkHttpClient = OkHttpClient.Builder()
     suspend fun load(query: HistoryQuery, endpoint: String, token: String): HistoryPage = withContext(Dispatchers.IO) {
         val wire = if (query.window.since == query.window.until)
             query.copy(window = HistoryWindow(maxOf(0, query.window.since - 1), maxOf(1, query.window.until))) else query
-        val json = request(endpoint, "get", token, mapOf("sensor" to query.sensor, "since" to wire.window.since.toString(),
-            "until" to wire.window.until.toString(), "limit" to HistoryQuery.PAGE_SIZE.toString(), "sort" to "desc", "mode" to query.mode.name.lowercase()))
-        val page = try {
-            val data = json.getAsJsonObject("data")
-            val rows = data.getAsJsonArray("measurements").map { item ->
-                val row = item.asJsonObject
-                HistoryReading(integer(row.get("timestamp")), string(row.get("data")),
-                    row.get("rssi")?.takeUnless { it.isJsonNull }?.let { integer(it).also { value -> if (value !in -128..127) throw HistoryFailure.Invalid() }.toInt() })
-            }
-            HistoryPage(string(data.get("sensor")), rows)
-        } catch (_: Exception) { throw HistoryFailure.Invalid() }
-        wire.validate(page)
-        val result = page.copy(readings = page.readings.filter { it.timestamp in query.window })
-        query.validate(result); result
+        val json = HistoryDiagnostics.measure("http") { request(endpoint, "get", token, mapOf("sensor" to query.sensor, "since" to wire.window.since.toString(),
+            "until" to wire.window.until.toString(), "limit" to HistoryQuery.PAGE_SIZE.toString(), "sort" to "desc", "mode" to query.mode.name.lowercase())) }
+        HistoryDiagnostics.measure("response_validate") {
+            val page = try {
+                val data = json.getAsJsonObject("data")
+                val rows = data.getAsJsonArray("measurements").map { item ->
+                    val row = item.asJsonObject
+                    HistoryReading(integer(row.get("timestamp")), string(row.get("data")),
+                        row.get("rssi")?.takeUnless { it.isJsonNull }?.let { integer(it).also { value -> if (value !in -128..127) throw HistoryFailure.Invalid() }.toInt() })
+                }
+                HistoryPage(string(data.get("sensor")), rows)
+            } catch (_: Exception) { throw HistoryFailure.Invalid() }
+            wire.validate(page)
+            val result = page.copy(readings = page.readings.filter { it.timestamp in query.window })
+            query.validate(result); result
+        }
     }
     suspend fun allowance(sensor: String, endpoint: String, token: String): Int = withContext(Dispatchers.IO) {
         val json = request(endpoint, "sensors-dense", token, mapOf("sensor" to sensor, "measurements" to "false", "alerts" to "false", "sharedToMe" to "true", "sharedToOthers" to "false"))

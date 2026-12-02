@@ -43,6 +43,39 @@ class HistoryRenderingTest {
             Entry(x, y, HistorySample(x.toLong() / 1000, y.toDouble(), segment))
         }
     }
+    @Test fun settledDetailUsesItsOwnExtremaWithoutFlatteningOrChangingTheOverview() {
+        val timeline = com.ruuvi.station.history.HistoryWindow(0, 10000)
+        val minute = com.ruuvi.station.history.HistoryWindow(1000, 1060)
+        val overview = com.ruuvi.station.history.HistoryPlot(timeline, statistics = mapOf("t" to com.ruuvi.station.history.HistoryStatistics(-20.0, 100.0, 20.0)), complete = true)
+        val detail = com.ruuvi.station.history.HistoryPlot(minute, statistics = mapOf("t" to com.ruuvi.station.history.HistoryStatistics(19.0, 21.0, 20.0)), complete = true)
+        fun bounds(state: HistoryController.State) = com.ruuvi.station.graph.HistoryChartData(state, "t", emptyList(), {}, { _, _ -> }).bounds()
+        val ready = HistoryController.State(overview = overview, detail = detail, visible = minute)
+        assertEquals(19.0 to 21.0, bounds(ready))
+        assertEquals(-20.0 to 100.0, bounds(ready.copy(moving = true)))
+        assertEquals(-20.0 to 100.0, bounds(ready.copy(detail = detail.copy(complete = false))))
+        assertEquals(-20.0 to 100.0, bounds(ready.copy(detail = null, visible = timeline)))
+    }
+
+    @Test fun `prepared geometry is reused and invalidates when alert limits change or renderer releases`() {
+        val chart = LineChart(RuntimeEnvironment.getApplication())
+        val renderer = HistoryLineChartRenderer(chart)
+        val set = LineDataSet(entries(fixtures[2]), "")
+        val first = renderer.buildLineDataSetWithIntersections(set, null, null, 3_600_000f)
+        assertSame(first, renderer.buildLineDataSetWithIntersections(set, null, null, 3_600_000f))
+        val alerts = renderer.buildLineDataSetWithIntersections(set, 3f, 1.5f, 3_600_000f)
+        assertNotSame(first, alerts)
+        assertSame(alerts, renderer.buildLineDataSetWithIntersections(set, 3f, 1.5f, 3_600_000f))
+        val fresh = HistoryLineChartRenderer(chart).buildLineDataSetWithIntersections(set, 3f, 1.5f, 3_600_000f)
+        assertEquals(fresh.entryCount, alerts.entryCount)
+        for (i in 0 until fresh.entryCount) {
+            val a = fresh.getEntryForIndex(i) as GapEntry; val b = alerts.getEntryForIndex(i) as GapEntry
+            assertEquals(a.x, b.x, 0f); assertEquals(a.y, b.y, 0f)
+            assertEquals(a.isGap, b.isGap); assertEquals(a.isSinglePoint, b.isSinglePoint)
+        }
+        renderer.releaseBitmap()
+        assertNotSame(alerts, renderer.buildLineDataSetWithIntersections(set, 3f, 1.5f, 3_600_000f))
+    }
+
     @Test fun `raw gap flags match the shipped renderer for unsampled readings`() {
         val chart = LineChart(RuntimeEnvironment.getApplication())
         val legacy = LineChartRenderer(chart, chart.animator, chart.viewPortHandler)
@@ -86,7 +119,9 @@ class HistoryRenderingTest {
                 if (history) chart.renderer = HistoryLineChartRenderer(chart)
                 chart.measure(View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY))
                 chart.layout(0,0,600,300); chart.notifyDataSetChanged()
-                return Bitmap.createBitmap(600,300,Bitmap.Config.ARGB_8888).also { chart.draw(Canvas(it)) }
+                return Bitmap.createBitmap(600,300,Bitmap.Config.ARGB_8888).also {
+                    chart.draw(Canvas(it)); it.eraseColor(android.graphics.Color.TRANSPARENT); chart.draw(Canvas(it))
+                }
             }
             val expected = render(false); val actual = render(true)
             assertTrue("fixture=$fixture dots=$dots limits=$limits", expected.sameAs(actual))

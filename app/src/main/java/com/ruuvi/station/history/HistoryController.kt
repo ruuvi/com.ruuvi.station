@@ -22,6 +22,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
                      val moving: Boolean = false,
                      val failed: Boolean = false,
                      val retainedStatistics: Map<String, HistoryStatistics> = emptyMap()) {
+        fun failureFor(id: String) = sensor == id && error > 0 && progress == null
         val timeline get() = overview?.window
         val zoomed get() = visible != null && visible != timeline
         fun statistics(metric: String): HistoryStatistics? {
@@ -111,7 +112,9 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
     fun start(sensor: String, key: String, window: HistoryWindow, rolling: Boolean = true, previewScope: String? = null,
               source: (HistoryWindow, HistoryRefresh) -> Flow<HistoryProgress>) {
         if (identity == key && mutable.value.sensor == sensor && mutable.value.timeline != null) return
+        val changedSensor = mutable.value.sensor != sensor
         stop(clear = true)
+        if (changedSensor) retryNotBefore = 0
         identity = key; this.source = source; this.rolling = rolling
         refresh = HistoryRefresh.opening(clock())
         val saved = previewScope?.let { previews?.peek(it, sensor, key, window) }
@@ -158,7 +161,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
         runId++; task?.cancel(); task = null; runningWindow = null; pendingPlot = null
         mutable.value = state.copy(visible = window, detail = if (window == timeline) null else state.detail)
         if (activeGesture) return
-        if (window == timeline && state.overview?.complete == true) { mutable.value = mutable.value.copy(progress = null); schedule() }
+        if (window == timeline && state.overview?.complete == true) { mutable.value = mutable.value.copy(progress = null, error = 0, failed = false); schedule() }
         else run(window, window != timeline)
     }
     fun refresh(silent: Boolean = false, reportFailure: Boolean = true) {
@@ -194,6 +197,11 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
                     // A completed graph stays visible while a timer checks recent readings.
                     // Cache replay is not a new user-initiated download/progress cycle.
                     if (silent && !update.plot.complete) return@collect
+                    // Keep overview/previous detail intact until the settled window is prepared.
+                    if (detail && !update.plot.complete) {
+                        mutable.value = mutable.value.copy(progress = if (update.downloading) update.fraction else null)
+                        return@collect
+                    }
                     if (update.preview) {
                         if (holdingPreview) {
                             mutable.value = mutable.value.copy(progress = if (update.downloading) update.fraction else null)
@@ -226,12 +234,10 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
                 currentCoroutineContext().ensureActive()
                 if (generation != this@HistoryController.generation || run != runId) return@launch
                 task = null
-                if (error is HistoryFailure.Http) {
-                    timber.log.Timber.w("History request failed: HTTP %d; automatic=%s", error.status, !reportFailure || silent)
-                }
+                HistoryDiagnostics.failure("graph", error)
                 val lost = error is HistoryFailure.Access || error is HistoryFailure.Http && error.status in listOf(401, 403)
                 val number = mutable.value.error + if (reportFailure && !silent || lost) 1 else 0
-                mutable.value = if (lost) State(error = number, lostAccess = true) else mutable.value.copy(progress = null, error = number, failed = true)
+                mutable.value = if (lost) State(sensor = mutable.value.sensor, error = number, lostAccess = true) else mutable.value.copy(progress = null, error = number, failed = true)
                 val retry = when (error) {
                     is HistoryFailure.Http -> if (error.status in listOf(408, 429, 500, 502, 503, 504)) maxOf(60000, error.retryAfterMillis ?: 60000) else null
                     is IOException -> 60000L
@@ -243,8 +249,11 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
     }
     private fun schedule(delayMillis: Long = 60000) {
         timer?.cancel()
-        val visible = mutable.value.visible ?: return
-        if (visible.until < clock() / 1000 - 300) return
+        val state = mutable.value
+        val visible = state.visible ?: return
+        // An old zoom stays quiet, but returning to the rolling overview must resume
+        // tail updates even when its last completed window is now several minutes old.
+        if (visible.until < clock() / 1000 - 300 && (!rolling || state.zoomed)) return
         timer = scope.launch {
             delay(delayMillis)
             if (mutable.value.overview?.complete == true) refresh = HistoryRefresh.live(clock())

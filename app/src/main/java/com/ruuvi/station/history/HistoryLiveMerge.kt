@@ -15,7 +15,7 @@ fun HistoryPlot.preservingLoadedHistory(previous: HistoryPlot): HistoryPlot {
     return copy(samples = merged, coverage = combinedCoverage.ranges)
 }
 
-private fun reduceLiveSamples(points: List<HistorySample>, window: HistoryWindow): List<HistorySample> {
+internal fun reduceLiveSamples(points: List<HistorySample>, window: HistoryWindow): List<HistorySample> {
     if (points.size <= HistorySampler.MAX_POINTS) return points
     val bins = (HistorySampler.MAX_POINTS - 2) / 2
     val selected = linkedMapOf<Long, HistorySample>()

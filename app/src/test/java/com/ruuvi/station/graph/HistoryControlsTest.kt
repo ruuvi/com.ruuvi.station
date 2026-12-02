@@ -3,6 +3,9 @@ package com.ruuvi.station.graph
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import com.ruuvi.station.app.ui.theme.RuuviTheme
 import com.ruuvi.station.util.Period
@@ -45,6 +48,13 @@ class HistoryControlsTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(historyDurationHours(1096,false).lastIndex)
         compose.onNodeWithText("1096 days").performClick()
         compose.runOnIdle { assertEquals(26304, selected) }
+    }
+    @Test fun `granular duration dialog has readable text in light mode`() {
+        compose.setContent { RuuviTheme(darkTheme = false) { HistoryDurationMenu(Period.Hour1,1096,false,null) {} } }
+        compose.onNodeWithTag("historyDuration").performClick()
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("2 hours").assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertTrue(layouts.single().layoutInput.style.color.luminance() < .15f)
     }
     @Test fun `changing preset presentation preserves arbitrary selected durations`() {
         compose.setContent { RuuviTheme(darkTheme = true) { HistoryDurationMenu(Period.getInstance(400 * 24),1096,true,null) {} } }
