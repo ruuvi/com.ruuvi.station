@@ -93,6 +93,42 @@ class HistoryPipelineTest {
         assertNull(controller.state.value.progress); controller.stop()
     }
 
+    @Test fun `zooming into undownloaded coverage still fetches and renders the finer raw readings`() = runBlocking {
+        val now = 1_900_000_000L
+        val window = HistoryWindow(now - 10 * 86400, now)
+        val zoom = HistoryWindow(window.since + 86400, window.since + 86400 + 7200)
+        val blocked = CompletableDeferred<Unit>()
+        val requests = java.util.Collections.synchronizedList(mutableListOf<HistoryQuery>())
+        val stream = HistoryStream(HistoryPageCache(folder.newFolder()), { query ->
+            requests.add(query)
+            if (query.mode == HistoryMode.SPARSE && query.window.since == window.since) {
+                blocked.complete(Unit)
+                awaitCancellation()
+            }
+            val rows = (query.window.until downTo query.window.since step 60L).take(1500)
+                .map { HistoryReading(it, "14", null) }
+            HistoryPage(sensor, rows)
+        }, clock = { now * 1000 })
+        val controller = HistoryController(this, clock = { now * 1000 })
+        try {
+            controller.start(sensor, "zoom-unloaded", window) { bounds, refresh ->
+                stream.snapshots(sensor, bounds, listOf("t"), HistoryPageCache.hash("zoom-unloaded"), "v1", refresh,
+                    { _, _ -> HistoryLocalPage(emptyList(), null) }, { mapOf("t" to 20.0) })
+            }
+            withTimeout(10000) { blocked.await() }
+            val before = requests.size
+            controller.interaction(true)
+            controller.move(zoom.since.toDouble(), zoom.until.toDouble())
+            controller.interaction(false)
+            val ready = withTimeout(10000) { controller.state.first { it.detail?.complete == true && it.detail.window == zoom } }
+            assertEquals(121L, ready.detail!!.readings)
+            assertEquals(121, ready.detail.samples.getValue("t").size)
+            assertEquals(listOf(zoom), requests.drop(before).map { it.window })
+            assertEquals(121, ready.groups("t").flatten().count { it.timestamp in zoom })
+            assertEquals(HistoryStatistics(20.0, 20.0, 20.0), ready.statistics("t"))
+        } finally { controller.stop() }
+    }
+
     @Test fun `incremental refresh after cache eviction never reloads archive and preserves old plot`() = runBlocking {
         var now = 100_000_000L
         val queries = mutableListOf<HistoryQuery>()
