@@ -110,12 +110,12 @@ class RuuviToastInAppFallbackTest {
     }
 
     @Test
-    fun `a new in-app toast replaces the visible one and cancel removes it`() {
+    fun `a replacing in-app toast replaces the visible one and cancel removes it`() {
         setNotificationsEnabled(false)
         val activity = createActivity()
 
         activity.showToast("Saving")
-        activity.showToast("Saved")
+        activity.showToast("Saved", replaceCurrent = true)
 
         assertEquals(1, activity.inAppToasts().size)
         assertEquals("Saved", activity.inAppToastText())
@@ -124,6 +124,62 @@ class RuuviToastInAppFallbackTest {
         assertNotNull(activity.inAppToast())
         RuuviToast.cancel("Saved")
         assertNull(activity.inAppToast())
+    }
+
+    @Test
+    fun `a different in-app toast waits for the visible one`() {
+        setNotificationsEnabled(false)
+        val activity = createActivity()
+
+        activity.showToast("Measurements may be outdated")
+        activity.showToast("Date and time are set manually")
+
+        assertEquals(1, activity.inAppToasts().size)
+        assertEquals("Measurements may be outdated", activity.inAppToastText())
+
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(ToastDuration.Short.visibleMillis, TimeUnit.MILLISECONDS)
+        assertEquals(1, activity.inAppToasts().size)
+        assertEquals("Date and time are set manually", activity.inAppToastText())
+
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(ToastDuration.Short.visibleMillis, TimeUnit.MILLISECONDS)
+        assertNull(activity.inAppToast())
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun `a queued toast about one screen is dropped once the user has left it`() {
+        RuuviToast.init(context as Application)
+        val dashboardController = buildActivity().setup()
+        val dashboard = dashboardController.get().apply {
+            setTheme(R.style.AppTheme)
+            setContentView(FrameLayout(this))
+        }
+        dashboard.showToast("Sensor removed")
+        RuuviToast.show(dashboard, "Date and time are set manually", followToNextScreen = false)
+        dashboardController.pause()
+        val next = createActivity()
+        dashboardController.stop()
+
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(ToastDuration.Short.visibleMillis, TimeUnit.MILLISECONDS)
+
+        assertNull(dashboard.inAppToast())
+        assertNull(next.inAppToast())
+        assertFalse(RuuviToast.isShowing())
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun `a queued toast that follows the user is shown on the screen they moved to`() {
+        RuuviToast.init(context as Application)
+        val first = createActivity()
+        first.showToast("Sensor removed")
+        first.showToast("CSV file created")
+
+        val second = createActivity()
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(ToastDuration.Short.visibleMillis, TimeUnit.MILLISECONDS)
+
+        assertNull(first.inAppToast())
+        assertEquals("CSV file created", second.inAppToastText())
     }
 
     @Test

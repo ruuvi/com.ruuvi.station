@@ -16,12 +16,13 @@ import com.ruuvi.station.app.ui.components.HideToastWhenScreenStopsEffect
 import com.ruuvi.station.util.ui.RuuviToast
 import com.ruuvi.station.util.ui.ToastDuration
 
-/** Whether the device sets both its date and time and its time zone automatically. */
+/**
+ * Whether the device sets its date and time automatically. The time zone setting is not checked,
+ * since a manual time zone does not make measurement times unreliable.
+ */
 internal fun isAutomaticTimeEnabled(context: Context): Boolean {
-    val resolver = context.contentResolver
-    // Missing settings count as automatic, the platform default, so no false warning is shown.
-    return (Settings.Global.getInt(resolver, Settings.Global.AUTO_TIME, 1) != 0) &&
-        (Settings.Global.getInt(resolver, Settings.Global.AUTO_TIME_ZONE, 1) != 0)
+    // A missing setting counts as automatic, the platform default, so no false warning is shown.
+    return Settings.Global.getInt(context.contentResolver, Settings.Global.AUTO_TIME, 1) != 0
 }
 
 /**
@@ -44,7 +45,7 @@ internal object ManualTimeWarning {
 }
 
 /**
- * Shows a toast on the dashboard when the device date, time or time zone is set manually, since
+ * Shows a toast on the dashboard when the device date and time are set manually, since
  * measurement times are then unreliable. Checked each time the dashboard starts, which also
  * covers returning from the system settings.
  */

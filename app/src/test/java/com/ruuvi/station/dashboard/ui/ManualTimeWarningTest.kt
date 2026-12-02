@@ -11,8 +11,12 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import com.ruuvi.station.R
+import android.os.Looper
 import com.ruuvi.station.util.ui.RuuviToast
+import com.ruuvi.station.util.ui.ToastDuration
 import com.ruuvi.station.util.ui.resetToasts
+import java.util.concurrent.TimeUnit
+import org.robolectric.Shadows
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,6 +48,8 @@ class ManualTimeWarningTest {
     @After
     fun tearDown() {
         RuuviToast.cancel()
+        // The warning state lives for the process, so later test classes must not inherit it.
+        ManualTimeWarning.reset()
     }
 
     @Test
@@ -71,7 +77,7 @@ class ManualTimeWarningTest {
     }
 
     @Test
-    fun `manual time or manual time zone counts as manual`() {
+    fun `only manual time counts as manual, time zone is ignored`() {
         setAuto(time = true, zone = true)
         assertTrue(isAutomaticTimeEnabled(context))
 
@@ -79,7 +85,7 @@ class ManualTimeWarningTest {
         assertFalse(isAutomaticTimeEnabled(context))
 
         setAuto(time = true, zone = false)
-        assertFalse(isAutomaticTimeEnabled(context))
+        assertTrue(isAutomaticTimeEnabled(context))
 
         setAuto(time = false, zone = false)
         assertFalse(isAutomaticTimeEnabled(context))
@@ -103,6 +109,29 @@ class ManualTimeWarningTest {
         // Stopping lifecycle should hide toast
         compose.runOnIdle { owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP) }
         compose.runOnIdle { assertFalse(RuuviToast.isShowing()) }
+    }
+
+    @Test
+    fun `ManualTimeToastEffect waits for a toast that is already visible`() {
+        setAuto(time = false, zone = true)
+        val message = context.getString(R.string.device_time_set_manually)
+        RuuviToast.show(context, "Sensor removed")
+
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                ManualTimeToastEffect()
+            }
+        }
+        compose.waitForIdle()
+
+        compose.runOnIdle { owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_START) }
+        compose.runOnIdle {
+            assertTrue(RuuviToast.isShowing("Sensor removed"))
+            assertFalse(RuuviToast.isShowing(message))
+        }
+
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(ToastDuration.Short.visibleMillis, TimeUnit.MILLISECONDS)
+        compose.runOnIdle { assertTrue(RuuviToast.isShowing(message)) }
     }
 
     @Test

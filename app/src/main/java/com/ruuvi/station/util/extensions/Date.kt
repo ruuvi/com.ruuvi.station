@@ -25,11 +25,10 @@ fun Date.diffGreaterThan(diff: Long): Boolean {
 fun Date.describingTimeSince(context: Context): String {
     var output = ""
     val dateNow = Date()
-    // A timestamp ahead of the device clock (e.g. clock set manually behind) would give a
-    // negative interval, so it is shown as 0 s ago instead.
-    val diffInMS: Long = (dateNow.time - this.time).coerceAtLeast(0L)
-    // show date if the tag has not been seen for 24h
-    if (diffInMS > hours24) {
+    val diffInMS: Long = dateNow.time - this.time
+    // Show the date if the tag has not been seen for 24h, or if the timestamp is ahead of
+    // the device clock (e.g. clock set manually behind), where elapsed time is meaningless.
+    if (diffInMS < 0 || diffInMS > hours24) {
         output += this.localizedDateTime(context)
     } else {
         val seconds = (diffInMS / 1000).toInt() % 60

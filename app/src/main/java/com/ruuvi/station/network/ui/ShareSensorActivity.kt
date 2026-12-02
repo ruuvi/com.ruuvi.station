@@ -158,6 +158,7 @@ class ShareSensorActivity : AppCompatActivity() , DIAware {
                                 showToast(
                                     uiEvent.message.asString(this@ShareSensorActivity),
                                     uiEvent.duration,
+                                    replaceCurrent = uiEvent.replaceCurrent,
                                 )
                             }
                             else -> {}

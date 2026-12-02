@@ -104,15 +104,106 @@ class RuuviToastTest {
     }
 
     @Test
-    fun `new toast replaces the visible one instead of queueing`() {
+    fun `a different toast waits until the visible one hides`() {
+        context.showToast("Measurements may be outdated")
+        val first = requireNotNull(latestToast())
+
+        context.showToast("Date and time are set manually", ToastDuration.Long)
+
+        assertFalse(Shadows.shadowOf(first).isCancelled)
+        assertEquals("Measurements may be outdated", latestToastText())
+        assertEquals(1, toastShownCount())
+
+        idleFor(ToastDuration.Short.visibleMillis)
+        assertEquals("Date and time are set manually", latestToastText())
+        assertEquals(Toast.LENGTH_LONG, latestToastDuration())
+        assertEquals(2, toastShownCount())
+    }
+
+    @Test
+    fun `replaceCurrent replaces the visible toast at once`() {
         context.showToast("Saving")
         val first = requireNotNull(latestToast())
 
-        context.showToast("Saved")
+        context.showToast("Saved", replaceCurrent = true)
 
         assertTrue(Shadows.shadowOf(first).isCancelled)
         assertEquals("Saved", latestToastText())
         assertEquals(2, toastShownCount())
+    }
+
+    @Test
+    fun `a replacing toast keeps the queue for after it`() {
+        context.showToast("Measurements may be outdated")
+        context.showToast("Date and time are set manually")
+        context.showToast("Saved", replaceCurrent = true)
+
+        assertEquals("Saved", latestToastText())
+        idleFor(ToastDuration.Short.visibleMillis)
+        assertEquals("Date and time are set manually", latestToastText())
+        assertEquals(3, toastShownCount())
+    }
+
+    @Test
+    fun `showing the visible message again restarts it instead of queueing`() {
+        context.showToast("Saved")
+        context.showToast("Saved")
+
+        assertEquals(2, toastShownCount())
+        idleFor(ToastDuration.Short.visibleMillis)
+        assertEquals(2, toastShownCount())
+    }
+
+    @Test
+    fun `a queued message is queued only once`() {
+        context.showToast("Measurements may be outdated")
+        context.showToast("Date and time are set manually")
+        context.showToast("Date and time are set manually")
+
+        idleFor(ToastDuration.Short.visibleMillis)
+        idleFor(ToastDuration.Short.visibleMillis)
+        assertEquals(2, toastShownCount())
+    }
+
+    @Test
+    fun `cancelling the visible toast shows the next queued one`() {
+        context.showToast("Measurements may be outdated")
+        context.showToast("Date and time are set manually")
+
+        RuuviToast.cancel("Measurements may be outdated")
+
+        assertEquals("Date and time are set manually", latestToastText())
+        assertTrue(RuuviToast.isShowing("Date and time are set manually"))
+    }
+
+    @Test
+    fun `cancel with a message drops it from the queue`() {
+        context.showToast("Measurements may be outdated")
+        context.showToast("Date and time are set manually")
+
+        RuuviToast.cancel("Date and time are set manually")
+        idleFor(ToastDuration.Short.visibleMillis)
+
+        assertEquals(1, toastShownCount())
+        assertFalse(RuuviToast.isShowing())
+    }
+
+    @Test
+    fun `cancel without a message drops the whole queue`() {
+        context.showToast("Measurements may be outdated")
+        context.showToast("Date and time are set manually")
+
+        RuuviToast.cancel()
+        idleFor(ToastDuration.Short.visibleMillis)
+
+        assertEquals(1, toastShownCount())
+        assertFalse(RuuviToast.isShowing())
+    }
+
+    // Moves both the toast clock and the main looper, which runs the hide timers.
+    private fun idleFor(millis: Long) {
+        now += millis
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(millis, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     @Test
@@ -125,6 +216,21 @@ class RuuviToastTest {
 
         now += ToastDuration.Short.visibleMillis
         assertFalse(RuuviToast.isShowing())
+    }
+
+    @Test
+    fun `an extra long system toast counts as showing only for the system long time`() {
+        context.showToast("Date and time are set manually", ToastDuration.ExtraLong)
+        context.showToast("Measurements may be outdated")
+
+        assertEquals(Toast.LENGTH_LONG, requireNotNull(latestToast()).duration)
+        idleFor(ToastDuration.Long.visibleMillis - 1)
+        assertTrue(RuuviToast.isShowing("Date and time are set manually"))
+
+        // The system hides it at 3.5 s, so the queue moves on then rather than at 5 s.
+        idleFor(1)
+        assertEquals("Measurements may be outdated", latestToastText())
+        assertTrue(RuuviToast.isShowing("Measurements may be outdated"))
     }
 
     @Test
