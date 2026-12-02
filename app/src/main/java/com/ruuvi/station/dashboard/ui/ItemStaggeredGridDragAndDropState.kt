@@ -23,7 +23,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -74,8 +76,15 @@ fun rememberDragDropStaggeredGridState(
     onMove: (Int, Int) -> Unit,
     onDoneDragging: () -> Unit): ItemStaggeredGridDragAndDropState {
     val animationScope = rememberCoroutineScope()
+    val maxAutoScrollPxPerSecond = with(LocalDensity.current) { MAX_AUTO_SCROLL_SPEED.toPx() }
     return remember {
-        ItemStaggeredGridDragAndDropState(lazyListState, onMove, onDoneDragging, animationScope)
+        ItemStaggeredGridDragAndDropState(
+            lazyListState,
+            onMove,
+            onDoneDragging,
+            animationScope,
+            maxAutoScrollPxPerSecond,
+        )
     }
 }
 
@@ -106,6 +115,8 @@ class ItemStaggeredGridDragAndDropState(
     private val onMove: (Int, Int) -> Unit,
     private val onDoneDragging: () -> Unit,
     private val animationScope: CoroutineScope,
+    /** The fastest auto-scroll, at the very edge, in px per second ([MAX_AUTO_SCROLL_SPEED]). */
+    private val maxAutoScrollPxPerSecond: Float,
 ) {
     private var draggedDistance by mutableStateOf(Offset.Zero)
     private var dragStartPoint by mutableStateOf(Offset.Zero)
@@ -199,8 +210,31 @@ class ItemStaggeredGridDragAndDropState(
 
         // Slot keys keep the grid anchored while the reordered list is applied.
         rememberPositionsBeforeMove()
-        onMove(currentIndexOfDraggedItem, targetItem.index)
+        if (hoveredElement != null) {
+            onMove(currentIndexOfDraggedItem, targetItem.index)
+        } else {
+            shiftDraggedItemTo(targetItem.index)
+        }
         currentIndexOfDraggedItem = targetItem.index
+    }
+
+    /**
+     * Moves the dragged card to [to] when its own slot has scrolled out of view (auto-scroll
+     * carried the finger far from it), shifting the cards in between by one slot.
+     *
+     * [onMove] swaps two slots, which is right for the neighbouring cards a drag on screen reaches.
+     * The slot under the finger can then be many slots away, and a single swap would send the card
+     * there to the dragged card's old slot at the other end of the list. Swapping one neighbour at
+     * a time instead moves only the dragged card and keeps every other card in its order.
+     */
+    private fun shiftDraggedItemTo(to: Int) {
+        val from = currentIndexOfDraggedItem
+        val step = if (to > from) 1 else -1
+        var index = from
+        while (index != to) {
+            onMove(index, index + step)
+            index += step
+        }
     }
 
     /**
@@ -273,16 +307,43 @@ class ItemStaggeredGridDragAndDropState(
      * A move swaps which cards the slots show, and cards of different heights make the staggered
      * grid reflow, so cards can land far from where they were, even in another column. Remember
      * where each card is drawn now, so it can slide from there once it is placed again.
+     *
+     * A card last placed in an older layout is still used if the grid has only scrolled since
+     * then: its position is moved by the scroll. Auto-scroll checks for a move right after each
+     * scroll step, when the grid already has the scrolled layout but has not placed the cards in it
+     * yet; skipping them would leave every card moved by that move without a slide, so it would
+     * jump. A card placed in a layout that has changed in other ways is skipped.
      */
     private fun rememberPositionsBeforeMove() {
         positionsBeforeMove.clear()
         val currentLayoutInfo = lazyListState.layoutInfo
+        val shifts = mutableMapOf<LazyStaggeredGridLayoutInfo, IntOffset?>()
         placements.forEach { (key, placement) ->
-            // Only cards placed in the latest layout are on screen; others have stale positions.
-            if (placement.layoutInfo !== currentLayoutInfo) return@forEach
+            val placedIn = placement.layoutInfo ?: return@forEach
+            val shift = shifts.getOrPut(placedIn) { scrollShift(placedIn, currentLayoutInfo) }
+                ?: return@forEach
             val position = placement.position ?: return@forEach
-            positionsBeforeMove[key] = position + placement.currentOffset()
+            positionsBeforeMove[key] = position + shift + placement.currentOffset()
         }
+    }
+
+    /**
+     * How far the grid has scrolled from [placedIn] to [current], or null if [current] is not just
+     * [placedIn] scrolled: the slots both show must all have moved by the same amount.
+     */
+    private fun scrollShift(
+        placedIn: LazyStaggeredGridLayoutInfo,
+        current: LazyStaggeredGridLayoutInfo,
+    ): IntOffset? {
+        if (placedIn === current) return IntOffset.Zero
+        val offsetsBefore = placedIn.visibleItemsInfo.associate { it.key to it.offset }
+        var shift: IntOffset? = null
+        for (item in current.visibleItemsInfo) {
+            val before = offsetsBefore[item.key] ?: continue
+            val moved = item.offset - before
+            if (shift == null) shift = moved else if (moved != shift) return null
+        }
+        return shift
     }
 
     internal fun onItemPlaced(key: Any, position: IntOffset) {
@@ -341,7 +402,7 @@ class ItemStaggeredGridDragAndDropState(
             previousFrame = frame
             val edgeFraction = checkForOverScroll()
             if (edgeFraction == 0f) return
-            val step = edgeFraction * MAX_AUTO_SCROLL_PER_SECOND * (elapsed / 1_000_000_000f)
+            val step = edgeFraction * maxAutoScrollPxPerSecond * (elapsed / 1_000_000_000f)
             if (lazyListState.scrollBy(step) == 0f) return
             moveToHoveredItem()
         }
@@ -395,7 +456,8 @@ fun LazyStaggeredGridState.getVisibleItemInfoFor(absoluteIndex: Int): LazyStagge
 private const val REORDER_SLIDE_MILLIS = 250
 internal const val DASHBOARD_BOTTOM_INSET_KEY = "dashboard-bottom-inset"
 private const val AUTO_SCROLL_EDGE_FRACTION = 0.18f
-private const val MAX_AUTO_SCROLL_PER_SECOND = 1_800f
+// Per second, at the very edge. In dp, so it scrolls at the same physical speed on every screen.
+private val MAX_AUTO_SCROLL_SPEED = 640.dp
 
 /** One card's slide to a new place after a move. */
 private class ItemPlacement {

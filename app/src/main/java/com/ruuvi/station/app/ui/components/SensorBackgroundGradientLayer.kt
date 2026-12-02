@@ -121,10 +121,13 @@ fun SensorBackgroundImage(
     val currentOnLoaded by rememberUpdatedState(onLoaded)
     val currentOnError by rememberUpdatedState(onError)
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
-    // Start from the bitmap this model last loaded, if it is still in memory. Otherwise a card
-    // composed again (dashboard cards are, when a drag starts, ends, or moves a card to another
-    // slot) would draw only the overlay until the asynchronous load finishes: a visible flash.
-    var background by remember(model, fallback) { mutableStateOf(cachedBackground(context, model)) }
+    // Start from the bitmap this model last loaded for this overlay, if it is still in memory.
+    // Otherwise a card composed again (dashboard cards are, when a drag starts, ends, or moves a
+    // card to another slot) would draw only the overlay until the asynchronous load finishes: a
+    // visible flash.
+    var background by remember(model, fallback, overlay) {
+        mutableStateOf(cachedBackground(context, model, overlay))
+    }
 
     LaunchedEffect(model, fallback, viewSize) {
         if (model == null || viewSize == IntSize.Zero) return@LaunchedEffect
@@ -132,7 +135,7 @@ fun SensorBackgroundImage(
             ?: fallback?.takeIf { it != model }?.let { loadBackground(context, it, viewSize, currentOnError) }
         background = loaded?.bitmap
         // Remembered under [model] even when the fallback was drawn: it is what this view showed.
-        loaded?.let { rememberBackgroundKey(model, it.memoryCacheKey) }
+        loaded?.let { rememberBackground(model, overlay, it.memoryCacheKey, it.bitmap) }
         currentOnLoaded()
     }
 
@@ -173,20 +176,55 @@ private suspend fun loadBackground(
     }
 }
 
-/**
- * The memory cache key of the bitmap each background model last loaded. Only keys are kept, so
- * this holds no bitmaps: an entry Coil has evicted simply misses.
- */
-private val lastBackgroundKeys = ConcurrentHashMap<Any, MemoryCache.Key>()
+/** Where the bitmap a background last loaded is cached, and how big it was. */
+private class LastBackground(val key: MemoryCache.Key, val width: Int, val height: Int)
 
-internal fun rememberBackgroundKey(model: Any, key: MemoryCache.Key?) {
-    if (key != null) lastBackgroundKeys[model] = key
+/**
+ * The bitmap each background model last loaded, per overlay: the dashboard card and the sensor
+ * details screen load the same image at different sizes. Only keys and sizes are kept, so this
+ * holds no bitmaps: an entry Coil has evicted simply misses.
+ */
+private val lastBackgrounds = ConcurrentHashMap<Pair<Any, SensorBackgroundOverlay>, LastBackground>()
+
+internal fun rememberBackground(
+    model: Any,
+    overlay: SensorBackgroundOverlay,
+    key: MemoryCache.Key?,
+    bitmap: Bitmap,
+) {
+    if (key != null) lastBackgrounds[model to overlay] = LastBackground(key, bitmap.width, bitmap.height)
 }
 
-/** The bitmap [model] last loaded, if Coil still has it in its memory cache. */
-internal fun cachedBackground(context: Context, model: Any?): Bitmap? {
-    val key = model?.let(lastBackgroundKeys::get) ?: return null
-    return context.imageLoader.memoryCache?.get(key)?.bitmap
+/**
+ * The bitmap [model] last loaded for [overlay], if Coil still has it in its memory cache.
+ *
+ * This reads the cache directly, without the checks Coil makes when it serves a request, and
+ * Coil's key is only the image's data, not its size or config. Another load of the same image,
+ * such as the sensor settings header or a background preview, can therefore have replaced the
+ * entry with a hardware bitmap, which a BitmapShader cannot sample on every API level, or with a
+ * smaller bitmap, which would be drawn blurred until the real load finishes. Neither is used.
+ */
+internal fun cachedBackground(context: Context, model: Any?, overlay: SensorBackgroundOverlay): Bitmap? {
+    val last = model?.let { lastBackgrounds[it to overlay] } ?: return null
+    val bitmap = context.imageLoader.memoryCache?.get(last.key)?.bitmap ?: return null
+    return bitmap.takeIf {
+        canDrawCachedBackground(it.config, it.width, it.height, last.width, last.height)
+    }
+}
+
+/**
+ * Whether a cached bitmap of [config] and size can stand in for one loaded at [loadedWidth] x
+ * [loadedHeight]: a software bitmap, at least as big.
+ */
+internal fun canDrawCachedBackground(
+    config: Bitmap.Config?,
+    width: Int,
+    height: Int,
+    loadedWidth: Int,
+    loadedHeight: Int,
+): Boolean {
+    val hardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && config == Bitmap.Config.HARDWARE
+    return !hardware && width >= loadedWidth && height >= loadedHeight
 }
 
 /**

@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -175,8 +176,31 @@ class ItemStaggeredGridDragAndDropStateTest {
 
         onState { onDrag(Offset(0f, 10f)) }
 
-        assertEquals(listOf(0 to 6), moves)
-        assertEquals(6, items.indexOf(0))
+        // Moved one neighbour at a time, so the cards in between shift up by one.
+        assertEquals((0 until 6).map { it to it + 1 }, moves)
+        assertEquals(listOf(1, 2, 3, 4, 5, 6, 0, 7), items.take(8))
+    }
+
+    @Test
+    fun `a card dragged far from its scrolled-out slot keeps the other cards in order`() {
+        setContent(columns = 2, count = 30)
+        onState { onDragStart(Offset(50f, 25f)) }
+        scrollTo(index = 16)
+        // The card the finger (50, 35) will be over after the drag below.
+        val target = compose.runOnIdle {
+            gridState.layoutInfo.visibleItemsInfo.first {
+                50 in it.offset.x until it.offset.x + it.size.width &&
+                    35 in it.offset.y until it.offset.y + it.size.height
+            }.index
+        }
+        assertTrue("target $target is far from the dragged card's slot", target > 10)
+
+        onState { onDrag(Offset(0f, 10f)) }
+
+        // Only the dragged card moved: no card from the target's slot was sent to the top.
+        val expected = (1..target) + 0 + ((target + 1) until 30)
+        assertEquals(expected, items.toList())
+        assertEquals(target, state.getCurrentIndexOfDraggedListItem())
     }
 
     @Test
@@ -730,6 +754,81 @@ class ItemStaggeredGridDragAndDropStateTest {
         onState { onDragInterrupted(true) }
         compose.mainClock.advanceTimeBy(100)
         assertTrue(job.isCompleted)
+    }
+
+    @Test
+    fun `cards swapped during auto scroll slide instead of jumping`() {
+        setContent(count = 30)
+        compose.mainClock.autoAdvance = false
+        // Card 2 (y = 100..150), held in the bottom edge zone over card 3.
+        onState { onDragStart(Offset(50f, 125f)) }
+        onState { onDrag(Offset(0f, 55f)) }
+        compose.mainClock.advanceTimeBy(500)
+        val dragged = 2
+        val movesBefore = moves.size
+
+        // Single column of 50px cards, so a card's place in the content is its drawn y plus
+        // the scroll position. Sliding changes that by a few px a frame; a jump by a card height.
+        fun contentY(): Map<Int, Int> = compose.runOnIdle {
+            val scroll = gridState.firstVisibleItemIndex * 50 + gridState.firstVisibleItemScrollOffset
+            gridState.layoutInfo.visibleItemsInfo.map { items[it.index] }
+                .filter { it != dragged }
+                .associateWith { scroll }
+        }.mapValues { (item, scroll) -> drawnPosition(item).y + scroll }
+
+        val job = compose.runOnIdle { compositionScope.launch { state.autoScroll() } }
+        var previous = contentY()
+        var largestStep = 0
+        repeat(40) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+            val current = contentY()
+            current.forEach { (item, y) ->
+                previous[item]?.let { largestStep = maxOf(largestStep, abs(y - it)) }
+            }
+            previous = current
+        }
+        onState { onDragInterrupted(true) }
+        compose.mainClock.advanceTimeByFrame()
+
+        assertTrue("cards were swapped while scrolling", moves.size > movesBefore)
+        assertTrue("a card jumped by ${largestStep}px in one frame", largestStep < 25)
+        assertTrue(job.isCompleted)
+    }
+
+    @Test
+    fun `full speed auto scroll covers 640dp a second on an mdpi screen`() {
+        assertEquals(640f, fullSpeedScrollInOneSecond(density = 1), 640f * 0.05f)
+    }
+
+    @Test
+    @Config(qualifiers = "xhdpi")
+    fun `full speed auto scroll covers 640dp a second on an xhdpi screen too`() {
+        // 640dp is 1280px at 2x: the same physical speed, not the same number of pixels.
+        assertEquals(1_280f, fullSpeedScrollInOneSecond(density = 2), 1_280f * 0.05f)
+    }
+
+    /** Pixels scrolled in one second with the finger held at the bottom edge. */
+    private fun fullSpeedScrollInOneSecond(density: Int): Float {
+        setContent(count = 60)
+        val itemPx = 50 * density
+        onState { onDragStart(Offset(50f * density, 25f * density)) }
+        onState { onDrag(Offset(0f, 250f * density)) }
+        assertEquals(1f, state.checkForOverScroll())
+        fun scrolled() = compose.runOnIdle {
+            gridState.firstVisibleItemIndex * itemPx + gridState.firstVisibleItemScrollOffset
+        }
+
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle { compositionScope.launch { state.autoScroll() } }
+        // The first frame only starts the clock.
+        compose.mainClock.advanceTimeByFrame()
+        val start = scrolled()
+        compose.mainClock.advanceTimeBy(1_000)
+        val distance = scrolled() - start
+        onState { onDragInterrupted(true) }
+        compose.mainClock.advanceTimeByFrame()
+        return distance.toFloat()
     }
 
     @Test
