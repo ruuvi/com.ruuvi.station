@@ -43,11 +43,13 @@ class HistoryInteractionTest {
         } }
         runCurrent(); controller.move(300.0, 600.0); advanceTimeBy(201); runCurrent()
         val partial = controller.state.value.detail
-        assertNotNull(partial)
+        assertNull("Keep the overview while detail is incomplete", partial)
+        val retainedOverview = controller.state.value.overview
         controller.interaction(true)
         controller.move(299.9999999, 600.0000001)
         advanceTimeBy(1100); runCurrent()
         assertSame(partial, controller.state.value.detail)
+        assertSame(retainedOverview, controller.state.value.overview)
         controller.interaction(false); runCurrent()
         assertTrue(controller.state.value.detail!!.complete)
         assertEquals(2, starts)

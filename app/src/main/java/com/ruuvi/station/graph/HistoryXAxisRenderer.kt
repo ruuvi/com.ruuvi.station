@@ -18,6 +18,11 @@ class HistoryXAxisRenderer(
     trans: Transformer?
 ) : XAxisRenderer(viewPortHandler, xAxis, trans) {
 
+    private data class Grid(val first: Long, val last: Long, val interval: Long,
+                            val zone: TimeZone, val locale: java.util.Locale)
+    private var grid: Grid? = null
+    private var gridEntries = doubleArrayOf()
+
     override fun computeAxisValues(min: Float, max: Float) {
         val range = abs(max.toDouble() - min.toDouble())
         if (mAxis.labelCount == 0 || range <= 0 || !range.isFinite()) {
@@ -37,6 +42,12 @@ class HistoryXAxisRenderer(
         val interval = intervals.firstOrNull { it >= range / count } ?: intervals.last()
         val first = floor((from + min.toDouble()) / interval).toLong() * interval - 2 * interval
         val last = ceil((from + max.toDouble()) / interval).toLong() * interval + 2 * interval
+        val key = Grid(first, last, interval, TimeZone.getDefault(), java.util.Locale.getDefault(java.util.Locale.Category.FORMAT))
+        if (grid == key) {
+            mAxis.mEntries = gridEntries
+            mAxis.mEntryCount = gridEntries.size
+            return
+        }
         val entries = (first..last step interval).map { timestamp ->
             // Calendar fields, rather than a fixed UTC offset, keep ticks at local
             // midnight across DST boundaries, including fractional-offset time zones.
@@ -50,7 +61,9 @@ class HistoryXAxisRenderer(
             } else timestamp
             (aligned - from).toDouble()
         }.distinct().sorted()
-        mAxis.mEntries = entries.toDoubleArray()
+        grid = key
+        gridEntries = entries.toDoubleArray()
+        mAxis.mEntries = gridEntries
         mAxis.mEntryCount = entries.size
     }
 

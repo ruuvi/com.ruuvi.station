@@ -140,7 +140,10 @@ android {
         }
         debug {
             enableUnitTestCoverage true
-            enableAndroidTestCoverage true
+            // Device coverage instruments chart dependencies too and distorts normal
+            // Android Studio / QA gesture performance. Opt in for coverage runs.
+            enableAndroidTestCoverage providers.gradleProperty("androidTestCoverage")
+                .map { it.toBoolean() }.getOrElse(false)
         }
     }
 

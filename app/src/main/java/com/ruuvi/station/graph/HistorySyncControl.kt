@@ -33,7 +33,12 @@ internal fun HistorySyncControl(
     val progress = cloudProgress?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
     val locale = LocalConfiguration.current.locales[0]
     val percentage = remember(progress, locale) {
-        progress?.let { NumberFormat.getPercentInstance(locale).apply { maximumFractionDigits = 0 }.format(it) }
+        progress?.let {
+            val format = NumberFormat.getPercentInstance(locale).apply { maximumFractionDigits = 0 }
+            // A completed recent day is less than 1% of three years, but is not zero work.
+            if (it > 0f && it < .01f) "<${format.format(.01)}"
+            else format.format(if (it < 1f) it.coerceAtMost(.99f) else it)
+        }
     }
     val text = when {
         bluetoothSyncing -> bluetoothMessage

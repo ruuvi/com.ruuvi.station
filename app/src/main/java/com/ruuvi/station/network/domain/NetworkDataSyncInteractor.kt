@@ -54,7 +54,8 @@ class NetworkDataSyncInteractor (
     private val pushRegisterInteractor: PushRegisterInteractor,
     private val networkShareListInteractor: NetworkShareListInteractor,
     private val subscriptionInfoSyncInteractor: SubscriptionInfoSyncInteractor,
-    private val progressiveHistory: com.ruuvi.station.history.ProgressiveHistoryRepository? = null
+    private val progressiveHistory: com.ruuvi.station.history.ProgressiveHistoryRepository? = null,
+    private val historyWork: com.ruuvi.station.history.HistoryWorkCoordinator = com.ruuvi.station.history.HistoryWorkCoordinator.shared
 ) {
     @Volatile
     private var syncJob: Job = Job().also { it.complete() }
@@ -646,7 +647,7 @@ class NetworkDataSyncInteractor (
             limit = limit,
             mode = SensorDataMode.MIXED
         )
-        return networkInteractor.getSensorData(request)
+        return historyWork.background { networkInteractor.getSensorData(request) }
     }
 
     fun stopSync(duringRequestCancellation: suspend () -> Unit = {}): Job {
