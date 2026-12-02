@@ -91,9 +91,13 @@ xmlns:tools="http://schemas.android.com/tools">
         android:label="@string/menu_app_settings"
         android:theme="@style/AppTheme.NoActionBar" />
 
+    <!-- singleTop: a link tapped while the dashboard is on top reaches onNewIntent. Without it
+         Android only brings the app forward when the same link that started the task is tapped
+         again, and the sensor it names would not open. -->
     <activity
         android:name="com.ruuvi.station.dashboard.ui.DashboardActivity"
         android:theme="@style/AppTheme.Animated"
+        android:launchMode="singleTop"
         android:exported="true">
         <intent-filter android:autoVerify="true">
             <action android:name="android.intent.action.VIEW" />
