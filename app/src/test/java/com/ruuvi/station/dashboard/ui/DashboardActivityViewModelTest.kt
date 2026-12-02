@@ -3,6 +3,7 @@ package com.ruuvi.station.dashboard.ui
 import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.dashboard.DashboardTapAction
 import com.ruuvi.station.dashboard.DashboardType
+import com.ruuvi.station.dashboard.domain.DashboardSensorLink
 import com.ruuvi.station.network.data.response.MarketingConsentResponseBody
 import com.ruuvi.station.network.data.response.MarketingConsentStatus
 import com.ruuvi.station.network.domain.MarketingConsentInteractor
@@ -10,6 +11,7 @@ import com.ruuvi.station.network.domain.RuuviNetworkInteractor
 import com.ruuvi.station.tag.domain.TagInteractor
 import com.ruuvi.station.tag.domain.ruuviTagPreview
 import com.ruuvi.station.tag.domain.sensorMeasurementsPreview
+import com.ruuvi.station.tagdetails.ui.SensorCardOpenType
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -29,6 +31,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -377,6 +380,57 @@ class DashboardActivityViewModelTest {
 
         assertEquals(MarketingConsentPrompt.Hidden, viewModel.marketingConsentPrompt.value)
         coVerify(exactly = 0) { marketingConsentInteractor.update(any()) }
+    }
+
+    @Test
+    fun `link opens a sensor in the app on the card or on its alerts`() {
+        sensors = listOf(sensor(id = "AA:BB:CC:DD:EE:FF"), sensor(id = "11:22:33:44:55:66"))
+
+        assertEquals(
+            DashboardSensorLink("AA:BB:CC:DD:EE:FF", SensorCardOpenType.CARD),
+            viewModel.findLinkedSensor("https://station.ruuvi.com/dashboard/AA%3ABB%3ACC%3ADD%3AEE%3AFF?env=dev"),
+        )
+        assertEquals(
+            DashboardSensorLink("11:22:33:44:55:66", SensorCardOpenType.ALERTS),
+            viewModel.findLinkedSensor("https://station.ruuvi.com/dashboard/11:22:33:44:55:66/alerts"),
+        )
+    }
+
+    @Test
+    fun `link matches a sensor in either case and returns the id the app stores`() {
+        sensors = listOf(sensor(id = "aa:bb:cc:dd:ee:ff"), sensor(id = "11:22:33:AA:BB:CC"))
+
+        assertEquals(
+            "aa:bb:cc:dd:ee:ff",
+            viewModel.findLinkedSensor("https://station.ruuvi.com/dashboard/AA:BB:CC:DD:EE:FF")?.sensorId,
+        )
+        assertEquals(
+            "11:22:33:AA:BB:CC",
+            viewModel.findLinkedSensor("https://station.ruuvi.com/dashboard/11:22:33:aa:bb:cc")?.sensorId,
+        )
+    }
+
+    @Test
+    fun `link to a sensor that is not in the app opens nothing`() {
+        sensors = listOf(sensor(id = "AA:BB:CC:DD:EE:FF"))
+
+        assertNull(viewModel.findLinkedSensor("https://station.ruuvi.com/dashboard/11:22:33:44:55:66"))
+        assertNull(viewModel.findLinkedSensor("https://station.ruuvi.com/dashboard/11:22:33:44:55:66/alerts"))
+    }
+
+    @Test
+    fun `link opens nothing when the app has no sensors`() {
+        sensors = emptyList()
+
+        assertNull(viewModel.findLinkedSensor("https://station.ruuvi.com/dashboard/AA:BB:CC:DD:EE:FF"))
+    }
+
+    @Test
+    fun `plain dashboard link opens nothing`() {
+        sensors = listOf(sensor(id = "AA:BB:CC:DD:EE:FF"))
+
+        assertNull(viewModel.findLinkedSensor("https://station.ruuvi.com/dashboard"))
+        assertNull(viewModel.findLinkedSensor(null))
     }
 
     private suspend fun TestScope.awaitPrompt(viewModel: DashboardActivityViewModel) {
