@@ -347,17 +347,31 @@ class ItemStaggeredGridDragAndDropState(
         }
     }
 
+    /**
+     * How fast to auto-scroll, from -1 (full speed up) to 1 (full speed down), or 0 for none,
+     * depending on how deep the finger is in the edge zone at the top or bottom of the grid.
+     *
+     * A drag that starts inside an edge zone, such as on a card in the bottom row, only scrolls
+     * once the finger moves toward that edge: the zone then begins where the drag started, so
+     * dragging away from the edge never scrolls, and the speed ramps up from 0 at the start point
+     * instead of jumping to the speed of that depth.
+     */
     fun checkForOverScroll(): Float {
         if (!isDragInProgress) return 0f
         val viewportEnd = lazyListState.layoutInfo.viewportEndOffset.toFloat()
         val edgeSize = viewportEnd * AUTO_SCROLL_EDGE_FRACTION
         if (edgeSize <= 0f) return 0f
 
-        val fingerY = dragStartPoint.y + draggedDistance.y
+        val startY = dragStartPoint.y
+        val fingerY = startY + draggedDistance.y
+        val topZoneEnd = minOf(edgeSize, startY)
+        val bottomZoneStart = maxOf(viewportEnd - edgeSize, startY)
         return when {
-            fingerY < edgeSize -> ((fingerY - edgeSize) / edgeSize).coerceAtLeast(-1f)
-            fingerY > viewportEnd - edgeSize ->
-                ((fingerY - (viewportEnd - edgeSize)) / edgeSize).coerceAtMost(1f)
+            fingerY < topZoneEnd ->
+                ((fingerY - topZoneEnd) / topZoneEnd.coerceAtLeast(1f)).coerceAtLeast(-1f)
+            fingerY > bottomZoneStart ->
+                ((fingerY - bottomZoneStart) / (viewportEnd - bottomZoneStart).coerceAtLeast(1f))
+                    .coerceAtMost(1f)
             else -> 0f
         }
     }

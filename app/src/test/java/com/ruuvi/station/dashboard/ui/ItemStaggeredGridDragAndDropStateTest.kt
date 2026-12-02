@@ -473,11 +473,47 @@ class ItemStaggeredGridDragAndDropStateTest {
     fun `dragging past the top edge asks to scroll up`() {
         setContent()
         scrollTo(index = 4)
-        onState { onDragStart(Offset(50f, 25f)) }
-        onState { onDrag(Offset(0f, -7f)) }
+        // Starts below the 36px top edge zone, so the zone keeps its full size.
+        onState { onDragStart(Offset(50f, 50f)) }
+        onState { onDrag(Offset(0f, -32f)) }
         assertEquals(-0.5f, state.checkForOverScroll())
         onState { onDrag(Offset(0f, -30f)) }
         assertEquals(-1f, state.checkForOverScroll())
+    }
+
+    @Test
+    fun `a card picked up in the bottom edge zone does not scroll while dragged up`() {
+        setContent(count = 30)
+        onState { onDragStart(Offset(50f, 180f)) }
+        onState { onDrag(Offset(0f, -5f)) }
+        // Still inside the bottom zone, but moving away from the edge.
+        assertEquals(0f, state.checkForOverScroll())
+        onState { onDrag(Offset(0f, -20f)) }
+        assertEquals(0f, state.checkForOverScroll())
+    }
+
+    @Test
+    fun `a card picked up in the bottom edge zone scrolls once dragged toward the edge`() {
+        setContent(count = 30)
+        onState { onDragStart(Offset(50f, 180f)) }
+        assertEquals(0f, state.checkForOverScroll())
+        // The zone now runs from the start point (180) to the edge (200).
+        onState { onDrag(Offset(0f, 10f)) }
+        assertEquals(0.5f, state.checkForOverScroll())
+        onState { onDrag(Offset(0f, 30f)) }
+        assertEquals(1f, state.checkForOverScroll())
+    }
+
+    @Test
+    fun `a card picked up in the top edge zone scrolls only once dragged toward the edge`() {
+        setContent()
+        scrollTo(index = 4)
+        onState { onDragStart(Offset(50f, 20f)) }
+        onState { onDrag(Offset(0f, 10f)) }
+        assertEquals(0f, state.checkForOverScroll())
+        // Back past the start point toward the top: the zone runs from 20 to 0.
+        onState { onDrag(Offset(0f, -15f)) }
+        assertEquals(-0.25f, state.checkForOverScroll())
     }
 
     // endregion
@@ -516,6 +552,22 @@ class ItemStaggeredGridDragAndDropStateTest {
         assertTrue(moves.isNotEmpty())
         assertTrue(gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0)
         assertEquals(1, doneCount)
+    }
+
+    @Test
+    fun `dragging a bottom row card up does not auto scroll the grid`() {
+        setContent(count = 30)
+        compose.onNodeWithTag(GRID).performTouchInput {
+            down(Offset(50f, 185f))
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            repeat(4) { moveBy(Offset(0f, -10f)) }
+            advanceEventTime(500)
+            up()
+        }
+        compose.waitForIdle()
+
+        assertEquals(0, gridState.firstVisibleItemIndex)
+        assertEquals(0, gridState.firstVisibleItemScrollOffset)
     }
 
     @Test

@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -105,24 +106,34 @@ fun SensorBackgroundImage(
     overlay: SensorBackgroundOverlay,
     modifier: Modifier = Modifier,
     onError: (Throwable) -> Unit = {},
+    /**
+     * Shown instead when [model] fails to load, such as the sensor's default background when
+     * its photo is missing, so the view does not turn to just the dark overlay.
+     */
+    fallback: Any? = null,
+    /**
+     * Called once the image (or [fallback]) has loaded or failed to, so a caller can wait to
+     * show it.
+     */
+    onLoaded: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val currentOnLoaded by rememberUpdatedState(onLoaded)
+    val currentOnError by rememberUpdatedState(onError)
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     // Start from the bitmap this model last loaded, if it is still in memory. Otherwise a card
     // composed again (dashboard cards are, when a drag starts, ends, or moves a card to another
     // slot) would draw only the overlay until the asynchronous load finishes: a visible flash.
-    var background by remember(model) { mutableStateOf(cachedBackground(context, model)) }
+    var background by remember(model, fallback) { mutableStateOf(cachedBackground(context, model)) }
 
-    LaunchedEffect(model, viewSize) {
+    LaunchedEffect(model, fallback, viewSize) {
         if (model == null || viewSize == IntSize.Zero) return@LaunchedEffect
-        val request = backgroundImageRequest(context, model, viewSize)
-        when (val result = context.imageLoader.execute(request)) {
-            is SuccessResult -> {
-                background = (result.drawable as? BitmapDrawable)?.bitmap
-                rememberBackgroundKey(model, result.memoryCacheKey)
-            }
-            is ErrorResult -> onError(result.throwable)
-        }
+        val loaded = loadBackground(context, model, viewSize, currentOnError)
+            ?: fallback?.takeIf { it != model }?.let { loadBackground(context, it, viewSize, currentOnError) }
+        background = loaded?.bitmap
+        // Remembered under [model] even when the fallback was drawn: it is what this view showed.
+        loaded?.let { rememberBackgroundKey(model, it.memoryCacheKey) }
+        currentOnLoaded()
     }
 
     Spacer(
@@ -143,6 +154,23 @@ fun SensorBackgroundImage(
                 }
             }
     )
+}
+
+/** A loaded background bitmap and the memory cache key it is stored under, if any. */
+private class LoadedBackground(val bitmap: Bitmap, val memoryCacheKey: MemoryCache.Key?)
+
+/** The bitmap of [model] for a view of [viewSize], or null after reporting why it failed. */
+private suspend fun loadBackground(
+    context: Context,
+    model: Any,
+    viewSize: IntSize,
+    onError: (Throwable) -> Unit,
+): LoadedBackground? = when (val result = context.imageLoader.execute(backgroundImageRequest(context, model, viewSize))) {
+    is SuccessResult -> (result.drawable as? BitmapDrawable)?.bitmap?.let { LoadedBackground(it, result.memoryCacheKey) }
+    is ErrorResult -> {
+        onError(result.throwable)
+        null
+    }
 }
 
 /**
