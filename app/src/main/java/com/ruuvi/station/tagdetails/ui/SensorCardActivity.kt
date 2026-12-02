@@ -32,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
@@ -40,12 +41,14 @@ import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.*
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.request.ImageRequest
 import com.ruuvi.station.R
 import com.ruuvi.station.alarm.ui.AlarmItemsViewModel
 import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.app.ui.components.limitScaleTo
 import com.ruuvi.station.app.ui.components.modifier.fadingEdge
 import com.ruuvi.station.app.ui.components.SensorBackgroundImage
+import com.ruuvi.station.app.ui.components.backgroundImageRequest
 import com.ruuvi.station.app.ui.components.SensorBackgroundOverlay
 import com.ruuvi.station.app.ui.components.scaleUpTo
 import com.ruuvi.station.app.ui.theme.*
@@ -613,18 +616,39 @@ fun SensorCardLowBattery(
     }
 }
 
+/**
+ * The sensor's background photo with the coded sensor details overlay drawn over it in one
+ * pass. Every layer of the background cross-fade draws its own overlay: the overlay is the same
+ * on each, so fading an opaque layer in over another looks the same as fading only the photos.
+ */
 @Composable
-fun SensorCardImage(
+fun SensorCardBackgroundImage(
     userBackground: Uri?,
     @DrawableRes defaultBackground: Int,
+    modifier: Modifier = Modifier,
+    onLoaded: () -> Unit = {},
 ) {
     SensorBackgroundImage(
         model = userBackground ?: defaultBackground,
         overlay = SensorBackgroundOverlay.SensorDetails,
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         onError = { Timber.e(it, "Failed to load sensor background") },
+        fallback = defaultBackground,
+        onLoaded = onLoaded,
     )
 }
+
+/**
+ * The request [SensorCardBackgroundImage] loads its photo with for a view of [size]. Preloading
+ * must use this same request so Coil can reuse the preloaded bitmap from its memory cache instead
+ * of decoding the file again.
+ */
+internal fun sensorBackgroundRequest(
+    context: Context,
+    userBackground: Uri?,
+    @DrawableRes defaultBackground: Int,
+    size: IntSize,
+): ImageRequest = backgroundImageRequest(context, userBackground ?: defaultBackground, size)
 
 internal fun sensorCardUpdatedTextColor(
     useDarkBackground: Boolean,

@@ -774,12 +774,11 @@ fun DashboardItem(
                         ?.let(Uri::parse)
                         ?.takeIf { !it.path.isNullOrBlank() }
 
-                    when {
-                        userBackground != null -> DashboardImage(userBackground)
-                        else -> DashboardImage(
-                            rememberResourceUri(getDefaultImageResource(sensor))
-                        )
-                    }
+                    val defaultBackground = rememberResourceUri(getDefaultImageResource(sensor))
+                    DashboardImage(
+                        userBackground = userBackground ?: defaultBackground,
+                        defaultBackground = defaultBackground,
+                    )
                 }
             }
 
@@ -1237,13 +1236,16 @@ fun ItemBottomUpdatedInfo(
 @Composable
 fun DashboardImage(
     userBackground: Uri,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Shown instead when [userBackground] fails to load. */
+    defaultBackground: Uri? = null,
 ) {
     SensorBackgroundImage(
         model = userBackground,
         overlay = SensorBackgroundOverlay.Dashboard,
         modifier = modifier.fillMaxSize(),
         onError = { Timber.e(it, "Failed to load dashboard background") },
+        fallback = defaultBackground,
     )
 }
 

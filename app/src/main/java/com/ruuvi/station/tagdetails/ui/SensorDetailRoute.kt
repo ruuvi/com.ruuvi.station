@@ -7,7 +7,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.flow.first
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Easing
@@ -23,6 +29,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
@@ -67,12 +74,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.imageLoader
 import com.ruuvi.station.app.ui.components.HideToastWhenScreenStopsEffect
 import com.ruuvi.station.R
 import com.ruuvi.station.alarm.domain.AlarmSensorStatus
@@ -110,6 +119,8 @@ import kotlinx.coroutines.launch
 private const val SETTINGS_NAVIGATION_ANIMATION_MILLIS = 400
 private const val DESTINATION_CROSSFADE_MILLIS = 200
 private const val BACKGROUND_COLOR_ANIMATION_MILLIS = 300
+// Same as the iOS full sensor card background cross dissolve.
+internal const val SENSOR_BACKGROUND_CROSSFADE_MILLIS = 300
 private const val MINIMUM_CHARTS_BEFORE_SIZE_INCREASE = 3
 private val HISTORY_STATUS_BAR_COLOR = Color(0xE6001D1B)
 
@@ -303,7 +314,13 @@ private fun SensorDetailScreen(
             ),
     ) {
         SensorDetailBackground(
-            sensor = currentSensor,
+            // Like iOS, the background follows the page the swipe settles on, not the page that
+            // is more than half visible, so it fades once instead of switching mid-drag.
+            sensor = sensors.getOrNull(pagerState.settledPage),
+            neighbours = listOfNotNull(
+                sensors.getOrNull(pagerState.settledPage - 1),
+                sensors.getOrNull(pagerState.settledPage + 1),
+            ),
             destination = destination,
             enabled = useSensorBackground,
         )
@@ -824,20 +841,23 @@ private fun SensorSettingsNestedScreen(
 @Composable
 private fun SensorDetailBackground(
     sensor: RuuviTag?,
+    neighbours: List<RuuviTag>,
     destination: SensorDetailDestination,
     enabled: Boolean,
 ) {
     if (!enabled) return
 
-    val backgroundUri = sensor
-        ?.userBackground
-        ?.takeIf(String::isNotBlank)
-        ?.let(Uri::parse)
-        ?.takeIf { !it.path.isNullOrBlank() }
-    SensorCardImage(
-        userBackground = backgroundUri,
-        defaultBackground = if (sensor?.isAir() == true) R.drawable.new_bg_air else R.drawable.new_bg2,
-    )
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        // The card and the preload decode at this size, so the preloaded bitmap is reusable.
+        val imageSize = IntSize(constraints.maxWidth, constraints.maxHeight)
+        if (!constraints.hasBoundedWidth || !constraints.hasBoundedHeight ||
+            imageSize.width <= 0 || imageSize.height <= 0
+        ) return@BoxWithConstraints
+
+        PreloadSensorBackgrounds(neighbours, imageSize)
+
+        SensorBackgroundLayers(target = sensorBackground(sensor))
+    }
 
     val overlayColor by animateColorAsState(
         targetValue = when (destination) {
@@ -895,6 +915,101 @@ internal fun SensorDetailSystemBars(
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             activity.window.isNavigationBarContrastEnforced = false
+        }
+    }
+}
+
+private class SensorBackgroundLayer(val id: Long, val background: SensorBackground, alpha: Float) {
+    val alpha = Animatable(alpha)
+    var loaded by mutableStateOf(false)
+}
+
+/**
+ * Stacks the sensor backgrounds so a new photo fades in over the old one, which stays fully
+ * visible underneath and is removed once the fade finishes. Fading both photos would let the dark
+ * backdrop show through mid-fade.
+ *
+ * The fade starts only after the new photo has loaded: fading in a layer that is still empty
+ * would just fade in nothing and then pop the photo in. Sensors sharing the same background
+ * don't fade at all.
+ */
+@Composable
+private fun SensorBackgroundLayers(target: SensorBackground) {
+    var nextId by remember { mutableLongStateOf(1L) }
+    val layers = remember { mutableStateListOf(SensorBackgroundLayer(0L, target, alpha = 1f)) }
+
+    LaunchedEffect(target) {
+        if (layers.last().background != target) {
+            layers += SensorBackgroundLayer(nextId++, target, alpha = 0f)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        layers.forEach { layer ->
+            key(layer.id) {
+                SensorCardBackgroundImage(
+                    userBackground = layer.background.userBackground,
+                    defaultBackground = layer.background.defaultBackground,
+                    modifier = Modifier.graphicsLayer { alpha = layer.alpha.value },
+                    onLoaded = { layer.loaded = true },
+                )
+                LaunchedEffect(Unit) {
+                    if (layer.alpha.value < 1f) {
+                        snapshotFlow { layer.loaded }.first { it }
+                        layer.alpha.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = SENSOR_BACKGROUND_CROSSFADE_MILLIS),
+                        )
+                    }
+                    // This layer now fully covers the ones below it.
+                    val index = layers.indexOf(layer)
+                    if (index > 0) layers.removeRange(0, index)
+                }
+            }
+        }
+    }
+}
+
+internal data class SensorBackground(
+    val userBackground: Uri?,
+    @DrawableRes val defaultBackground: Int,
+)
+
+internal fun sensorBackground(sensor: RuuviTag?): SensorBackground {
+    val userBackground = sensor
+        ?.userBackground
+        ?.takeIf(String::isNotBlank)
+        ?.let(Uri::parse)
+        ?.takeIf { !it.path.isNullOrBlank() }
+    return SensorBackground(
+        userBackground = userBackground,
+        // The drawable is unused when a custom photo is present. Keep the transition key stable.
+        defaultBackground = if (userBackground == null && sensor?.isAir() == true) {
+            R.drawable.new_bg_air
+        } else {
+            R.drawable.new_bg2
+        },
+    )
+}
+
+/**
+ * Loads the backgrounds of the neighbouring sensors into Coil's memory cache, so the next
+ * cross-fade starts from a ready image instead of fading through an empty frame.
+ */
+@Composable
+private fun PreloadSensorBackgrounds(sensors: List<RuuviTag>, size: IntSize) {
+    val context = LocalContext.current
+    val backgrounds = remember(sensors) { sensors.map(::sensorBackground).distinct() }
+    LaunchedEffect(backgrounds, size) {
+        backgrounds.forEach { background ->
+            context.imageLoader.enqueue(
+                sensorBackgroundRequest(
+                    context = context,
+                    userBackground = background.userBackground,
+                    defaultBackground = background.defaultBackground,
+                    size = size,
+                )
+            )
         }
     }
 }
