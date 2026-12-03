@@ -52,6 +52,10 @@ class ItemStaggeredGridDragAndDropStateTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val items = mutableStateListOf<Int>()
+    // The list moves are applied to; the grid shows [items], which follows it right away unless
+    // the test defers that, like a screen whose list arrives frames after a move.
+    private val sourceItems = mutableListOf<Int>()
+    private var deferListUpdate = false
     private val moves = mutableListOf<Pair<Int, Int>>()
     private var doneCount = 0
     private lateinit var state: ItemStaggeredGridDragAndDropState
@@ -66,6 +70,7 @@ class ItemStaggeredGridDragAndDropStateTest {
         itemHeight: (item: Int) -> Int = { 50 },
     ) {
         items.addAll(0 until count)
+        sourceItems.addAll(0 until count)
         compose.setContent {
             gridState = rememberLazyStaggeredGridState()
             val scope = rememberCoroutineScope()
@@ -75,9 +80,10 @@ class ItemStaggeredGridDragAndDropStateTest {
                 lazyListState = gridState,
                 onMove = { from, to ->
                     moves += from to to
-                    val tmp = items[from]
-                    items[from] = items[to]
-                    items[to] = tmp
+                    val tmp = sourceItems[from]
+                    sourceItems[from] = sourceItems[to]
+                    sourceItems[to] = tmp
+                    if (!deferListUpdate) publishList()
                 },
                 onDoneDragging = { doneCount++ }
             )
@@ -89,10 +95,11 @@ class ItemStaggeredGridDragAndDropStateTest {
                     .testTag(GRID)
                     .dragGestureHandler(scope, state, overscrollJob)
             ) {
+                val order: List<Any> = items.toList()
                 itemsIndexed(items, key = { index, item -> state.itemKey(index, item) }) { _, item ->
                     Box(
                         Modifier
-                            .dragAndDropPlacement(state = state, key = item)
+                            .dragAndDropPlacement(state = state, key = item, order = order)
                             .testTag(itemTag(item))
                             .fillMaxWidth()
                             .height(itemHeight(item).dp)
@@ -106,6 +113,11 @@ class ItemStaggeredGridDragAndDropStateTest {
             }
         }
         compose.waitForIdle()
+    }
+
+    /** Hands the grid the list the moves produced. */
+    private fun publishList() {
+        sourceItems.forEachIndexed { index, item -> if (items[index] != item) items[index] = item }
     }
 
     private fun onState(block: ItemStaggeredGridDragAndDropState.() -> Unit) {
@@ -370,7 +382,7 @@ class ItemStaggeredGridDragAndDropStateTest {
         val after = compose.runOnIdle { gridState.layoutInfo.visibleItemsInfo.toList() }
         onState { onDragInterrupted(true) }
         // Put the cards back for the next scroll position.
-        compose.runOnIdle { items.sort() }
+        compose.runOnIdle { sourceItems.sort(); items.sort() }
         compose.waitForIdle()
         return otherColumnTop.offset to after.firstOrNull { it.index == otherColumnTop.index }?.offset
     }
@@ -678,6 +690,144 @@ class ItemStaggeredGridDragAndDropStateTest {
 
         compose.mainClock.advanceTimeBy(500)
         assertEquals(IntOffset(0, 0), drawnPosition(0))
+    }
+
+    @Test
+    fun `cards are only placed by the reorder while reordering`() {
+        setContent(columns = 2, count = reflowHeights.size, itemHeight = { reflowHeights[it] })
+        // Idle, also while scrolling: no extra placement work per card.
+        assertFalse(state.isReordering)
+        compose.runOnIdle { runBlocking { gridState.scrollBy(10f) } }
+        compose.waitForIdle()
+        assertFalse(state.isReordering)
+        compose.runOnIdle { runBlocking { gridState.scrollBy(-10f) } }
+        compose.waitForIdle()
+
+        compose.mainClock.autoAdvance = false
+        onState { onDragStart(Offset(50f, 30f)) }
+        assertTrue(state.isReordering)
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        // Lifted once placed, where the card is drawn.
+        assertTrue(state.isDraggedItem(0))
+        assertEquals(IntOffset(0, 0), state.draggedItemPosition())
+        onState { onDrag(Offset(0f, 130f)) }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        assertEquals(listOf(0 to 3), moves)
+
+        onState { onDragInterrupted(false) }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        // The dropped card is still sliding into its slot.
+        assertTrue(state.isReordering)
+
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        assertFalse(state.isReordering)
+        // Back to plain placement: every card is where the grid puts it.
+        listOf(0, 1, 2, 3).forEach { assertEquals("card $it", slotPosition(it), drawnPosition(it)) }
+    }
+
+    @Test
+    fun `a scroll before the reordered list arrives does not use up the slide`() {
+        setContent(columns = 2, count = reflowHeights.size, itemHeight = { reflowHeights[it] })
+        deferListUpdate = true
+        val before = drawnPosition(2)
+
+        compose.mainClock.autoAdvance = false
+        onState { onDragStart(Offset(50f, 30f)) }
+        compose.mainClock.advanceTimeByFrame()
+        onState { onDrag(Offset(0f, 130f)) }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        assertEquals(listOf(0 to 3), moves)
+
+        // The grid scrolls while the list still has the old order: card 2 moves with it.
+        compose.runOnIdle { runBlocking { gridState.scrollBy(10f) } }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        val scrolled = before - IntOffset(0, 10)
+        assertEquals(scrolled, drawnPosition(2))
+
+        compose.runOnIdle { publishList() }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        val target = slotPosition(2)
+        assertTrue("card 2 changed column", target.x != scrolled.x)
+        // The reordered list starts the slide from where the card was drawn, after the scroll.
+        assertEquals(scrolled, drawnPosition(2))
+
+        compose.mainClock.advanceTimeBy(120)
+        val midway = drawnPosition(2)
+        assertTrue("card 2 is sliding, at $midway", midway != scrolled && midway != target)
+
+        compose.mainClock.advanceTimeBy(400)
+        assertEquals(target, drawnPosition(2))
+        onState { onDragInterrupted(true) }
+    }
+
+    @Test
+    fun `cards slide when the reordered list arrives some frames after a release`() {
+        setContent(columns = 2, count = reflowHeights.size, itemHeight = { reflowHeights[it] })
+        deferListUpdate = true
+        val before = drawnPosition(2)
+
+        compose.mainClock.autoAdvance = false
+        onState { onDragStart(Offset(50f, 30f)) }
+        compose.mainClock.advanceTimeByFrame()
+        onState { onDrag(Offset(0f, 130f)) }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        assertEquals(listOf(0 to 3), moves)
+
+        // Released right after the swap; the list follows only several frames later.
+        onState { onDragInterrupted(false) }
+        repeat(6) { compose.mainClock.advanceTimeByFrame() }
+        compose.waitForIdle()
+        assertEquals(before, drawnPosition(2))
+
+        compose.runOnIdle { publishList() }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        val target = slotPosition(2)
+        assertTrue("card 2 changed column", target.x != before.x)
+        assertEquals(before, drawnPosition(2))
+
+        compose.mainClock.advanceTimeBy(120)
+        val midway = drawnPosition(2)
+        assertTrue("card 2 is sliding, at $midway", midway != before && midway != target)
+
+        compose.mainClock.advanceTimeBy(400)
+        assertEquals(target, drawnPosition(2))
+    }
+
+    @Test
+    fun `a drop settles if the reordered list never arrives`() {
+        setContent()
+        deferListUpdate = true
+        compose.mainClock.autoAdvance = false
+
+        onState { onDragStart(Offset(50f, 25f)) }
+        compose.mainClock.advanceTimeByFrame()
+        onState { onDrag(Offset(0f, 60f)) }
+        assertEquals(listOf(0 to 1), moves)
+
+        onState { onDragInterrupted(false) }
+        assertTrue(state.isReordering)
+
+        compose.mainClock.advanceTimeBy(3_000)
+        compose.waitForIdle()
+
+        assertFalse(state.isReordering)
+        assertEquals(1, doneCount)
+        assertEquals(IntOffset.Zero, drawnPosition(0))
+
+        compose.runOnIdle { publishList() }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        assertEquals(listOf(1, 0), items.take(2))
+        assertEquals(slotPosition(0), drawnPosition(0))
     }
 
     @Test

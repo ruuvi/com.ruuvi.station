@@ -631,6 +631,8 @@ fun DashboardItems(
         modifier = pullToRefreshModifier.clipToBounds(),
         contentAlignment = AbsoluteAlignment.TopLeft,
     ) {
+        // One list per order, so card placement can tell a reorder from a scroll.
+        val cardOrder: List<Any> = remember(items) { items.map { it.id } }
         LazyVerticalStaggeredGrid(
             modifier = Modifier
                 .bottomFadingEdge(
@@ -656,7 +658,7 @@ fun DashboardItems(
             ) { index, sensor ->
                 val itemIsDragged = dragDropListState.isDraggedItem(sensor.id)
                 val placementModifier = Modifier
-                    .dragAndDropPlacement(dragDropListState, sensor.id)
+                    .dragAndDropPlacement(dragDropListState, sensor.id, cardOrder)
                     .then(
                         if (itemIsDragged) {
                             Modifier.graphicsLayer { alpha = 0f }.clearAndSetSemantics { }
