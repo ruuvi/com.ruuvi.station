@@ -60,6 +60,8 @@ import com.ruuvi.station.tag.domain.RuuviTag
 import com.ruuvi.station.tag.domain.UpdateSource
 import com.ruuvi.station.tag.domain.isLowBattery
 import com.ruuvi.station.tag.domain.isMeasurementStale
+import com.ruuvi.station.tag.domain.isCloudOfflineAlertTriggered
+import com.ruuvi.station.tag.domain.shouldShowCloudOfflineWarningIcon
 import com.ruuvi.station.tagdetails.ui.elements.BigValueDisplay
 import com.ruuvi.station.tagdetails.ui.elements.CircularAQIDisplay
 import com.ruuvi.station.tagdetails.ui.elements.SensorValueItem
@@ -668,7 +670,10 @@ fun SensorCardBottom(
         val context = LocalContext.current
         val lifecycleOwner = LocalLifecycleOwner.current
         val measurementUpdatedAt = sensor.latestMeasurement.updatedAt
-        val source = sensor.getSource()
+        val cloudOfflineAlertTriggered = sensor.isCloudOfflineAlertTriggered()
+        var showCloudWarningIcon by remember(cloudOfflineAlertTriggered, sensor.networkLastSync) {
+            mutableStateOf(sensor.shouldShowCloudOfflineWarningIcon(System.currentTimeMillis()))
+        }
 
         var updatedText by remember(measurementUpdatedAt) {
             mutableStateOf(measurementUpdatedAt.describingTimeSince(context))
@@ -689,8 +694,9 @@ fun SensorCardBottom(
                 )
                 .fillMaxWidth()
         ) {
+            val source = if (showCloudWarningIcon) UpdateSource.Cloud else sensor.getSource()
             val iconRes = source.getIconResource(
-                isStale = isStale,
+                isStale = isStale || showCloudWarningIcon,
                 isDarkTheme = useDarkBackground,
             )
             Row(
@@ -722,10 +728,10 @@ fun SensorCardBottom(
                         modifier = Modifier
                             .requiredSize(width = sourceIconWidth, height = iconHeight),
                         painter = painterResource(id = iconRes),
-                        contentDescription = if (isStale) {
-                            stringResource(R.string.sensor_measurements_outdated)
-                        } else {
-                            null
+                        contentDescription = when {
+                            isStale -> stringResource(R.string.sensor_measurements_outdated)
+                            showCloudWarningIcon -> stringResource(R.string.alert_cloud_connection_title)
+                            else -> null
                         },
                     )
                 }
@@ -733,10 +739,14 @@ fun SensorCardBottom(
                 Text(
                     modifier = Modifier.weight(1f),
                     style = RuuviStationTheme.typography.dashboardSecondary,
-                    color = sensorCardUpdatedTextColor(
-                        useDarkBackground = useDarkBackground,
-                        secondaryTextColor = RuuviStationTheme.colors.secondaryTextColor,
-                    ),
+                    color = if (cloudOfflineAlertTriggered) {
+                        RuuviStationTheme.colors.activeAlert
+                    } else {
+                        sensorCardUpdatedTextColor(
+                            useDarkBackground = useDarkBackground,
+                            secondaryTextColor = RuuviStationTheme.colors.secondaryTextColor,
+                        )
+                    },
                     fontSize = ruuviStationFontsSizes.petite.limitScaleTo(1.5f),
                     textAlign = TextAlign.Start,
                     text = updatedText,
@@ -757,10 +767,14 @@ fun SensorCardBottom(
             }
         }
 
-        LaunchedEffect(lifecycleOwner, measurementUpdatedAt, staleTimeoutSeconds) {
+        LaunchedEffect(
+            lifecycleOwner, measurementUpdatedAt, staleTimeoutSeconds,
+            cloudOfflineAlertTriggered, sensor.networkLastSync,
+        ) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (isActive) {
                     updatedText = measurementUpdatedAt.describingTimeSince(context)
+                    showCloudWarningIcon = sensor.shouldShowCloudOfflineWarningIcon(System.currentTimeMillis())
                     isStale = sensor.isMeasurementStale(
                         System.currentTimeMillis(),
                         staleTimeoutSeconds,

@@ -1,6 +1,8 @@
 package com.ruuvi.station.tag.domain
 
 import com.ruuvi.station.R
+import com.ruuvi.station.alarm.domain.AlarmSensorStatus
+import com.ruuvi.station.alarm.domain.AlarmType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -107,6 +109,41 @@ class RuuviTagTest {
         )
 
         assertTrue(sensor.isMeasurementStale(currentTimeMillis = 61_000L, timeoutSeconds = 60L))
+    }
+
+    @Test
+    fun `cloud offline alert colour shows only for a cloud sensor whose offline alert is triggered`() {
+        val sensor = ruuviTagPreview.copy(
+            alarmSensorStatus = AlarmSensorStatus.Triggered(setOf(AlarmType.OFFLINE)),
+            networkLastSync = Date(1_000L),
+        )
+
+        assertTrue(sensor.isCloudOfflineAlertTriggered())
+        assertFalse(sensor.copy(networkLastSync = null).isCloudOfflineAlertTriggered())
+        assertFalse(
+            sensor.copy(
+                alarmSensorStatus = AlarmSensorStatus.Triggered(setOf(AlarmType.TEMPERATURE)),
+            ).isCloudOfflineAlertTriggered(),
+        )
+        assertFalse(
+            sensor.copy(alarmSensorStatus = AlarmSensorStatus.NotTriggered(1)).isCloudOfflineAlertTriggered(),
+        )
+    }
+
+    @Test
+    fun `cloud offline warning icon starts exactly one hour after the last cloud update`() {
+        val sensor = ruuviTagPreview.copy(
+            alarmSensorStatus = AlarmSensorStatus.Triggered(setOf(AlarmType.OFFLINE)),
+            networkLastSync = Date(1_000L),
+        )
+
+        assertFalse(sensor.shouldShowCloudOfflineWarningIcon(currentTimeMillis = 3_600_999L))
+        assertTrue(sensor.shouldShowCloudOfflineWarningIcon(currentTimeMillis = 3_601_000L))
+        assertFalse(
+            sensor.copy(alarmSensorStatus = AlarmSensorStatus.NotTriggered(1))
+                .shouldShowCloudOfflineWarningIcon(currentTimeMillis = 3_601_000L),
+        )
+        assertFalse(sensor.copy(networkLastSync = null).shouldShowCloudOfflineWarningIcon(3_601_000L))
     }
 
     @Test

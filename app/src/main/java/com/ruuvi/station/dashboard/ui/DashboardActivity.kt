@@ -45,12 +45,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.whenStarted
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.ruuvi.station.R
 import com.ruuvi.station.addtag.ui.AddTagActivity
 import com.ruuvi.station.alarm.domain.AlarmSensorStatus
@@ -85,6 +82,8 @@ import com.ruuvi.station.nfc.ui.NfcInteractor
 import com.ruuvi.station.tag.domain.RuuviTag
 import com.ruuvi.station.tag.domain.UpdateSource
 import com.ruuvi.station.tag.domain.isLowBattery
+import com.ruuvi.station.tag.domain.isCloudOfflineAlertTriggered
+import com.ruuvi.station.tag.domain.shouldShowCloudOfflineWarningIcon
 import com.ruuvi.station.tagdetails.ui.SensorCardActivity
 import com.ruuvi.station.app.ui.components.SensorBackgroundImage
 import com.ruuvi.station.app.ui.components.SensorBackgroundOverlay
@@ -1151,8 +1150,13 @@ fun ItemBottomUpdatedInfo(
         val context = LocalContext.current
         val lifecycle = LocalLifecycleOwner.current
 
-        var updatedText by remember {
-            mutableStateOf(sensor.latestMeasurement.updatedAt?.describingTimeSince(context) ?: "")
+        val measurementUpdatedAt = sensor.latestMeasurement.updatedAt
+        val cloudOfflineAlertTriggered = sensor.isCloudOfflineAlertTriggered()
+        var showCloudWarningIcon by remember(cloudOfflineAlertTriggered, sensor.networkLastSync) {
+            mutableStateOf(sensor.shouldShowCloudOfflineWarningIcon(System.currentTimeMillis()))
+        }
+        var updatedText by remember(measurementUpdatedAt) {
+            mutableStateOf(measurementUpdatedAt.describingTimeSince(context))
         }
 
         val fontScale = min(LocalConfiguration.current.fontScale, 1.5f)
@@ -1164,9 +1168,9 @@ fun ItemBottomUpdatedInfo(
                 min = maxOf(RuuviStationTheme.dimensions.big, iconHeight),
             ),
         ) {
-            val source = sensor.getSource()
+            val source = if (showCloudWarningIcon) UpdateSource.Cloud else sensor.getSource()
             val iconRes = source.dashboardIconResource(
-                isStale = isStale,
+                isStale = isStale || showCloudWarningIcon,
                 backgroundColor = RuuviStationTheme.colors.dashboardCardBackground,
             )
             Row(
@@ -1197,10 +1201,10 @@ fun ItemBottomUpdatedInfo(
                                 },
                             ),
                         painter = painterResource(id = iconRes),
-                        contentDescription = if (isStale) {
-                            stringResource(R.string.sensor_measurements_outdated)
-                        } else {
-                            null
+                        contentDescription = when {
+                            isStale -> stringResource(R.string.sensor_measurements_outdated)
+                            showCloudWarningIcon -> stringResource(R.string.alert_cloud_connection_title)
+                            else -> null
                         },
                     )
                 }
@@ -1212,6 +1216,11 @@ fun ItemBottomUpdatedInfo(
                     style = RuuviStationTheme.typography.dashboardSecondary,
                     fontSize = ruuviStationFontsSizes.petite.limitScaleTo(1.5f),
                     text = updatedText,
+                    color = if (cloudOfflineAlertTriggered) {
+                        RuuviStationTheme.colors.activeAlertThemed
+                    } else {
+                        Color.Unspecified
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1222,10 +1231,11 @@ fun ItemBottomUpdatedInfo(
             }
         }
 
-        LaunchedEffect(key1 = lifecycle, key2 = sensor.latestMeasurement.updatedAt) {
+        LaunchedEffect(lifecycle, measurementUpdatedAt, cloudOfflineAlertTriggered, sensor.networkLastSync) {
             lifecycle.whenStarted {
                 while (true) {
-                    updatedText = sensor.latestMeasurement.updatedAt?.describingTimeSince(context) ?: ""
+                    updatedText = measurementUpdatedAt.describingTimeSince(context)
+                    showCloudWarningIcon = sensor.shouldShowCloudOfflineWarningIcon(System.currentTimeMillis())
                     delay(500)
                 }
             }
