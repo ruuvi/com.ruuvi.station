@@ -92,19 +92,29 @@ fun rememberDragDropStaggeredGridState(
  * Places one dashboard card while cards are being reordered. Put it on the card's outermost
  * layout, after any zIndex, and give it the card's own key (the sensor id), not the grid key.
  *
+ * [order] is the own keys of all cards in the order the grid shows them now, the same list
+ * object for every card of one list (remember it per list). It tells a placement that shows a
+ * reordered list apart from one that only scrolls.
+ *
  * The dragged card is drawn under the finger. Every other card slides from where it was drawn to
  * its new place whenever a move rearranges the grid, instead of jumping there.
+ *
+ * Only while cards are being reordered: a layout modifier's placement runs again every time the
+ * grid places the card, so without a drag or a slide the card is left as it is, and scrolling
+ * does no extra work per card. Call it from composition, so the card follows that change.
  */
 fun Modifier.dragAndDropPlacement(
     state: ItemStaggeredGridDragAndDropState,
     key: Any,
+    order: List<Any>,
 ): Modifier {
+    if (!state.isReordering) return this
     return this.layout { measurable, constraints ->
         val placeable = measurable.measure(constraints)
         layout(placeable.width, placeable.height) {
             // Read the grid's placement and apply the offset in the same pass, so the frame that
             // moves a card already draws it at its old position.
-            coordinates?.let { state.onItemPlaced(key, it.positionInParent().round()) }
+            coordinates?.let { state.onItemPlaced(key, it.positionInParent().round(), order) }
             placeable.place(state.itemOffset(key))
         }
     }
@@ -126,11 +136,42 @@ class ItemStaggeredGridDragAndDropState(
     var isDragInProgress by mutableStateOf(false)
         private set
 
+    // Slides started and not finished yet; a card is only drawn away from its place during one.
+    private var runningSlides by mutableIntStateOf(0)
+    // From a drop until the reordered list is placed and every card has started its slide.
+    private var settling by mutableStateOf(false)
+
+    /**
+     * Whether cards are being reordered: dragged, waiting for the reordered list, or sliding to
+     * their places. [dragAndDropPlacement] only places cards then.
+     */
+    val isReordering: Boolean
+        get() = isDragInProgress || settling || keepSlotKeys || runningSlides > 0
+
     // Card placement, keyed by the card's own key. Plain fields: they are written and read during
     // placement of the same frame, so they must not trigger recomposition.
     private val placements = mutableMapOf<Any, ItemPlacement>()
-    // Where each card was drawn just before the latest move, until the card is placed again.
+    // Where each card was drawn just before the latest move, until the grid places it in the
+    // reordered list.
     private val positionsBeforeMove = mutableMapOf<Any, IntOffset>()
+    // The order the cards were last placed in.
+    private var placedOrder: List<Any>? = null
+    /**
+     * The order the cards were placed in when a move was made, until the grid places them in a
+     * different one: the reordered list. The list a screen shows can arrive frames after a move (a
+     * ViewModel flow, for example), and the grid can place the cards in the old order meanwhile,
+     * when it scrolls: those placements must not use up the positions the cards slide from.
+     */
+    private var orderBeforeMove: List<Any>? = null
+    /**
+     * Keeps slot keys after a drop until the reordered list is placed. With real keys back first,
+     * the grid would follow a moved first visible card to its new index and scroll away.
+     */
+    private var keepSlotKeys by mutableStateOf(false)
+    // The dropped card slides from under the finger even before the reordered list arrives.
+    private var droppedKey: Any? = null
+    // Drops what is left of positionsBeforeMove once a released drag has been laid out.
+    private var dropCleanupJob: Job? = null
     /**
      * The own key of the dragged card. The card is matched by this key, not by its slot: the list
      * a screen shows can update a frame after a move (a ViewModel flow, for example), and matching
@@ -139,6 +180,12 @@ class ItemStaggeredGridDragAndDropState(
     var draggedKey by mutableStateOf<Any?>(null)
         private set
     private var draggedOrigin: IntOffset? = null
+    /**
+     * The card a drag started on, until the grid places it: cards are not placed while nothing is
+     * being reordered, so where the card is drawn is only known after that placement. It is then
+     * lifted ([draggedKey]) and moves can start.
+     */
+    private var cardToLift: Any? = null
 
     val draggedItemWidth: Int
         get() = initiallyDraggedElement?.size?.width ?: 0
@@ -166,13 +213,28 @@ class ItemStaggeredGridDragAndDropState(
             .firstOrNull { it.key != DASHBOARD_BOTTOM_INSET_KEY && it.pointInside(offset) }
             ?: return
 
+        dropCleanupJob?.cancel()
+        dropCleanupJob = null
+        droppedKey = null
+        // Placements from an earlier drag are out of date: cards are not placed in between.
+        if (!isReordering) placements.clear()
         dragStartPoint = offset
         currentIndexOfDraggedItem = item.index
         initiallyDraggedElement = item
-        draggedOrigin = placements[item.key]?.let { placement ->
-            placement.position?.plus(placement.currentOffset())
-        } ?: item.offset
-        draggedKey = item.key
+        val placement = placements[item.key]
+        val position = placement?.position
+        if (position != null) {
+            // Still placed from a slide or a drag that has just ended: lift it where it is drawn.
+            draggedOrigin = position + placement.currentOffset()
+            draggedKey = item.key
+            cardToLift = null
+        } else {
+            draggedOrigin = null
+            cardToLift = item.key
+        }
+        // After placements are read: it can end the reordering, and they would then be cleared.
+        keepSlotKeys = false
+        settling = false
         isDragInProgress = true
     }
 
@@ -184,6 +246,8 @@ class ItemStaggeredGridDragAndDropState(
 
     private fun moveToHoveredItem() {
         val initial = initiallyDraggedElement ?: return
+        // Not placed yet since the drag started: where the cards are drawn is not known.
+        if (draggedOrigin == null) return
         val fingerOffset = dragStartPoint + draggedDistance
         val hoveredElement = currentElement
         val targetItem = lazyListState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
@@ -211,11 +275,17 @@ class ItemStaggeredGridDragAndDropState(
         // Slot keys keep the grid anchored while the reordered list is applied.
         rememberPositionsBeforeMove()
         if (hoveredElement != null) {
-            onMove(currentIndexOfDraggedItem, targetItem.index)
+            move(currentIndexOfDraggedItem, targetItem.index)
         } else {
             shiftDraggedItemTo(targetItem.index)
         }
         currentIndexOfDraggedItem = targetItem.index
+    }
+
+    /** Swaps slots [from] and [to]; the cards slide once the grid places them in the new order. */
+    private fun move(from: Int, to: Int) {
+        if (orderBeforeMove == null) orderBeforeMove = placedOrder
+        onMove(from, to)
     }
 
     /**
@@ -232,7 +302,7 @@ class ItemStaggeredGridDragAndDropState(
         val step = if (to > from) 1 else -1
         var index = from
         while (index != to) {
-            onMove(index, index + step)
+            move(index, index + step)
             index += step
         }
     }
@@ -292,10 +362,11 @@ class ItemStaggeredGridDragAndDropState(
      * scroll API can only set one offset and rebuild the columns from one item, so the other
      * columns would still jump when cards have uneven heights. While a drag is in progress items
      * are therefore keyed by slot: a move only changes which content two slots show, and every
-     * column stays exactly where it is. Real keys return when the drag ends; the last anchor key is
-     * then not found, so the grid again keeps its position.
+     * column stays exactly where it is. Real keys return when the drag ends and the reordered list
+     * has been placed; the last anchor key is then not found, so the grid again keeps its position.
      */
-    fun itemKey(index: Int, key: Any): Any = if (isDragInProgress) "$DRAG_SLOT_KEY_PREFIX$index" else key
+    fun itemKey(index: Int, key: Any): Any =
+        if (isDragInProgress || keepSlotKeys) "$DRAG_SLOT_KEY_PREFIX$index" else key
 
     private companion object {
         // Lazy layout keys must be storable in a Bundle, so slot keys are strings; the prefix
@@ -346,18 +417,52 @@ class ItemStaggeredGridDragAndDropState(
         return shift
     }
 
-    internal fun onItemPlaced(key: Any, position: IntOffset) {
+    internal fun onItemPlaced(key: Any, position: IntOffset, order: List<Any>) {
+        placedOrder = order
+        val waitingFor = orderBeforeMove
+        val reordered = waitingFor == null || (order !== waitingFor && order != waitingFor)
+        if (reordered && waitingFor != null) {
+            orderBeforeMove = null
+            if (!isDragInProgress) keepSlotKeys = false
+        }
+
         val placement = placements.getOrPut(key) { ItemPlacement() }
         placement.position = position
         placement.layoutInfo = lazyListState.layoutInfo
-        val before = positionsBeforeMove.remove(key) ?: return
+        if (key == cardToLift && isDragInProgress) {
+            draggedOrigin = position + placement.currentOffset()
+            draggedKey = key
+            cardToLift = null
+        }
+        val before = positionsBeforeMove[key] ?: return
         // The dragged card follows the finger instead.
-        if (key == draggedKey) return
-        val delta = before - position
+        if (key == draggedKey) {
+            positionsBeforeMove.remove(key)
+            return
+        }
+        val dropped = key == droppedKey
+        if (dropped) droppedKey = null
+        if (!reordered && !dropped) {
+            // Placed again in the old order, after a scroll for example: the card moves with the
+            // grid, so keep its position for the reorder in step with where it is drawn now.
+            positionsBeforeMove[key] = position + placement.currentOffset()
+            return
+        }
+        slideFrom(placement, before - position)
+        if (reordered) {
+            positionsBeforeMove.remove(key)
+        } else {
+            // The dropped card now slides into its old slot; it still moves once the list follows.
+            positionsBeforeMove[key] = before
+        }
+    }
+
+    private fun slideFrom(placement: ItemPlacement, delta: IntOffset) {
         // Also retarget a running slide when a reversed move puts the card back where it is
         // drawn, or the old offset would push it away from its new place.
         if (delta != IntOffset.Zero || placement.currentOffset() != IntOffset.Zero) {
-            placement.slideFrom(delta, animationScope)
+            runningSlides++
+            placement.slideFrom(delta, animationScope) { runningSlides-- }
         }
     }
 
@@ -373,19 +478,57 @@ class ItemStaggeredGridDragAndDropState(
     fun onDragInterrupted(canceled: Boolean) {
         if (!isDragInProgress) return
         isDragInProgress = false
-        positionsBeforeMove.clear()
+        // Keep the positions remembered by the last move: a release right after a swap comes
+        // before the grid has placed the cards in the new order, and clearing them here would make
+        // those cards jump to their new places instead of sliding there.
         // Let the dropped card slide from under the finger into its slot instead of jumping there.
         val dropped = draggedKey
         if (dropped != null && currentElement != null) {
             positionsBeforeMove[dropped] = draggedItemPosition()
+            droppedKey = dropped
         }
+        keepSlotKeys = orderBeforeMove != null
+        clearPositionsBeforeMoveAfterLayout()
         draggedKey = null
         draggedOrigin = null
+        cardToLift = null
         dragStartPoint = Offset.Unspecified
         draggedDistance = Offset.Zero
         currentIndexOfDraggedItem = -1
         initiallyDraggedElement = null
         if (!canceled) onDoneDragging.invoke()
+    }
+
+    /**
+     * Forgets the remembered positions once the grid has placed the cards in the reordered list
+     * after a drop. Every visible card is placed within a frame or two of that list; what is left
+     * then belongs to cards that are no longer visible, and would make them slide from a stale
+     * position when they are scrolled back into view. A reordered list that never arrives is
+     * given up on after [DROP_REORDER_TIMEOUT_FRAMES].
+     */
+    private fun clearPositionsBeforeMoveAfterLayout() {
+        dropCleanupJob?.cancel()
+        if (positionsBeforeMove.isEmpty() && orderBeforeMove == null) {
+            settling = false
+            return
+        }
+        settling = true
+        dropCleanupJob = animationScope.launch {
+            var waited = 0
+            while (orderBeforeMove != null && waited < DROP_REORDER_TIMEOUT_FRAMES) {
+                withFrameNanos { }
+                waited++
+            }
+            repeat(DROP_CLEANUP_FRAMES) {
+                if (positionsBeforeMove.isEmpty()) return@repeat
+                withFrameNanos { }
+            }
+            positionsBeforeMove.clear()
+            orderBeforeMove = null
+            droppedKey = null
+            keepSlotKeys = false
+            settling = false
+        }
     }
 
     fun LazyStaggeredGridItemInfo.pointInside(offset: Offset): Boolean {
@@ -454,6 +597,11 @@ fun LazyStaggeredGridState.getVisibleItemInfoFor(absoluteIndex: Int): LazyStagge
 }
 
 private const val REORDER_SLIDE_MILLIS = 250
+// Frames to wait, once the reordered list is placed after a drop, for every visible card to be
+// placed in it.
+private const val DROP_CLEANUP_FRAMES = 3
+// The most frames to wait after a drop for the reordered list (about 2 s at 60 Hz).
+private const val DROP_REORDER_TIMEOUT_FRAMES = 120
 internal const val DASHBOARD_BOTTOM_INSET_KEY = "dashboard-bottom-inset"
 private const val AUTO_SCROLL_EDGE_FRACTION = 0.18f
 // Per second, at the very edge. In dp, so it scrolls at the same physical speed on every screen.
@@ -480,7 +628,8 @@ private class ItemPlacement {
         return IntOffset((slideDelta.x * remaining).roundToInt(), (slideDelta.y * remaining).roundToInt())
     }
 
-    fun slideFrom(delta: IntOffset, scope: CoroutineScope) {
+    /** Slides from [delta] away to the card's place; [onEnd] runs once, also when replaced. */
+    fun slideFrom(delta: IntOffset, scope: CoroutineScope, onEnd: () -> Unit) {
         slideDelta = delta
         startPending = true
         job?.cancel()
@@ -488,6 +637,6 @@ private class ItemPlacement {
             progress.snapTo(0f)
             startPending = false
             progress.animateTo(1f, tween(REORDER_SLIDE_MILLIS, easing = FastOutSlowInEasing))
-        }
+        }.also { it.invokeOnCompletion { onEnd() } }
     }
 }
