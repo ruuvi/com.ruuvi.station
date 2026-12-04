@@ -61,7 +61,7 @@ class HistoryGestureRegressionTest {
                         HistorySyncControl(false, "", state.progress, {}, {}, Modifier.weight(1f))
                         Box(Modifier.testTag("menu")) {
                             ThreeDotsMenu("synthetic", true, 1, true, {}, {}, { null }, { null },
-                                { cleared = true; controller.stop(clear = true) }, {})
+                                { scope.launch { controller.clear(); cleared = true } }, {})
                         }
                     }
                     ChartViewPrototype(chart, Modifier.fillMaxWidth().height(320.dp), model.groups.flatten().toMutableList(), units,
@@ -118,7 +118,13 @@ class HistoryGestureRegressionTest {
             compose.onNodeWithTag("menu").performTouchInput { click() }
             compose.onNodeWithText(compose.activity.getString(R.string.clear_view)).performClick()
             compose.onNodeWithText(compose.activity.getString(R.string.clear)).performClick()
-            compose.runOnIdle { assertTrue(cleared) }
+            compose.waitUntil(10000) { cleared }
+            compose.waitUntil(10000) { controller.state.value.overview?.complete == true && (chart.data?.entryCount ?: 0) == 0 }
+            compose.runOnIdle {
+                assertEquals("synthetic", controller.state.value.sensor)
+                assertEquals(window, controller.state.value.timeline)
+                assertTrue(controller.state.value.groups("t").isEmpty())
+            }
         } finally { compose.runOnIdle { controller.stop(true); scope.cancel() } }
     }
 

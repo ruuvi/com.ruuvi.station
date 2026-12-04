@@ -103,6 +103,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
     private var task: Job? = null
     private var timer: Job? = null
     private var activeGesture = false
+    private var cleared = false
     private var pendingPlot: Pair<HistoryPlot, Boolean>? = null
     private var runningWindow: HistoryWindow? = null
     private var identity: String? = null
@@ -187,12 +188,27 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
         run(window, detail = false)
     }
     fun stop(clear: Boolean = false) {
+        cleared = false
         generation++; runId++; contextTask?.cancel(); contextTask = null; contextWindow = null; task?.cancel(); task = null; timer?.cancel(); timer = null; activeGesture = false
         pendingPlot = null; runningWindow = null
         if (clear) { identity = null; source = null; mutable.value = State() }
         else { identity = null; mutable.value = mutable.value.copy(progress = null) }
     }
+    /** Keep this graph open and empty until an explicit refresh or a new selection.
+     * Join producers before removing their files so a late save cannot undo Clear. */
+    suspend fun clear() {
+        val previous = mutable.value
+        val key = identity
+        val jobs = listOfNotNull(task, contextTask, timer)
+        stop()
+        identity = key
+        cleared = true
+        mutable.value = State(sensor = previous.sensor,
+            overview = previous.timeline?.let { HistoryPlot(it, complete = true) }, visible = previous.timeline)
+        jobs.forEach { it.join() }
+    }
     fun interaction(active: Boolean) {
+        if (cleared) return
         if (activeGesture == active) return
         activeGesture = active
         if (active && contextNetwork) { contextTask?.cancel(); contextTask = null; contextWindow = null }
@@ -213,6 +229,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
         }
     }
     fun move(sinceSeconds: Double, untilSeconds: Double) {
+        if (cleared) return
         val state = mutable.value; val timeline = state.timeline ?: return
         if (!sinceSeconds.isFinite() || !untilSeconds.isFinite()) return
         // MPAndroidChart uses Float coordinates. Treat sub-pixel edge rounding as the same clamped view.
@@ -234,6 +251,8 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
         else run(window, window != timeline)
     }
     fun refresh(silent: Boolean = false, reportFailure: Boolean = true) {
+        if (cleared && silent) return
+        cleared = false
         if (activeGesture) { schedule(); return }
         val state = mutable.value; var window = state.visible ?: return
         if (!state.zoomed && rolling && state.overview?.complete == true && clock() / 1000 - window.until >= 60) {

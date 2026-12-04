@@ -1,11 +1,12 @@
 package com.ruuvi.station.history
 
+import com.google.gson.annotations.SerializedName
 import java.io.IOException
 import kotlin.math.max
 import kotlin.math.min
 
 /** Whole-second, inclusive bounds throughout the transport, cache and export pipeline. */
-data class HistoryWindow(val since: Long, val until: Long) {
+data class HistoryWindow(@field:SerializedName("since") val since: Long, @field:SerializedName("until") val until: Long) {
     init { require(since >= 0 && until >= since && until <= 253402300799L && until - since <= MAX_SPAN) }
     val seconds get() = until - since + 1
     operator fun contains(time: Long) = time in since..until
@@ -18,7 +19,10 @@ data class HistoryWindow(val since: Long, val until: Long) {
     }
 }
 
-enum class HistoryMode { DENSE, SPARSE }
+enum class HistoryMode {
+    @SerializedName(value = "DENSE", alternate = ["q"]) DENSE,
+    @SerializedName(value = "SPARSE", alternate = ["r"]) SPARSE
+}
 data class HistoryQuery(val sensor: String, val window: HistoryWindow, val mode: HistoryMode) {
     init { require(sensor.matches(Regex("[0-9A-F]{2}(:[0-9A-F]{2}){5}"))) }
     fun validate(page: HistoryPage) {
@@ -34,19 +38,30 @@ data class HistoryQuery(val sensor: String, val window: HistoryWindow, val mode:
     }
     companion object { const val PAGE_SIZE = 1500 }
 }
-data class HistoryReading(val timestamp: Long, val data: String, val rssi: Int?)
-data class HistoryPage(val sensor: String, val readings: List<HistoryReading>)
+data class HistoryReading(
+    @field:SerializedName(value = "timestamp", alternate = ["a"]) val timestamp: Long,
+    @field:SerializedName(value = "data", alternate = ["b"]) val data: String,
+    @field:SerializedName(value = "rssi", alternate = ["c"]) val rssi: Int?
+)
+data class HistoryPage(
+    @field:SerializedName(value = "sensor", alternate = ["a"]) val sensor: String,
+    @field:SerializedName(value = "readings", alternate = ["b"]) val readings: List<HistoryReading>
+)
 data class HistoryValues(val timestamp: Long, val values: Map<String, Double>)
-data class HistorySample(val timestamp: Long, val value: Double, val segment: Int)
-data class HistoryStatistics(val minimum: Double, val maximum: Double, val average: Double)
+data class HistorySample(@field:SerializedName("timestamp") val timestamp: Long,
+                         @field:SerializedName("value") val value: Double,
+                         @field:SerializedName("segment") val segment: Int)
+data class HistoryStatistics(@field:SerializedName("minimum") val minimum: Double,
+                             @field:SerializedName("maximum") val maximum: Double,
+                             @field:SerializedName("average") val average: Double)
 data class HistoryPlot(
-    val window: HistoryWindow,
-    val samples: Map<String, List<HistorySample>> = emptyMap(),
-    val statistics: Map<String, HistoryStatistics> = emptyMap(),
-    val coverage: List<HistoryWindow> = emptyList(),
-    val complete: Boolean = false,
-    val readings: Long = 0,
-    val statisticsPartial: Boolean = false,
+    @field:SerializedName("window") val window: HistoryWindow,
+    @field:SerializedName("samples") val samples: Map<String, List<HistorySample>> = emptyMap(),
+    @field:SerializedName("statistics") val statistics: Map<String, HistoryStatistics> = emptyMap(),
+    @field:SerializedName("coverage") val coverage: List<HistoryWindow> = emptyList(),
+    @field:SerializedName("complete") val complete: Boolean = false,
+    @field:SerializedName("readings") val readings: Long = 0,
+    @field:SerializedName("statisticsPartial") val statisticsPartial: Boolean = false,
 )
 data class HistoryProgress(val plot: HistoryPlot, val fraction: Float, val networkPages: Int, val cachedPages: Int, val downloading: Boolean = false, val preview: Boolean = false)
 data class HistoryRefresh(val since: Long, val startedMillis: Long,

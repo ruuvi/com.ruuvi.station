@@ -1,6 +1,7 @@
 package com.ruuvi.station.history
 
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -13,11 +14,25 @@ import java.util.UUID
 /** Persistent, backup-excluded history pages. Retention, not other sensors, removes history. */
 class HistoryPageCache(private val root: File, private val maximumBytes: Long? = null,
                        private val legacyRoot: File? = null) {
-    data class Entry(val id: String, val scope: String, val sensor: String, val mode: HistoryMode,
-                     val lower: Long, val upper: Long, val created: Long, val bytes: Long) {
+    // Stable on-disk names are required in minified releases too. The alternate
+    // names read the pre-fix 3.10.0 release cache; new writes always use full names.
+    data class Entry(
+        @field:SerializedName(value = "id", alternate = ["a"]) val id: String,
+        @field:SerializedName(value = "scope", alternate = ["b"]) val scope: String,
+        @field:SerializedName(value = "sensor", alternate = ["c"]) val sensor: String,
+        @field:SerializedName(value = "mode", alternate = ["d"]) val mode: HistoryMode,
+        @field:SerializedName(value = "lower", alternate = ["e"]) val lower: Long,
+        @field:SerializedName(value = "upper", alternate = ["f"]) val upper: Long,
+        @field:SerializedName(value = "created", alternate = ["g"]) val created: Long,
+        @field:SerializedName(value = "bytes", alternate = ["h"]) val bytes: Long
+    ) {
         val window get() = HistoryWindow(lower, upper)
     }
-    data class Cached(val page: HistoryPage, val decoderKey: String? = null, val values: List<Map<String, Double>>? = null)
+    data class Cached(
+        @field:SerializedName(value = "page", alternate = ["a"]) val page: HistoryPage,
+        @field:SerializedName(value = "decoderKey", alternate = ["b"]) val decoderKey: String? = null,
+        @field:SerializedName(value = "values", alternate = ["c"]) val values: List<Map<String, Double>>? = null
+    )
     val previews = HistoryPreviewStore(File(root, "previews"))
     private val gson = Gson()
     private val mutex = Mutex()
@@ -39,7 +54,9 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         val parsed: List<Entry> = gson.fromJson(index.readText(), object : TypeToken<List<Entry>>() {}.type)
         require(parsed.size <= 65536)
         parsed.forEach {
+            requireNotNull(it.id); requireNotNull(it.mode)
             UUID.fromString(it.id); it.window
+            requireNotNull(it.scope); requireNotNull(it.sensor)
             require(it.bytes in 0..MAX_PAGE_BYTES && it.scope.matches(Regex("[0-9a-f]{64}")) && it.sensor.matches(Regex("[0-9a-f]{64}")))
         }
         return parsed
@@ -72,6 +89,7 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         if (legacyRoot != null && !marker.exists()) {
             val old = decodeIndex(File(legacyRoot, "index.json"))
             for ((key, group) in old.groupBy { it.scope to it.sensor }) {
+                if (File(directory(key.first, key.second), "cleared-v3").exists()) continue
                 val current = entries(key.first, key.second).toMutableList()
                 for (entry in group) {
                     if (current.any { it.id == entry.id }) continue
@@ -199,11 +217,17 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         }
     }
     suspend fun remove(scope: String, sensor: String) = mutex.withLock {
-        open()
-        previews.remove(scope, sensor)
-        val key = hash(sensor); val current = entries(scope, key)
+        require(scope.matches(Regex("[0-9a-f]{64}")))
+        val key = hash(sensor)
+        val dir = directory(scope, key)
+        // Explicit clearing must work even if an old index cannot be decoded.
+        // Commit empty coverage before removing pages, and never reimport v3.
+        atomic(File(dir, "cleared-v3"), byteArrayOf(1))
         commit(scope, key, emptyList())
-        current.forEach { file(it).delete() }
+        dir.listFiles().orEmpty().filter { it.name.matches(Regex("[0-9a-fA-F-]{36}\\.json(\\.tmp)?")) }.forEach {
+            if (!it.delete() && it.exists()) throw IOException("History storage removal failed")
+        }
+        previews.remove(scope, sensor)
     }
     companion object {
         const val MAX_PAGE_BYTES = 8L * 1024 * 1024
