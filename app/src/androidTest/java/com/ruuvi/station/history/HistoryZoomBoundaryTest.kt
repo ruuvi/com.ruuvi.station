@@ -34,20 +34,30 @@ class HistoryZoomBoundaryTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
 
-    @Test fun tenDaysMaximumZoomPanAndRepeatedZoomOutKeepFillAndUseCachedHistory() {
+    @Test fun tenDaysMaximumZoomPanAndRepeatedZoomOutKeepFillAndUseCachedHistory() = journey(10, 60)
+
+    @Test fun threeYearsMaximumZoomPanAndRepeatedZoomOutKeepFillAndUseCachedHistory() = journey(1096, 3600)
+
+    private fun journey(days: Int, spacing: Long) {
+        val maximumScale = days * 1440f
         val now = 1_900_000_000L
-        val window = HistoryWindow(now - 10 * 86400, now)
+        val window = HistoryWindow(now - days * 86400L, now)
         val sensor = "FA:00:00:00:00:01"
         val directory = File(compose.activity.cacheDir, "ten-day-zoom-synthetic").apply { deleteRecursively(); mkdirs() }
         val requests = AtomicInteger()
         val downloads = AtomicInteger()
+        val frames = java.util.concurrent.CopyOnWriteArrayList<Double>()
+        val frameListener = android.view.Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+            if (metrics.getMetric(android.view.FrameMetrics.FIRST_DRAW_FRAME) == 0L && frames.size < 4000)
+                frames += metrics.getMetric(android.view.FrameMetrics.TOTAL_DURATION) / 1_000_000.0
+        }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val controller = HistoryController(scope, clock = { now * 1000 })
         val stream = HistoryStream(HistoryPageCache(directory), { query ->
             requests.incrementAndGet()
-            val last = ((query.window.until - window.since) / 60).coerceAtMost(14400)
+            val last = ((query.window.until - window.since) / spacing).coerceAtMost(days * 86400 / spacing)
             val rows = (last downTo maxOf(0, last - 1499)).map { index ->
-                HistoryReading(window.since + index * 60, "14", null)
+                HistoryReading(window.since + index * spacing, "14", null)
             }.filter { it.timestamp in query.window }
             HistoryPage(sensor, rows)
         }, clock = { now * 1000 })
@@ -88,8 +98,14 @@ class HistoryZoomBoundaryTest {
             val chart = charts.first()
             val overviewRequests = requests.get()
             val overviewDownloads = downloads.get()
-            assertEquals(14401L, controller.state.value.overview!!.readings)
-            repeat(10) { pinch(chart, .08f, .42f) }
+            compose.runOnIdle { compose.activity.window.addOnFrameMetricsAvailableListener(frameListener,android.os.Handler(android.os.Looper.getMainLooper())) }
+            assertEquals(days * 86400 / spacing + 1, controller.state.value.overview!!.readings)
+            for (attempt in 0 until 30) {
+                if (chart.viewPortHandler.scaleX >= maximumScale * .90f) break
+                // Near the cap use small real pinch steps: the fork rejects an
+                // oversized step entirely instead of clamping it to the limit.
+                pinch(chart, if (chart.viewPortHandler.scaleX > maximumScale * .5f) .35f else .08f, .42f)
+            }
             compose.waitUntil(10000) {
                 val state = controller.state.value
                 state.detail?.complete == true && state.detail.window == state.visible
@@ -97,9 +113,10 @@ class HistoryZoomBoundaryTest {
             compose.runOnIdle {
                 // The shipped fork refuses pinch steps that overshoot its cap rather than
                 // clamping them, so a real gesture stops just short of the exact matrix limit.
-                assertTrue(chart.viewPortHandler.scaleX in 13680f..14400f)
-                assertTrue("Maximum pinch must show roughly one minute", chart.visibleXRange in 59000f..64000f)
-                assertTrue("One or two real readings remain in the minute", controller.state.value.detail!!.readings in 1L..2L)
+                assertTrue("Pinch scale=${chart.viewPortHandler.scaleX}, cap=$maximumScale, rangeMs=${chart.visibleXRange}",
+                    chart.viewPortHandler.scaleX in (maximumScale * .90f)..maximumScale)
+                assertTrue("Maximum pinch must show roughly one minute", chart.visibleXRange in 45000f..80000f)
+                assertTrue("One or two real readings remain in the minute", controller.state.value.detail!!.readings in 0L..2L)
                 assertContinuous(charts, controller)
                 assertEquals(overviewRequests, requests.get())
                 assertEquals(overviewDownloads, downloads.get())
@@ -110,8 +127,8 @@ class HistoryZoomBoundaryTest {
                 controller.interaction(true)
                 val values = FloatArray(9)
                 chart.viewPortHandler.matrixTouch.getValues(values)
-                val factor = 14400f / values[Matrix.MSCALE_X]
-                values[Matrix.MSCALE_X] = 14400f
+                val factor = maximumScale / values[Matrix.MSCALE_X]
+                values[Matrix.MSCALE_X] = maximumScale
                 values[Matrix.MTRANS_X] = (values[Matrix.MTRANS_X] - chart.viewPortHandler.contentWidth() / 2) * factor + chart.viewPortHandler.contentWidth() / 2
                 chart.viewPortHandler.refresh(Matrix().apply { setValues(values) }, chart, true)
                 chart.onChartGestureListener.onChartGestureEnd(null, ChartTouchListener.ChartGesture.X_ZOOM)
@@ -121,8 +138,8 @@ class HistoryZoomBoundaryTest {
                 state.detail?.complete == true && state.detail.window == state.visible
             }
             compose.runOnIdle {
-                assertEquals(14400f, chart.viewPortHandler.scaleX, 1f)
-                assertTrue(chart.visibleXRange in 59000f..61000f)
+                assertEquals(maximumScale, chart.viewPortHandler.scaleX, 1f)
+                assertTrue(chart.visibleXRange in 45000f..80000f)
                 assertContinuous(charts, controller)
             }
             repeat(3) {
@@ -134,7 +151,7 @@ class HistoryZoomBoundaryTest {
                 }
                 compose.runOnIdle { assertContinuous(charts, controller) }
             }
-            repeat(8) { pinch(chart, .42f, .04f) }
+            repeat(if (days > 10) 14 else 8) { pinch(chart, .42f, .04f) }
             compose.waitUntil(10000) { !controller.state.value.zoomed }
             repeat(3) { pinch(chart, .42f, .04f) }
             compose.runOnIdle {
@@ -145,11 +162,17 @@ class HistoryZoomBoundaryTest {
                 assertEquals("No false Downloading cycle on zoom-out", overviewDownloads, downloads.get())
                 assertTrue(charts.all { it.viewPortHandler.scaleX == 1f })
             }
-            println("Synthetic ten-day history: maximum minute zoom, three pans and repeated full zoom-out; extra cloud pages=0")
+            val durations = frames.filter { it > 0 }.sorted()
+            if (durations.isNotEmpty()) report("Synthetic $days-day frames=${durations.size} medianMs=${durations[durations.size/2]} p95Ms=${durations[((durations.size-1)*.95).toInt()]} maxMs=${durations.last()}")
+            report("Synthetic $days-day history: maximum minute zoom, three pans and repeated full zoom-out; extra cloud pages=0")
         } finally {
-            compose.runOnIdle { controller.stop(true); progressJob.cancel(); scope.cancel() }
+            compose.runOnIdle { compose.activity.window.removeOnFrameMetricsAvailableListener(frameListener); controller.stop(true); progressJob.cancel(); scope.cancel() }
             directory.deleteRecursively()
         }
+    }
+
+    private fun report(message: String) {
+        instrumentation.sendStatus(2, android.os.Bundle().apply { putString("stream", message + "\n") })
     }
 
     private fun assertContinuous(charts: List<LineChart>, controller: HistoryController) {

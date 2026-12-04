@@ -57,6 +57,7 @@ class HistoryAxisFormattersTest {
         val old = TimeZone.getDefault()
         fun chart() = LineChart(RuntimeEnvironment.getApplication()).apply {
             viewPortHandler.setChartDimens(600f,300f); xAxis.setLabelCount(5,false)
+            xAxis.valueFormatter = com.github.mikephil.charting.formatter.IAxisValueFormatter { _, _ -> "00:00" }
         }
         fun renderer(c: LineChart) = HistoryXAxisRenderer(1743292800000L,c.viewPortHandler,c.xAxis,c.getTransformer(YAxis.AxisDependency.LEFT))
         val retained = chart(); val reused = renderer(retained)
@@ -73,4 +74,30 @@ class HistoryAxisFormattersTest {
             }
         } finally { TimeZone.setDefault(old) }
     }
+    @Test fun `hour ticks cover panning viewports in positive negative fractional zones and DST`() {
+        val old = TimeZone.getDefault()
+        try {
+            for (name in listOf("UTC", "Europe/Helsinki", "Asia/Dhaka", "Asia/Kathmandu", "America/New_York")) {
+                TimeZone.setDefault(TimeZone.getTimeZone(name))
+                val chart = LineChart(RuntimeEnvironment.getApplication())
+                chart.viewPortHandler.setChartDimens(400f,300f); chart.xAxis.setLabelCount(4,false)
+                chart.xAxis.valueFormatter = com.github.mikephil.charting.formatter.IAxisValueFormatter { _, _ -> "00:00" }
+                val origin = 1743292800000L
+                val renderer = HistoryXAxisRenderer(origin,chart.viewPortHandler,chart.xAxis,chart.getTransformer(YAxis.AxisDependency.LEFT))
+                var interval: Double? = null
+                // A constant-scale drag must not blink or switch density at clock boundaries.
+                repeat(100) { step ->
+                    val start = step * 30000f
+                    renderer.computeAxis(start,start+9000000f,false)
+                    val ticks = chart.xAxis.mEntries
+                    assertTrue("No visible ticks in $name",ticks.size >= 2)
+                    assertTrue(ticks.all { it >= start && it <= start+9000000 })
+                    val spacing = ticks[1]-ticks[0]
+                    if (interval != null) assertEquals(interval!!,spacing,0.0)
+                    interval = spacing
+                }
+            }
+        } finally { TimeZone.setDefault(old) }
+    }
+
 }

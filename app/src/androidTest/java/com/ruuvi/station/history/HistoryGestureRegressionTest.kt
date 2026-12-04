@@ -73,7 +73,8 @@ class HistoryGestureRegressionTest {
         }
         try {
             compose.runOnIdle {
-                controller.start("synthetic", "window", window) { range, _ -> flow {
+                controller.start("synthetic", "window", window) { range, policy -> flow {
+                    if (policy.renderPoints > 400) return@flow
                     calls.incrementAndGet()
                     if (range != window) {
                         emit(HistoryProgress(plot(range, false), .4f, 1, 0, downloading = true))

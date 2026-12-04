@@ -24,7 +24,14 @@ data class HistoryChartData(
         // Explicit Y zoom is preserved separately by the chart wrapper.
         val detail = state.detail?.takeIf { state.zoomed && !state.moving && it.complete &&
             !it.statisticsPartial && it.window == state.visible }
-        detail?.statistics?.get(metric)?.let { return it.minimum to it.maximum }
+        detail?.statistics?.get(metric)?.let { statistics ->
+            val margin = minOf(detail.window.seconds, 86400L)
+            val nearby = state.contexts.flatMap { it.samples[metric].orEmpty() }.filter {
+                it.timestamp >= detail.window.since - margin && it.timestamp <= detail.window.until + margin
+            }
+            return minOf(statistics.minimum, nearby.minOfOrNull { it.value } ?: statistics.minimum) to
+                maxOf(statistics.maximum, nearby.maxOfOrNull { it.value } ?: statistics.maximum)
+        }
         val values = listOfNotNull(state.overview?.statistics?.get(metric), state.detail?.statistics?.get(metric))
         // Retained archive context can outlive raw cache pages. Keep its visible extrema
         // inside the Y axis even when the statistics are explicitly partial.

@@ -21,7 +21,8 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
                      val error: Long = 0, val lostAccess: Boolean = false,
                      val moving: Boolean = false,
                      val failed: Boolean = false,
-                     val retainedStatistics: Map<String, HistoryStatistics> = emptyMap()) {
+                     val retainedStatistics: Map<String, HistoryStatistics> = emptyMap(),
+                     val contexts: List<HistoryPlot> = emptyList()) {
         fun failureFor(id: String) = sensor == id && error > 0 && progress == null
         val timeline get() = overview?.window
         val zoomed get() = visible != null && visible != timeline
@@ -54,11 +55,12 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
             data class Located(val sample: HistorySample, val source: Int)
             val coverage = HistoryRanges()
             val points = mutableMapOf<Long, Located>()
-            listOfNotNull(overview, detail).forEachIndexed { source, plot ->
+            val plots = (listOf(overview) + (if (zoomed) contexts else emptyList()) + listOfNotNull(detail)).sortedByDescending { it.window.seconds }
+            plots.forEachIndexed { source, plot ->
                 plot.coverage.forEach(coverage::insert)
                 plot.samples[metric].orEmpty().forEach { sample ->
                     if (plot.coverage.any { sample.timestamp in it } &&
-                        (source != 0 || detail?.coverage.orEmpty().none { sample.timestamp in it })) {
+                        plots.drop(source + 1).none { later -> later.coverage.any { sample.timestamp in it } }) {
                         // Detail wins equal timestamps, but never removes undownloaded overview context.
                         points[sample.timestamp] = Located(sample, source)
                     }
@@ -66,9 +68,9 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
             }
             // Sampling can put drawing vertices hours apart within a known continuous raw segment.
             // Do not classify those distances as missing readings at the detail boundary.
-            val continuous = overview.samples[metric].orEmpty().groupBy { it.segment }.values.map {
+            val continuous = plots.flatMap { plot -> plot.samples[metric].orEmpty().groupBy { it.segment }.values.map {
                 HistoryWindow(it.first().timestamp, it.last().timestamp)
-            }
+            } }
             val groups = mutableListOf<MutableList<HistorySample>>()
             var previous: Located? = null
             var segment = 0
@@ -108,6 +110,68 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
     private var refresh = HistoryRefresh.opening(clock())
     private var retryNotBefore = 0L
     private var rolling = true
+    private var contextTask: Job? = null
+    private var contextId = 0L
+    private var contextNetwork = false
+    private var contextWindow: HistoryWindow? = null
+
+    private fun padded(window: HistoryWindow): HistoryWindow {
+        val timeline = mutable.value.timeline ?: return window
+        val margin = minOf(window.seconds, 86400L)
+        return HistoryWindow(maxOf(timeline.since, window.since - margin), minOf(timeline.until, window.until + margin))
+    }
+
+    /** Bounded drawing context; exact visible-window statistics still use detail.
+     * During a gesture only local pages are prepared. Network look-ahead follows
+     * the visible request and is cancelled as soon as the user moves again. */
+    private fun prepareContext(network: Boolean = false) {
+        val state = mutable.value
+        val visible = state.visible?.takeIf { state.zoomed } ?: return
+        val window = padded(visible)
+        val source = source ?: return
+        if (network && (activeGesture || task != null || state.detail?.window != visible ||
+            state.detail.complete != true || state.detail.samples.values.none { it.isNotEmpty() })) return
+        if (state.contexts.any { plot ->
+            plot.window.seconds <= window.seconds * 2 && plot.window.since <= window.since && plot.window.until >= window.until &&
+                HistoryRanges().also { r -> plot.coverage.forEach(r::insert) }.missing(window).isEmpty()
+        }) return
+        if (contextTask != null) {
+            if (!network || contextWindow == window && contextNetwork) return
+            contextTask?.cancel()
+        }
+        val generation = generation
+        val id = ++contextId
+        contextNetwork = network
+        contextWindow = window
+        contextTask = scope.launch {
+            try {
+                if (!network) delay(80)
+                source(window, refresh.copy(cacheOnly = !network, renderPoints = 1200)).collect { update ->
+                    currentCoroutineContext().ensureActive()
+                    if (generation != this@HistoryController.generation || id != contextId) return@collect
+                    // Publish a coherent local preparation, not each file replay.
+                    if (!update.plot.complete) return@collect
+                    val current = mutable.value
+                    if (!current.zoomed || update.plot.samples.values.none { it.isNotEmpty() }) return@collect
+                    val retained = current.contexts.filterNot { it.window == window }.takeLast(1) + update.plot
+                    mutable.value = current.copy(contexts = retained)
+                }
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (generation == this@HistoryController.generation && id == contextId &&
+                    (error is HistoryFailure.Access || error is HistoryFailure.Http && error.status in listOf(401, 403))) {
+                    val previous = mutable.value
+                    stop(clear = true)
+                    mutable.value = State(sensor = previous.sensor, error = previous.error + 1, lostAccess = true)
+                }
+                // Ordinary speculative failures never report an error or mark a window downloaded.
+            } finally {
+                if (generation == this@HistoryController.generation && id == contextId) {
+                    contextTask = null
+                }
+            }
+        }
+    }
 
     fun start(sensor: String, key: String, window: HistoryWindow, rolling: Boolean = true, previewScope: String? = null,
               source: (HistoryWindow, HistoryRefresh) -> Flow<HistoryProgress>) {
@@ -123,7 +187,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
         run(window, detail = false)
     }
     fun stop(clear: Boolean = false) {
-        generation++; runId++; task?.cancel(); task = null; timer?.cancel(); timer = null; activeGesture = false
+        generation++; runId++; contextTask?.cancel(); contextTask = null; contextWindow = null; task?.cancel(); task = null; timer?.cancel(); timer = null; activeGesture = false
         pendingPlot = null; runningWindow = null
         if (clear) { identity = null; source = null; mutable.value = State() }
         else { identity = null; mutable.value = mutable.value.copy(progress = null) }
@@ -131,6 +195,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
     fun interaction(active: Boolean) {
         if (activeGesture == active) return
         activeGesture = active
+        if (active && contextNetwork) { contextTask?.cancel(); contextTask = null; contextWindow = null }
         mutable.value = mutable.value.copy(moving = active)
         if (!active) {
             pendingPlot?.let { (plot, detail) ->
@@ -144,6 +209,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
             if (state.zoomed) state.visible?.let { if (state.detail?.window != it || state.detail.complete != true) run(it, true) else schedule() }
             else if (state.overview?.complete != true) state.timeline?.let { run(it, false) }
             else { mutable.value = state.copy(progress = null); schedule() }
+            if (task == null && state.zoomed) prepareContext(network = true)
         }
     }
     fun move(sinceSeconds: Double, untilSeconds: Double) {
@@ -159,7 +225,10 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
                 ?: HistoryWindow(lower, upper)
         if (state.visible == window && (task != null || (if (window == timeline) state.overview else state.detail)?.complete == true)) return
         runId++; task?.cancel(); task = null; runningWindow = null; pendingPlot = null
+        if (contextNetwork) { contextTask?.cancel(); contextTask = null; contextWindow = null }
         mutable.value = state.copy(visible = window, detail = if (window == timeline) null else state.detail)
+        if (window == timeline) { contextTask?.cancel(); contextTask = null; contextWindow = null }
+        if (window != timeline) prepareContext()
         if (activeGesture) return
         if (window == timeline && state.overview?.complete == true) { mutable.value = mutable.value.copy(progress = null, error = 0, failed = false); schedule() }
         else run(window, window != timeline)
@@ -230,6 +299,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
                 currentCoroutineContext().ensureActive()
                 if (generation != this@HistoryController.generation || run != runId) return@launch
                 task = null; runningWindow = null; schedule()
+                if (detail) prepareContext(network = true)
             } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
                 if (generation != this@HistoryController.generation || run != runId) return@launch
