@@ -1,13 +1,13 @@
 package com.ruuvi.station.settings.ui
 
 import com.ruuvi.station.settings.domain.AppSettingsInteractor
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 class AlertNotificationsSettingsViewModelTest {
 
@@ -16,10 +16,10 @@ class AlertNotificationsSettingsViewModelTest {
 
     @Before
     fun setUp() {
-        interactor = mockk(relaxed = true)
-        every { interactor.isLimitLocalAlertsEnabled() } returns false
-        every { interactor.isEmailAlerts() } returns false
-        every { interactor.isPushAlerts() } returns false
+        interactor = mock()
+        whenever(interactor.isLimitLocalAlertsEnabled()).thenReturn(false)
+        whenever(interactor.isEmailAlerts()).thenReturn(false)
+        whenever(interactor.isPushAlerts()).thenReturn(false)
 
         viewModel = AlertNotificationsSettingsViewModel(interactor)
     }
@@ -33,28 +33,28 @@ class AlertNotificationsSettingsViewModelTest {
 
     @Test
     fun `setLimitLocalAlerts updates state flow and interactor`() {
-        every { interactor.isLimitLocalAlertsEnabled() } returns true
+        whenever(interactor.isLimitLocalAlertsEnabled()).thenReturn(true)
         viewModel.setLimitLocalAlerts(true)
 
-        verify { interactor.setLimitLocalAlertsEnabled(true) }
+        verify(interactor).setLimitLocalAlertsEnabled(true)
         assertTrue(viewModel.limitLocalAlerts.value)
     }
 
     @Test
     fun `setEmailAlerts updates state flow and interactor`() {
-        every { interactor.isEmailAlerts() } returns true
+        whenever(interactor.isEmailAlerts()).thenReturn(true)
         viewModel.setEmailAlerts(true)
 
-        verify { interactor.setEmailAlerts(true) }
+        verify(interactor).setEmailAlerts(true)
         assertTrue(viewModel.emailAlerts.value)
     }
 
     @Test
     fun `setPushAlerts updates state flow and interactor`() {
-        every { interactor.isPushAlerts() } returns true
+        whenever(interactor.isPushAlerts()).thenReturn(true)
         viewModel.setPushAlerts(true)
 
-        verify { interactor.setPushAlerts(true) }
+        verify(interactor).setPushAlerts(true)
         assertTrue(viewModel.pushAlerts.value)
     }
 }

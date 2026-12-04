@@ -3,10 +3,6 @@ package com.ruuvi.station.bluetooth.domain
 import android.app.Application
 import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.bluetooth.di.BluetoothScannerInjectionModule
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.slot
-import io.mockk.verify
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -16,11 +12,20 @@ import org.kodein.di.bind
 import org.kodein.di.direct
 import org.kodein.di.instance
 import org.kodein.di.singleton
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import java.util.Date
 
 class AutomaticGattSyncInteractorTest {
-    private val gattInteractor = mockk<BluetoothGattInteractor>(relaxed = true)
-    private val preferencesRepository = mockk<PreferencesRepository>(relaxed = true)
+    private val gattInteractor = mock<BluetoothGattInteractor>()
+    private val preferencesRepository = mock<PreferencesRepository>()
     private val automaticGattSyncInteractor = AutomaticGattSyncInteractor(
         { gattInteractor },
         preferencesRepository,
@@ -28,14 +33,14 @@ class AutomaticGattSyncInteractorTest {
 
     @Before
     fun setUp() {
-        every { gattInteractor.isSyncInProgress(any()) } returns false
-        every { gattInteractor.readLogs(any(), any(), any()) } returns true
-        every { preferencesRepository.getLastAutomaticGattSyncAttempt(any()) } returns 0L
+        whenever(gattInteractor.isSyncInProgress(any())).thenReturn(false)
+        whenever(gattInteractor.readLogs(any(), any(), any())).thenReturn(true)
+        whenever(preferencesRepository.getLastAutomaticGattSyncAttempt(any())).thenReturn(0L)
     }
 
     @Test
     fun `syncs a present local Air sensor and records the attempt`() {
-        val attemptTime = slot<Long>()
+        val attemptTime = argumentCaptor<Long>()
 
         automaticGattSyncInteractor.syncIfEligible(
             sensorId = SENSOR_ID,
@@ -44,16 +49,14 @@ class AutomaticGattSyncInteractorTest {
             networkSensor = false,
         )
 
-        verify { gattInteractor.readLogs(SENSOR_ID, OLD_LAST_SYNC, manualSync = false) }
-        verify {
-            preferencesRepository.setLastAutomaticGattSyncAttempt(SENSOR_ID, capture(attemptTime))
-        }
-        assertTrue(attemptTime.captured <= System.currentTimeMillis())
+        verify(gattInteractor).readLogs(SENSOR_ID, OLD_LAST_SYNC, manualSync = false)
+        verify(preferencesRepository).setLastAutomaticGattSyncAttempt(eq(SENSOR_ID), attemptTime.capture())
+        assertTrue(attemptTime.lastValue <= System.currentTimeMillis())
     }
 
     @Test
     fun `not found sensor remains eligible for immediate retry`() {
-        every { gattInteractor.readLogs(SENSOR_ID, any(), manualSync = false) } returns false
+        whenever(gattInteractor.readLogs(eq(SENSOR_ID), any(), manualSync = eq(false))).thenReturn(false)
 
         repeat(2) {
             automaticGattSyncInteractor.syncIfEligible(
@@ -64,19 +67,13 @@ class AutomaticGattSyncInteractorTest {
             )
         }
 
-        verify(exactly = 2) {
-            gattInteractor.readLogs(SENSOR_ID, OLD_LAST_SYNC, manualSync = false)
-        }
-        verify(exactly = 0) {
-            preferencesRepository.setLastAutomaticGattSyncAttempt(SENSOR_ID, any())
-        }
+        verify(gattInteractor, times(2)).readLogs(SENSOR_ID, OLD_LAST_SYNC, manualSync = false)
+        verify(preferencesRepository, never()).setLastAutomaticGattSyncAttempt(eq(SENSOR_ID), anyOrNull())
     }
 
     @Test
     fun `does not sync a recently attempted sensor`() {
-        every {
-            preferencesRepository.getLastAutomaticGattSyncAttempt(SENSOR_ID)
-        } returns System.currentTimeMillis() - 4 * 60 * 1000L
+        whenever(preferencesRepository.getLastAutomaticGattSyncAttempt(SENSOR_ID)).thenReturn(System.currentTimeMillis() - 4 * 60 * 1000L)
 
         automaticGattSyncInteractor.syncIfEligible(
             sensorId = SENSOR_ID,
@@ -85,7 +82,7 @@ class AutomaticGattSyncInteractorTest {
             networkSensor = false,
         )
 
-        verify(exactly = 0) { gattInteractor.readLogs(any(), any(), any()) }
+        verify(gattInteractor, never()).readLogs(anyOrNull(), anyOrNull(), anyOrNull())
     }
 
     @Test
@@ -102,7 +99,7 @@ class AutomaticGattSyncInteractorTest {
             isAir = true,
             networkSensor = true,
         )
-        every { gattInteractor.isSyncInProgress(SENSOR_ID) } returns true
+        whenever(gattInteractor.isSyncInProgress(SENSOR_ID)).thenReturn(true)
         automaticGattSyncInteractor.syncIfEligible(
             sensorId = SENSOR_ID,
             lastSync = OLD_LAST_SYNC,
@@ -110,12 +107,12 @@ class AutomaticGattSyncInteractorTest {
             networkSensor = false,
         )
 
-        verify(exactly = 0) { gattInteractor.readLogs(any(), any(), any()) }
+        verify(gattInteractor, never()).readLogs(anyOrNull(), anyOrNull(), anyOrNull())
     }
 
     @Test
     fun `cold first sync resolves GATT from root without retaining the binding dependency chain`() {
-        val application = mockk<TestApplication>()
+        val application = mock<TestApplication>()
         val di = DI {
             import(BluetoothScannerInjectionModule.module)
             bind<Application>() with singleton { application }
@@ -126,10 +123,10 @@ class AutomaticGattSyncInteractorTest {
                 gattInteractor
             }
         }
-        every { application.di } returns di
+        whenever(application.di).thenReturn(di)
 
         val automaticSync = di.direct.instance<AutomaticGattSyncInteractor>()
-        verify(exactly = 0) { gattInteractor.isSyncInProgress(any()) }
+        verify(gattInteractor, never()).isSyncInProgress(anyOrNull())
 
         automaticSync.syncIfEligible(
             sensorId = SENSOR_ID,
@@ -138,7 +135,7 @@ class AutomaticGattSyncInteractorTest {
             networkSensor = false,
         )
 
-        verify { gattInteractor.readLogs(SENSOR_ID, OLD_LAST_SYNC, manualSync = false) }
+        verify(gattInteractor).readLogs(SENSOR_ID, OLD_LAST_SYNC, manualSync = false)
     }
 
     private class TestApplication : Application(), DIAware {

@@ -6,6 +6,9 @@ nordicBle = "2.11.0"
 nordicDfu = "2.11.0"
 nordicMcuMgr = "3.4.1"
 appcompat = "1.8.0"
+archCoreTesting = "2.2.0"
+asm = "9.11.1"
+byteBuddy = "1.18.17"
 coilKt = "2.7.0"
 comRuuviBluetoothDefault = "1.8.11"
 vico = "3.3.1"
@@ -39,12 +42,14 @@ loggingInterceptor = "5.5.0"
 material = "1.12.1"
 material3 = "1.4.0"
 materialVersion = "1.7.8"
-mockk = "1.14.11"
+mockito = "5.25.0"
+mockitoKotlin = "6.4.0"
 navigation = "2.10.2"
 opencsv = "5.12.0"
 preferenceKtx = "1.2.1"
 retrofit2 = "3.0.0"
 reviewKtx = "2.0.2"
+robolectric = "4.16.1"
 runtimeLivedata = "1.12.1"
 rxjava = "2.2.21"
 semver = "2.1.0"
@@ -62,7 +67,11 @@ accompanist-permissions = { group = "com.google.accompanist", name = "accompanis
 accompanist-systemuicontroller = { group = "com.google.accompanist", name = "accompanist-systemuicontroller", version.ref = "accompanist" }
 activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
+arch-core-testing = { group = "androidx.arch.core", name = "core-testing", version.ref = "archCoreTesting" }
+asm = { group = "org.ow2.asm", name = "asm", version.ref = "asm" }
 ble-ktx = { group = "no.nordicsemi.android", name = "ble-ktx", version.ref = "nordicBle" }
+byte-buddy-core = { group = "net.bytebuddy", name = "byte-buddy", version.ref = "byteBuddy" }
+byte-buddy-agent = { group = "net.bytebuddy", name = "byte-buddy-agent", version.ref = "byteBuddy" }
 coil = { group = "io.coil-kt", name = "coil", version.ref = "coilKt" }
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coilKt" }
 com-ruuvi-bluetooth-default = { group = "com.github.ruuvi", name = "com.ruuvi.bluetooth.default", version.ref = "comRuuviBluetoothDefault" }
@@ -119,7 +128,8 @@ material-icons-extended = { group = "androidx.compose.material", name = "materia
 material3 = { group = "androidx.compose.material3", name = "material3", version.ref = "material3" }
 mcumgr-ble = { group = "no.nordicsemi.android", name = "mcumgr-ble", version.ref = "nordicMcuMgr" }
 mcumgr-core = { group = "no.nordicsemi.android", name = "mcumgr-core", version.ref = "nordicMcuMgr" }
-mockk = { group = "io.mockk", name = "mockk", version.ref = "mockk" }
+mockito-core = { group = "org.mockito", name = "mockito-core", version.ref = "mockito" }
+mockito-kotlin = { group = "org.mockito.kotlin", name = "mockito-kotlin", version.ref = "mockitoKotlin" }
 navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigation" }
 navigation-fragment-ktx = { group = "androidx.navigation", name = "navigation-fragment-ktx", version.ref = "navigation" }
 navigation-safe-args-gradle-plugin = { group = "androidx.navigation", name = "navigation-safe-args-gradle-plugin", version.ref = "navigation" }
@@ -128,6 +138,7 @@ opencsv = { group = "com.opencsv", name = "opencsv", version.ref = "opencsv" }
 preference-ktx = { group = "androidx.preference", name = "preference-ktx", version.ref = "preferenceKtx" }
 retrofit = { group = "com.squareup.retrofit2", name = "retrofit", version.ref = "retrofit2" }
 review-ktx = { group = "com.google.android.play", name = "review-ktx", version.ref = "reviewKtx" }
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 runtime-livedata = { group = "androidx.compose.runtime", name = "runtime-livedata", version.ref = "runtimeLivedata" }
 rxjava = { group = "io.reactivex.rxjava2", name = "rxjava", version.ref = "rxjava" }
 semver = { group = "net.swiftzer.semver", name = "semver", version.ref = "semver" }

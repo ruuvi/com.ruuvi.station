@@ -1,13 +1,13 @@
 package com.ruuvi.station.settings.ui
 
 import com.ruuvi.station.settings.domain.AppSettingsInteractor
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 class ChartSettingsViewModelTest {
 
@@ -16,38 +16,38 @@ class ChartSettingsViewModelTest {
 
     @Before
     fun setUp() {
-        interactor = mockk(relaxed = true)
-        every { interactor.getGraphViewPeriod() } returns 2
-        every { interactor.isShowAllGraphPoint() } returns false
-        every { interactor.graphDrawDots() } returns true
+        interactor = mock()
+        whenever(interactor.getGraphViewPeriod()).thenReturn(2)
+        whenever(interactor.isShowAllGraphPoint()).thenReturn(false)
+        whenever(interactor.graphDrawDots()).thenReturn(true)
 
         viewModel = ChartSettingsViewModel(interactor)
     }
 
     @Test
     fun `setViewPeriod updates interactor and state flow`() {
-        every { interactor.getGraphViewPeriod() } returns 5
+        whenever(interactor.getGraphViewPeriod()).thenReturn(5)
         viewModel.setViewPeriod(5)
 
-        verify { interactor.setGraphViewPeriod(5) }
+        verify(interactor).setGraphViewPeriod(5)
         assertEquals(5, viewModel.viewPeriod.value)
     }
 
     @Test
     fun `setShowAllPoints updates interactor and state flow`() {
-        every { interactor.isShowAllGraphPoint() } returns true
+        whenever(interactor.isShowAllGraphPoint()).thenReturn(true)
         viewModel.setShowAllPoints(true)
 
-        verify { interactor.setIsShowAllGraphPoint(true) }
+        verify(interactor).setIsShowAllGraphPoint(true)
         assertTrue(viewModel.showAllPoints.value)
     }
 
     @Test
     fun `setDrawDots updates interactor and state flow`() {
-        every { interactor.graphDrawDots() } returns true
+        whenever(interactor.graphDrawDots()).thenReturn(true)
         viewModel.setDrawDots(true)
 
-        verify { interactor.setGraphDrawDots(true) }
+        verify(interactor).setGraphDrawDots(true)
         assertTrue(viewModel.drawDots.value)
     }
 
@@ -61,12 +61,12 @@ class ChartSettingsViewModelTest {
 
     @Test
     fun `stopEdit clears sync if period increased`() {
-        every { interactor.getGraphViewPeriod() } returns 2
+        whenever(interactor.getGraphViewPeriod()).thenReturn(2)
         viewModel.startEdit()
 
-        every { interactor.getGraphViewPeriod() } returns 7
+        whenever(interactor.getGraphViewPeriod()).thenReturn(7)
         viewModel.stopEdit()
 
-        verify { interactor.clearLastSync() }
+        verify(interactor).clearLastSync()
     }
 }

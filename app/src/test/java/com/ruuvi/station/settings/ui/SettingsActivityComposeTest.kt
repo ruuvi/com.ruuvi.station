@@ -16,8 +16,8 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.MutableLiveData
 import com.ruuvi.station.R
-import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.app.domain.PowerManagerInterator
+import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.app.preferences.SharedPreferenceBooleanLiveData
 import com.ruuvi.station.app.ui.DarkModeState
 import com.ruuvi.station.feature.domain.RuntimeBehavior
@@ -32,8 +32,6 @@ import com.ruuvi.station.units.model.UnitType.PressureUnit
 import com.ruuvi.station.units.model.UnitType.TemperatureUnit
 import com.ruuvi.station.util.BackgroundScanModes
 import com.ruuvi.station.util.ui.UiTestApplication
-import io.mockk.every
-import io.mockk.mockk
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,6 +40,10 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -64,44 +66,41 @@ class SettingsActivityComposeTest {
         oldMode = AppCompatDelegate.getDefaultNightMode()
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
 
-        val interactor = mockk<AppSettingsInteractor>(relaxed = true)
-        val preferences = mockk<PreferencesRepository>(relaxed = true)
-        val runtimeBehavior = mockk<RuntimeBehavior>()
+        val interactor = mock<AppSettingsInteractor>()
+        val preferences = mock<PreferencesRepository>()
+        val runtimeBehavior = mock<RuntimeBehavior>()
         val developerSettings = SharedPreferenceBooleanLiveData(
-            sharedPrefs = mockk<SharedPreferences>(relaxed = true) {
-                every { getBoolean("developer_settings", true) } returns true
+            sharedPrefs = mock<SharedPreferences> {
+                on { getBoolean("developer_settings", true) } doReturn true
             },
             key = "developer_settings",
             defValue = true,
         )
 
-        every { preferences.getDeveloperSettingsLiveData() } returns developerSettings
-        every { interactor.getTemperatureUnitLiveData() } returns
-            MutableLiveData(TemperatureUnit.Celsius)
-        every { interactor.getHumidityUnitLiveData() } returns
-            MutableLiveData(HumidityUnit.Relative)
-        every { interactor.getPressureUnitLiveData() } returns
-            MutableLiveData(PressureUnit.HectoPascal)
-        every { interactor.getTemperatureAccuracyLiveData() } returns
-            MutableLiveData(Accuracy.Accuracy2)
-        every { interactor.getHumidityAccuracyLiveData() } returns
-            MutableLiveData(Accuracy.Accuracy2)
-        every { interactor.getPressureAccuracyLiveData() } returns
-            MutableLiveData(Accuracy.Accuracy2)
-        every { interactor.getAccuracyLiveData(any()) } returnsMany
-            ResolutionSettingsTarget.entries.map { MutableLiveData(Accuracy.Accuracy2) }
-        every { interactor.getAccuracy(any()) } returns Accuracy.Accuracy2
-        every { interactor.getAccuracyList() } returns Accuracy.entries.toTypedArray()
-        every { interactor.getAllTemperatureUnits() } returns listOf(TemperatureUnit.Celsius)
-        every { interactor.getAllHumidityUnits() } returns listOf(HumidityUnit.Relative)
-        every { interactor.getAllPressureUnits() } returns listOf(PressureUnit.HectoPascal)
-        every { interactor.getTemperatureUnit() } returns TemperatureUnit.Celsius
-        every { interactor.getHumidityUnit() } returns HumidityUnit.Relative
-        every { interactor.getPressureUnit() } returns PressureUnit.HectoPascal
-        every { interactor.getBackgroundScanMode() } returns BackgroundScanModes.DISABLED
-        every { interactor.shouldShowCloudMode() } returns true
-        every { interactor.getDarkMode() } returns DarkModeState.SYSTEM_THEME
-        every { runtimeBehavior.isFeatureEnabled(any()) } returns true
+        whenever(preferences.getDeveloperSettingsLiveData()).thenReturn(developerSettings)
+        whenever(interactor.getDataForwardingUrl()).thenReturn("")
+        whenever(interactor.getDeviceId()).thenReturn("")
+        whenever(interactor.getTemperatureUnitLiveData()).thenReturn(MutableLiveData(TemperatureUnit.Celsius))
+        whenever(interactor.getHumidityUnitLiveData()).thenReturn(MutableLiveData(HumidityUnit.Relative))
+        whenever(interactor.getPressureUnitLiveData()).thenReturn(MutableLiveData(PressureUnit.HectoPascal))
+        whenever(interactor.getTemperatureAccuracyLiveData()).thenReturn(MutableLiveData(Accuracy.Accuracy2))
+        whenever(interactor.getHumidityAccuracyLiveData()).thenReturn(MutableLiveData(Accuracy.Accuracy2))
+        whenever(interactor.getPressureAccuracyLiveData()).thenReturn(MutableLiveData(Accuracy.Accuracy2))
+        val accuracyLiveData = ResolutionSettingsTarget.entries.map { MutableLiveData(Accuracy.Accuracy2) }
+        whenever(interactor.getAccuracyLiveData(any()))
+            .thenReturn(accuracyLiveData.first(), *accuracyLiveData.drop(1).toTypedArray())
+        whenever(interactor.getAccuracy(any())).thenReturn(Accuracy.Accuracy2)
+        whenever(interactor.getAccuracyList()).thenReturn(Accuracy.entries.toTypedArray())
+        whenever(interactor.getAllTemperatureUnits()).thenReturn(listOf(TemperatureUnit.Celsius))
+        whenever(interactor.getAllHumidityUnits()).thenReturn(listOf(HumidityUnit.Relative))
+        whenever(interactor.getAllPressureUnits()).thenReturn(listOf(PressureUnit.HectoPascal))
+        whenever(interactor.getTemperatureUnit()).thenReturn(TemperatureUnit.Celsius)
+        whenever(interactor.getHumidityUnit()).thenReturn(HumidityUnit.Relative)
+        whenever(interactor.getPressureUnit()).thenReturn(PressureUnit.HectoPascal)
+        whenever(interactor.getBackgroundScanMode()).thenReturn(BackgroundScanModes.DISABLED)
+        whenever(interactor.shouldShowCloudMode()).thenReturn(true)
+        whenever(interactor.getDarkMode()).thenReturn(DarkModeState.SYSTEM_THEME)
+        whenever(runtimeBehavior.isFeatureEnabled(any())).thenReturn(true)
 
         settingsListViewModel = AppSettingsListViewModel(
             interactor,
@@ -116,16 +115,16 @@ class SettingsActivityComposeTest {
             appearanceSettingsViewModel = this@SettingsActivityComposeTest.appearanceViewModel
             backgroundScanSettingsViewModel = BackgroundScanSettingsViewModel(
                 interactor,
-                mockk<PowerManagerInterator>(relaxed = true),
+                mock<PowerManagerInterator>(),
             )
             chartSettingsViewModel = ChartSettingsViewModel(interactor)
             cloudSettingsViewModel = CloudSettingsViewModel(interactor)
             dataForwardingSettingsViewModel = DataForwardingSettingsViewModel(interactor)
             developerSettingsViewModel = DeveloperSettingsViewModel(
                 preferences,
-                mockk<RuuviNetworkRepository>(relaxed = true),
-                mockk<NetworkTokenRepository>(relaxed = true),
-                mockk<RuntimeFeatureFlagProvider>(relaxed = true),
+                mock<RuuviNetworkRepository>(),
+                mock<NetworkTokenRepository>(),
+                mock<RuntimeFeatureFlagProvider>(),
             )
             globalUnitsAndResolutionViewModel = GlobalUnitsAndResolutionViewModel(interactor)
         }

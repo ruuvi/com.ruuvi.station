@@ -9,15 +9,13 @@ import android.view.MenuItem
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
-import androidx.core.view.children
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import com.ruuvi.station.R
+import androidx.core.view.children
 import com.google.android.material.shape.MaterialShapeDrawable
+import com.ruuvi.station.R
 import com.ruuvi.station.calibration.model.CalibrationType
 import com.ruuvi.station.util.ui.UiTestApplication
-import io.mockk.every
-import io.mockk.mockk
 import kotlinx.coroutines.flow.emptyFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -26,6 +24,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -36,18 +36,18 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = UiTestApplication::class, sdk = [35], qualifiers = "en-rUS-notnight-mdpi")
 class CalibrationActivityUiTest {
-    private val humidityViewModel = mockk<CalibrateHumidityViewModel>(relaxed = true)
-    private val pressureViewModel = mockk<CalibratePressureViewModel>(relaxed = true)
-    private val temperatureViewModel = mockk<CalibrateTemperatureViewModel>(relaxed = true)
+    private val humidityViewModel = mock<CalibrateHumidityViewModel>()
+    private val pressureViewModel = mock<CalibratePressureViewModel>()
+    private val temperatureViewModel = mock<CalibrateTemperatureViewModel>()
     private var oldMode = AppCompatDelegate.MODE_NIGHT_UNSPECIFIED
 
     @Before
     fun setUp() {
         oldMode = AppCompatDelegate.getDefaultNightMode()
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
-        every { humidityViewModel.calibrationInfoFlow } returns emptyFlow()
-        every { pressureViewModel.calibrationInfoFlow } returns emptyFlow()
-        every { temperatureViewModel.calibrationInfoFlow } returns emptyFlow()
+        whenever(humidityViewModel.calibrationInfoFlow).thenReturn(emptyFlow())
+        whenever(pressureViewModel.calibrationInfoFlow).thenReturn(emptyFlow())
+        whenever(temperatureViewModel.calibrationInfoFlow).thenReturn(emptyFlow())
         (RuntimeEnvironment.getApplication() as UiTestApplication).apply {
             calibrateHumidityViewModel = humidityViewModel
             calibratePressureViewModel = pressureViewModel
@@ -154,8 +154,8 @@ class CalibrationActivityUiTest {
     fun `missing sensor id defaults to empty and up finishes activity`() {
         withActivity(CalibrationType.TEMPERATURE, sensorId = null) { activity ->
             assertEquals("", activity.sensorId)
-            val home = mockk<MenuItem>()
-            every { home.itemId } returns android.R.id.home
+            val home = mock<MenuItem>()
+            whenever(home.itemId).thenReturn(android.R.id.home)
 
             assertFalse(activity.onOptionsItemSelected(home))
             assertTrue(activity.isFinishing)

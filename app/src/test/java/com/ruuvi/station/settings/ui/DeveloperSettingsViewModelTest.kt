@@ -4,12 +4,14 @@ import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.feature.provider.RuntimeFeatureFlagProvider
 import com.ruuvi.station.network.domain.NetworkTokenRepository
 import com.ruuvi.station.network.domain.RuuviNetworkRepository
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 /**
  * Unit tests for DeveloperSettingsViewModel.
@@ -29,17 +31,17 @@ class DeveloperSettingsViewModelTest {
 
     @Before
     fun setUp() {
-        mockPreferencesRepository = mockk(relaxed = true)
-        mockRuuviNetworkRepository = mockk(relaxed = true)
-        mockNetworkTokenRepository = mockk(relaxed = true)
-        mockRuntimeFeatureFlagProvider = mockk(relaxed = true)
+        mockPreferencesRepository = mock()
+        mockRuuviNetworkRepository = mock()
+        mockNetworkTokenRepository = mock()
+        mockRuntimeFeatureFlagProvider = mock()
 
-        every { mockPreferencesRepository.isDevServerEnabled() } returns false
-        every { mockPreferencesRepository.getDashboardCardTimeoutSeconds() } answers {
+        whenever(mockPreferencesRepository.isDevServerEnabled()).thenReturn(false)
+        whenever(mockPreferencesRepository.getDashboardCardTimeoutSeconds()) doAnswer {
             savedDashboardCardTimeoutSeconds
         }
-        every { mockPreferencesRepository.setDashboardCardTimeoutSeconds(any()) } answers {
-            savedDashboardCardTimeoutSeconds = firstArg()
+        whenever(mockPreferencesRepository.setDashboardCardTimeoutSeconds(any())) doAnswer { invocation ->
+            savedDashboardCardTimeoutSeconds = invocation.getArgument(0)
         }
 
         viewModel = DeveloperSettingsViewModel(
@@ -56,7 +58,7 @@ class DeveloperSettingsViewModelTest {
         viewModel.setDevServerEnabled(true)
 
         // Then
-        verify { mockRuuviNetworkRepository.reinitialize() }
+        verify(mockRuuviNetworkRepository).reinitialize()
     }
 
     @Test
@@ -65,7 +67,7 @@ class DeveloperSettingsViewModelTest {
         viewModel.setDevServerEnabled(true)
 
         // Then
-        verify { mockPreferencesRepository.setDevServerEnabled(true) }
+        verify(mockPreferencesRepository).setDevServerEnabled(true)
     }
 
     @Test
@@ -78,7 +80,7 @@ class DeveloperSettingsViewModelTest {
         for (seconds in listOf(1L, 137L, Long.MAX_VALUE)) {
             viewModel.setDashboardCardTimeoutSeconds(seconds)
 
-            verify { mockPreferencesRepository.setDashboardCardTimeoutSeconds(seconds) }
+            verify(mockPreferencesRepository).setDashboardCardTimeoutSeconds(seconds)
             assertEquals(seconds, viewModel.dashboardCardTimeoutSeconds.value)
         }
     }

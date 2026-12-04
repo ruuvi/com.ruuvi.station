@@ -7,23 +7,29 @@ import com.ruuvi.station.network.data.NetworkTokenInfo
 import com.ruuvi.station.network.data.response.RuuviNetworkResponse
 import com.ruuvi.station.network.data.response.UserVerifyResponse
 import com.ruuvi.station.network.data.response.UserVerifyResponseBody
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.slot
-import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 class RuuviNetworkInteractorTest {
-    private val tokenRepository = mockk<NetworkTokenRepository>(relaxed = true)
-    private val networkRepository = mockk<RuuviNetworkRepository>(relaxed = true)
-    private val firebaseInteractor = mockk<FirebaseInteractor>(relaxed = true)
-    private val networkResponseLocalizer = mockk<NetworkResponseLocalizer>(relaxed = true)
+    private val tokenRepository = mock<NetworkTokenRepository>()
+    private val networkRepository = mock<RuuviNetworkRepository>()
+    private val firebaseInteractor = mock<FirebaseInteractor>()
+    private val networkResponseLocalizer = mock<NetworkResponseLocalizer>()
     private val interactor = RuuviNetworkInteractor(
         tokenRepository = tokenRepository,
         networkRepository = networkRepository,
-        networkRequestExecutor = mockk(relaxed = true),
-        sensorSettingsRepository = mockk(relaxed = true),
+        networkRequestExecutor = mock(),
+        sensorSettingsRepository = mock(),
         firebaseInteractor = firebaseInteractor,
         networkResponseLocalizer = networkResponseLocalizer,
     )
@@ -34,10 +40,10 @@ class RuuviNetworkInteractorTest {
 
         assertEquals(listOf<UserVerifyResponse?>(response), verifyUser(response))
 
-        verify(exactly = 1) { networkRepository.verifyUser(CODE, EMAIL, any()) }
-        verify(exactly = 1) { networkResponseLocalizer.localizeResponse(response) }
-        verify(exactly = 1) { tokenRepository.saveTokenInfo(NetworkTokenInfo(EMAIL, TOKEN)) }
-        verify(exactly = 1) { firebaseInteractor.logSignIn() }
+        verify(networkRepository, times(1)).verifyUser(eq(CODE), eq(EMAIL), any())
+        verify(networkResponseLocalizer, times(1)).localizeResponse(response)
+        verify(tokenRepository, times(1)).saveTokenInfo(NetworkTokenInfo(EMAIL, TOKEN))
+        verify(firebaseInteractor, times(1)).logSignIn()
     }
 
     @Test
@@ -65,14 +71,14 @@ class RuuviNetworkInteractorTest {
     }
 
     private fun assertNotSignedIn() {
-        verify(exactly = 0) { tokenRepository.saveTokenInfo(any()) }
-        verify(exactly = 0) { firebaseInteractor.logSignIn() }
+        verify(tokenRepository, never()).saveTokenInfo(anyOrNull())
+        verify(firebaseInteractor, never()).logSignIn()
     }
 
     private fun verifyUser(response: UserVerifyResponse?): List<UserVerifyResponse?> {
-        val onResult = slot<(UserVerifyResponse?) -> Unit>()
-        every { networkRepository.verifyUser(any(), any(), capture(onResult)) } answers {
-            onResult.captured(response)
+        val onResult = argumentCaptor<(UserVerifyResponse?) -> Unit>()
+        whenever(networkRepository.verifyUser(any(), any(), onResult.capture())) doAnswer {
+            onResult.lastValue(response)
         }
         val results = mutableListOf<UserVerifyResponse?>()
         interactor.verifyUser(CODE, EMAIL) { results.add(it) }

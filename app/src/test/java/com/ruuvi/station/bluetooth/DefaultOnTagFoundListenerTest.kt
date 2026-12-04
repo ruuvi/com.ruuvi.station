@@ -16,10 +16,6 @@ import com.ruuvi.station.database.tables.RuuviTagEntity
 import com.ruuvi.station.database.tables.SensorSettings
 import com.ruuvi.station.database.tables.TagSensorReading
 import com.ruuvi.station.dataforwarding.domain.DataForwardingSender
-import io.mockk.Called
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -30,11 +26,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mockito.kotlin.any as anyMockito
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argThat
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
-import org.mockito.kotlin.verify as verifyMockito
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -44,14 +44,14 @@ import java.util.Date
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class DefaultOnTagFoundListenerTest {
-    private val context = mockk<Context>(relaxed = true)
-    private val preferencesRepository = mockk<PreferencesRepository>(relaxed = true)
-    private val dataForwardingSender = mockk<DataForwardingSender>(relaxed = true)
+    private val context = mock<Context>()
+    private val preferencesRepository = mock<PreferencesRepository>()
+    private val dataForwardingSender = mock<DataForwardingSender>()
     private val repository = mock<TagRepository>()
-    private val alarmCheckInteractor = mockk<AlarmCheckInteractor>(relaxed = true)
-    private val sensorSettingsRepository = mockk<SensorSettingsRepository>(relaxed = true)
-    private val sensorHistoryRepository = mockk<SensorHistoryRepository>(relaxed = true)
-    private val automaticGattSyncInteractor = mockk<AutomaticGattSyncInteractor>(relaxed = true)
+    private val alarmCheckInteractor = mock<AlarmCheckInteractor>()
+    private val sensorSettingsRepository = mock<SensorSettingsRepository>()
+    private val sensorHistoryRepository = mock<SensorHistoryRepository>()
+    private val automaticGattSyncInteractor = mock<AutomaticGattSyncInteractor>()
     private val dispatcher = StandardTestDispatcher()
     private val scope = TestScope(dispatcher)
     private val persistedReadings = mutableListOf<TagSensorReading>()
@@ -61,7 +61,7 @@ class DefaultOnTagFoundListenerTest {
     @Before
     fun setUp() {
         FlowManager.init(ApplicationProvider.getApplicationContext())
-        every { preferencesRepository.getBackgroundScanInterval() } returns 60
+        whenever(preferencesRepository.getBackgroundScanInterval()).thenReturn(60)
     }
 
     @Test
@@ -72,10 +72,10 @@ class DefaultOnTagFoundListenerTest {
         listener.onTagFound(tag())
         scope.advanceUntilIdle()
 
-        verifyMockito(repository).saveTag(
+        verify(repository).saveTag(
             argThat { id == SENSOR_ID && updateAt == Date(now) },
         )
-        verify { sensorSettingsRepository wasNot Called }
+        verifyNoInteractions(sensorSettingsRepository)
     }
 
     @Test
@@ -100,21 +100,21 @@ class DefaultOnTagFoundListenerTest {
         }
         scope.advanceUntilIdle()
 
-        verifyMockito(repository, never()).getTagById(anyMockito())
+        verify(repository, never()).getTagById(any())
     }
 
     @Test
     fun `existing sensor without settings only updates latest advertisement`() {
         whenever(repository.getTagById(SENSOR_ID)).thenReturn(RuuviTagEntity(id = SENSOR_ID))
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns null
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(null)
         val listener = listener()
 
         listener.onTagFound(tag())
         scope.advanceUntilIdle()
 
-        verifyMockito(repository).updateTag(anyMockito())
-        verify { automaticGattSyncInteractor wasNot Called }
-        verify { alarmCheckInteractor wasNot Called }
+        verify(repository).updateTag(any())
+        verifyNoInteractions(automaticGattSyncInteractor)
+        verifyNoInteractions(alarmCheckInteractor)
         assertTrue(persistedReadings.isEmpty())
     }
 
@@ -123,7 +123,7 @@ class DefaultOnTagFoundListenerTest {
         val existingTag = RuuviTagEntity(id = SENSOR_ID, favorite = true)
         val settings = SensorSettings(id = SENSOR_ID)
         whenever(repository.getTagById(SENSOR_ID)).thenReturn(existingTag)
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns settings
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
         val listener = listener()
 
         listener.onTagFound(tag())
@@ -136,16 +136,16 @@ class DefaultOnTagFoundListenerTest {
 
         assertEquals(2, persistedReadings.size)
         assertEquals(listOf(SENSOR_ID, SENSOR_ID), refreshedSensors)
-        verify(exactly = 2) { dataForwardingSender.sendData(any(), settings) }
-        verifyMockito(repository, org.mockito.kotlin.times(3)).updateTag(anyMockito())
-        verify(exactly = 3) { alarmCheckInteractor.checkAlarmsForSensor(any(), settings) }
+        verify(dataForwardingSender, times(2)).sendData(any(), eq(settings))
+        verify(repository, org.mockito.kotlin.times(3)).updateTag(any())
+        verify(alarmCheckInteractor, times(3)).checkAlarmsForSensor(any(), eq(settings))
     }
 
     @Test
     fun `foreground reading starts automatic sync and bypasses background throttle`() {
         val settings = SensorSettings(id = SENSOR_ID, lastSync = Date(500L))
         whenever(repository.getTagById(SENSOR_ID)).thenReturn(RuuviTagEntity(id = SENSOR_ID))
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns settings
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
         val listener = listener().apply { isForeground = true }
 
         listener.onTagFound(
@@ -159,14 +159,12 @@ class DefaultOnTagFoundListenerTest {
         )
         scope.advanceUntilIdle()
 
-        verify {
-            automaticGattSyncInteractor.syncIfEligible(
-                sensorId = SENSOR_ID,
-                lastSync = settings.lastSync,
-                isAir = true,
-                networkSensor = false,
+        verify(automaticGattSyncInteractor).syncIfEligible(
+            sensorId = SENSOR_ID,
+            lastSync = settings.lastSync,
+            isAir = true,
+            networkSensor = false,
             )
-        }
         assertEquals(1, persistedReadings.size)
     }
 
@@ -177,20 +175,18 @@ class DefaultOnTagFoundListenerTest {
             networkSensor = true,
             networkLastSync = Date(500L),
         )
-        every { preferencesRepository.signedIn() } returns true
-        every { preferencesRepository.isCloudModeEnabled() } returns true
+        whenever(preferencesRepository.signedIn()).thenReturn(true)
+        whenever(preferencesRepository.isCloudModeEnabled()).thenReturn(true)
         whenever(repository.getTagById(SENSOR_ID)).thenReturn(RuuviTagEntity(id = SENSOR_ID))
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns settings
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
         val listener = listener().apply { isForeground = true }
 
         listener.onTagFound(tag())
         scope.advanceUntilIdle()
 
-        verify { automaticGattSyncInteractor.syncIfEligible(SENSOR_ID, null, false, true) }
-        verifyMockito(repository, never()).updateTag(anyMockito())
-        verify(exactly = 0) {
-            alarmCheckInteractor.checkAlarmsForSensor(any(), any())
-        }
+        verify(automaticGattSyncInteractor).syncIfEligible(SENSOR_ID, null, false, true)
+        verify(repository, never()).updateTag(any())
+        verify(alarmCheckInteractor, never()).checkAlarmsForSensor(anyOrNull(), anyOrNull())
         assertTrue(persistedReadings.isEmpty())
     }
 
@@ -198,28 +194,26 @@ class DefaultOnTagFoundListenerTest {
     fun `automatic sync is attempted when updating the tag throws`() {
         val settings = SensorSettings(id = SENSOR_ID, lastSync = Date(500L))
         whenever(repository.getTagById(SENSOR_ID)).thenReturn(RuuviTagEntity(id = SENSOR_ID))
-        whenever(repository.updateTag(anyMockito())).thenThrow(IllegalStateException())
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns settings
+        whenever(repository.updateTag(any())).thenThrow(IllegalStateException())
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
         val listener = listener().apply { isForeground = true }
 
         listener.onTagFound(tag(dataFormat = AIR_DATA_FORMAT))
         scope.advanceUntilIdle()
 
-        verify {
-            automaticGattSyncInteractor.syncIfEligible(
-                SENSOR_ID,
-                settings.lastSync,
-                true,
-                false,
+        verify(automaticGattSyncInteractor).syncIfEligible(
+            SENSOR_ID,
+            settings.lastSync,
+            true,
+            false,
             )
-        }
     }
 
     @Test
     fun `automatic sync is attempted when saving a favorite reading throws`() {
         val settings = SensorSettings(id = SENSOR_ID, lastSync = Date(500L))
         whenever(repository.getTagById(SENSOR_ID)).thenReturn(RuuviTagEntity(id = SENSOR_ID))
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns settings
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
         val listener = listener(
             persistReading = { throw IllegalStateException() },
         ).apply { isForeground = true }
@@ -227,53 +221,47 @@ class DefaultOnTagFoundListenerTest {
         listener.onTagFound(tag(dataFormat = AIR_DATA_FORMAT))
         scope.advanceUntilIdle()
 
-        verify {
-            automaticGattSyncInteractor.syncIfEligible(
-                SENSOR_ID,
-                settings.lastSync,
-                true,
-                false,
+        verify(automaticGattSyncInteractor).syncIfEligible(
+            SENSOR_ID,
+            settings.lastSync,
+            true,
+            false,
             )
-        }
     }
 
     @Test
     fun `automatic sync is attempted when checking alarms throws`() {
         val settings = SensorSettings(id = SENSOR_ID, lastSync = Date(500L))
         whenever(repository.getTagById(SENSOR_ID)).thenReturn(RuuviTagEntity(id = SENSOR_ID))
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns settings
-        every {
-            alarmCheckInteractor.checkAlarmsForSensor(any(), settings)
-        } throws IllegalStateException()
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
+        whenever(alarmCheckInteractor.checkAlarmsForSensor(any(), eq(settings))).thenThrow(IllegalStateException())
         val listener = listener().apply { isForeground = true }
 
         listener.onTagFound(tag(dataFormat = AIR_DATA_FORMAT))
         scope.advanceUntilIdle()
 
-        verify {
-            automaticGattSyncInteractor.syncIfEligible(
-                SENSOR_ID,
-                settings.lastSync,
-                true,
-                false,
+        verify(automaticGattSyncInteractor).syncIfEligible(
+            SENSOR_ID,
+            settings.lastSync,
+            true,
+            false,
             )
-        }
     }
 
     @Test
     fun `legacy air format updates sensor and alarms without saving history`() {
         val settings = SensorSettings(id = SENSOR_ID)
         whenever(repository.getTagById(SENSOR_ID)).thenReturn(RuuviTagEntity(id = SENSOR_ID))
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns settings
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
         val listener = listener()
 
         listener.onTagFound(tag(dataFormat = 0xF0))
         scope.advanceUntilIdle()
 
-        verifyMockito(repository).updateTag(anyMockito())
-        verify { alarmCheckInteractor.checkAlarmsForSensor(any(), settings) }
+        verify(repository).updateTag(any())
+        verify(alarmCheckInteractor).checkAlarmsForSensor(any(), eq(settings))
         assertTrue(persistedReadings.isEmpty())
-        verify { dataForwardingSender wasNot Called }
+        verifyNoInteractions(dataForwardingSender)
     }
 
     @Test
@@ -285,9 +273,7 @@ class DefaultOnTagFoundListenerTest {
         listener.onTagFound(FoundRuuviTag())
         scope.advanceUntilIdle()
 
-        verify(exactly = 1) {
-            sensorHistoryRepository.removeOlderThan(GlobalSettings.historyLengthHours)
-        }
+        verify(sensorHistoryRepository, times(1)).removeOlderThan(GlobalSettings.historyLengthHours)
     }
 
     private fun listener(

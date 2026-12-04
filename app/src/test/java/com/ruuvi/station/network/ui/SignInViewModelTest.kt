@@ -8,10 +8,6 @@ import com.ruuvi.station.network.data.request.UserRegisterRequest
 import com.ruuvi.station.network.domain.NetworkDataSyncInteractor
 import com.ruuvi.station.network.domain.NetworkSignInInteractor
 import com.ruuvi.station.network.domain.RuuviNetworkInteractor
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.slot
-import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -27,13 +23,23 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SignInViewModelTest {
     private val dispatcher = UnconfinedTestDispatcher()
-    private val networkInteractor = mockk<RuuviNetworkInteractor>(relaxed = true)
-    private val networkSignInInteractor = mockk<NetworkSignInInteractor>(relaxed = true)
-    private val networkDataSyncInteractor = mockk<NetworkDataSyncInteractor>(relaxed = true)
+    private val networkInteractor = mock<RuuviNetworkInteractor>()
+    private val networkSignInInteractor = mock<NetworkSignInInteractor>()
+    private val networkDataSyncInteractor = mock<NetworkDataSyncInteractor>()
     private lateinit var viewModel: SignInViewModel
 
     @Before
@@ -52,11 +58,11 @@ class SignInViewModelTest {
         viewModel.submitEmail("  $EMAIL \n")
 
         assertEquals(EMAIL, viewModel.email.value)
-        verify(exactly = 1) { networkInteractor.registerUser(UserRegisterRequest(EMAIL), any()) }
+        verify(networkInteractor, times(1)).registerUser(eq(UserRegisterRequest(EMAIL)), any())
 
         viewModel.verifyCode(CODE)
 
-        verify(exactly = 1) { networkSignInInteractor.signIn(CODE, EMAIL, any()) }
+        verify(networkSignInInteractor, times(1)).signIn(eq(CODE), eq(EMAIL), any())
     }
 
     @Test
@@ -65,7 +71,7 @@ class SignInViewModelTest {
 
         viewModel.verifyCode(CODE)
 
-        verify(exactly = 0) { networkSignInInteractor.signIn(any(), any(), any()) }
+        verify(networkSignInInteractor, never()).signIn(anyOrNull(), anyOrNull(), anyOrNull())
         assertEquals(listOf<UiEvent>(UiEvent.NavigateUp), events)
     }
 
@@ -76,16 +82,16 @@ class SignInViewModelTest {
 
         viewModel.verifyCode(CODE)
 
-        verify(exactly = 0) { networkSignInInteractor.signIn(any(), any(), any()) }
+        verify(networkSignInInteractor, never()).signIn(anyOrNull(), anyOrNull(), anyOrNull())
         assertEquals(listOf<UiEvent>(UiEvent.NavigateUp), events)
     }
 
     @Test
     fun `successful verification finishes after sensors sync and clears the code`() = runTest(dispatcher) {
         val syncEvents = MutableSharedFlow<NetworkSyncEvent>()
-        every { networkDataSyncInteractor.syncEvents } returns syncEvents
-        every { networkSignInInteractor.signIn(CODE, EMAIL, any()) } answers {
-            thirdArg<(UiText?) -> Unit>()(null)
+        whenever(networkDataSyncInteractor.syncEvents).thenReturn(syncEvents)
+        whenever(networkSignInInteractor.signIn(eq(CODE), eq(EMAIL), any())) doAnswer { invocation ->
+            invocation.getArgument<(UiText?) -> Unit>(2)(null)
         }
         viewModel.submitEmail(EMAIL)
         val events = collectEvents()
@@ -94,7 +100,7 @@ class SignInViewModelTest {
 
         viewModel.verifyCode(CODE)
 
-        verify(exactly = 1) { networkDataSyncInteractor.syncNetworkData() }
+        verify(networkDataSyncInteractor, times(1)).syncNetworkData()
         assertEquals(listOf<UiEvent>(UiEvent.Progress(true, null)), events)
         assertTrue(tokenProcessed.isEmpty())
 
@@ -111,9 +117,9 @@ class SignInViewModelTest {
     @Test
     fun `failed verification shows the error and clears the code without navigating`() = runTest(dispatcher) {
         val error = UiText.StringResource(R.string.cloud_er_sub_code_expired)
-        val onResult = slot<(UiText?) -> Unit>()
-        every { networkSignInInteractor.signIn(any(), any(), capture(onResult)) } answers {
-            onResult.captured(error)
+        val onResult = argumentCaptor<(UiText?) -> Unit>()
+        whenever(networkSignInInteractor.signIn(any(), any(), onResult.capture())) doAnswer {
+            onResult.lastValue(error)
         }
         viewModel.submitEmail(EMAIL)
         val events = collectEvents()
@@ -126,7 +132,7 @@ class SignInViewModelTest {
         assertTrue(events.none { it is UiEvent.Navigate || it is UiEvent.NavigateUp || it is UiEvent.Finish })
         assertEquals(UiEvent.Progress(false, null), events.last { it is UiEvent.Progress })
         assertEquals(listOf(true), tokenProcessed)
-        verify(exactly = 0) { networkDataSyncInteractor.syncNetworkData() }
+        verify(networkDataSyncInteractor, never()).syncNetworkData()
     }
 
     private fun TestScope.collectEvents(): List<UiEvent> {

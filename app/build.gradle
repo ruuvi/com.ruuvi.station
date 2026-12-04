@@ -16,9 +16,6 @@ jacoco {
     toolVersion = "0.8.15"
 }
 
-def mockitoVersion = "5.23.0"
-def mockitoKotlinVersion = "6.3.0"
-
 abstract class MockitoAgentArgumentProvider implements CommandLineArgumentProvider {
     @Classpath
     abstract ConfigurableFileCollection getAgentClasspath()
@@ -271,16 +268,18 @@ dependencies {
     implementation libs.dbflow.kotlinextensions
 
     testImplementation libs.junit
-    testImplementation libs.mockk
     testImplementation libs.kotlinx.coroutines.test
     testImplementation libs.ui.test.junit4
-    testImplementation "org.robolectric:robolectric:4.16.1"
-    testRuntimeOnly "org.ow2.asm:asm:9.10"
-    testImplementation "org.mockito.kotlin:mockito-kotlin:$mockitoKotlinVersion"
-    mockitoAgent("org.mockito:mockito-core:$mockitoVersion") {
+    testImplementation libs.robolectric
+    testRuntimeOnly libs.asm
+    testImplementation libs.mockito.core
+    testImplementation libs.mockito.kotlin
+    testImplementation libs.byte.buddy.core
+    testImplementation libs.byte.buddy.agent
+    mockitoAgent(libs.mockito.core) {
         transitive = false
     }
-    testImplementation "androidx.arch.core:core-testing:2.2.0"
+    testImplementation libs.arch.core.testing
     implementation libs.kotlin.stdlib
     implementation libs.timber
 
