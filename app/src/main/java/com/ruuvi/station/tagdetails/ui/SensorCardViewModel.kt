@@ -81,6 +81,7 @@ class SensorCardViewModel(
     val historyExporting: StateFlow<Boolean> = _historyExporting
     private val historyWake = Channel<Unit>(Channel.CONFLATED)
     private var historyExportJob: Job? = null
+    private var historyClearJob: Job? = null
     private var historyAccess: ProgressiveHistoryRepository.Access? = null
     private var activeHistorySensor: String? = null
     private var historySetupFailed = MutableStateFlow<String?>(null)
@@ -96,6 +97,7 @@ class SensorCardViewModel(
         try {
             while (true) {
                 currentCoroutineContext().ensureActive()
+                historyClearJob?.join()
                 var waitMillis = 1000L
                 try {
                     val sensor = withContext(Dispatchers.IO) { tagDetailsInteractor.getTagById(sensorId) }
@@ -159,7 +161,7 @@ class SensorCardViewModel(
         historyWake.trySend(Unit)
         historyExportJob?.cancel()
     }
-    fun retryLongerHistory() { historySetupFailed.value = null; historyWake.trySend(Unit); historyController.refresh() }
+    fun retryLongerHistory() { if (historyClearJob?.isActive == true) return; historySetupFailed.value = null; historyWake.trySend(Unit); historyController.refresh() }
     fun cancelHistoryExport() { historyExportJob?.cancel() }
 
     private fun progressiveChartData(sensorId: String): Flow<MutableList<ChartContainer>> = flow {
@@ -757,14 +759,23 @@ class SensorCardViewModel(
     fun shouldSkipGattSyncDialog() = preferencesRepository.getDontShowGattSync()
 
     fun removeTagData(sensorId: String) {
+        if (historyClearJob?.isActive == true) return
         historyExportJob?.cancel()
-        historyController.stop(clear = true)
-        historyAccess?.takeIf { it.sensor == sensorId }?.let { access -> viewModelScope.launch { progressiveHistory?.remove(access) } }
-        sensorHistoryRepository.removeForSensor(sensorId)
-        tagDetailsInteractor.clearLastSync(sensorId)
-        preferencesRepository.clearLastAutomaticGattSyncAttempt(sensorId)
-        viewModelScope.launch {
-            _chartCleared.emit(sensorId)
+        val access = historyAccess?.takeIf { it.sensor == sensorId }
+        historyClearJob = viewModelScope.launch {
+            try {
+                if (historyState.value.sensor == sensorId) historyController.clear()
+                access?.let { progressiveHistory?.remove(it) }
+                sensorHistoryRepository.removeForSensor(sensorId)
+                tagDetailsInteractor.clearLastSync(sensorId)
+                preferencesRepository.clearLastAutomaticGattSyncAttempt(sensorId)
+                historySetupFailed.value = null
+                _chartCleared.emit(sensorId)
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                HistoryDiagnostics.failure("clear", error)
+                historySetupFailed.value = sensorId
+            }
         }
     }
 

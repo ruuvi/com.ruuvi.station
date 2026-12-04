@@ -131,6 +131,7 @@ fun ChartsView(
             sharedX.value = null
             for (container in chartContainers) {
                 container.data?.clear()
+                container.uiComponent?.clear()
                 container.uiComponent?.fitScreen()
             }
         }

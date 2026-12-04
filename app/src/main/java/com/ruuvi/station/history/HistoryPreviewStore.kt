@@ -1,11 +1,17 @@
 package com.ruuvi.station.history
 
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import java.io.File
 
 /** Disposable, bounded drawing previews. Raw history remains the source of truth. */
 class HistoryPreviewStore(private val root: File) {
-    private data class Snapshot(val key: String, val scope: String, val sensor: String, val plot: HistoryPlot)
+    private data class Snapshot(
+        @field:SerializedName("key") val key: String,
+        @field:SerializedName("scope") val scope: String,
+        @field:SerializedName("sensor") val sensor: String,
+        @field:SerializedName("plot") val plot: HistoryPlot
+    )
     private val memoryLock = Any()
     private val diskLock = Any()
     private val memory = linkedMapOf<String, Snapshot>()
