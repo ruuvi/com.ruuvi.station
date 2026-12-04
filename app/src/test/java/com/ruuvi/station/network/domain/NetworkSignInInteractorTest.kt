@@ -8,33 +8,38 @@ import com.ruuvi.station.firebase.domain.PushRegisterInteractor
 import com.ruuvi.station.network.data.response.RuuviNetworkResponse
 import com.ruuvi.station.network.data.response.UserVerifyResponse
 import com.ruuvi.station.network.data.response.UserVerifyResponseBody
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.slot
-import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 class NetworkSignInInteractorTest {
-    private val networkInteractor = mockk<RuuviNetworkInteractor>(relaxed = true)
-    private val pushRegisterInteractor = mockk<PushRegisterInteractor>(relaxed = true)
+    private val networkInteractor = mock<RuuviNetworkInteractor>()
+    private val pushRegisterInteractor = mock<PushRegisterInteractor>()
     private val interactor = NetworkSignInInteractor(
-        tagRepository = mockk(relaxed = true),
+        tagRepository = mock(),
         networkInteractor = networkInteractor,
-        networkDataSyncInteractor = mockk(relaxed = true),
-        networkTokenRepository = mockk(relaxed = true),
-        networkRequestRepository = mockk(relaxed = true),
-        sensorSettingsRepository = mockk(relaxed = true),
+        networkDataSyncInteractor = mock(),
+        networkTokenRepository = mock(),
+        networkRequestRepository = mock(),
+        sensorSettingsRepository = mock(),
         pushRegisterInteractor = pushRegisterInteractor,
-        preferencesRepository = mockk(relaxed = true),
+        preferencesRepository = mock(),
     )
 
     @Test
     fun `successful response with data signs in`() {
         assertEquals(listOf<UiText?>(null), signIn(successResponse()))
 
-        verify(exactly = 1) { networkInteractor.verifyUser(CODE, EMAIL, any()) }
-        verify(exactly = 1) { pushRegisterInteractor.checkAndRegisterDeviceToken() }
+        verify(networkInteractor, times(1)).verifyUser(eq(CODE), eq(EMAIL), any())
+        verify(pushRegisterInteractor, times(1)).checkAndRegisterDeviceToken()
     }
 
     @Test
@@ -46,21 +51,21 @@ class NetworkSignInInteractorTest {
 
         assertEquals(listOf<UiText?>(UNKNOWN_ERROR), signIn(response))
 
-        verify(exactly = 0) { pushRegisterInteractor.checkAndRegisterDeviceToken() }
+        verify(pushRegisterInteractor, never()).checkAndRegisterDeviceToken()
     }
 
     @Test
     fun `successful response without data is not a sign in`() {
         assertEquals(listOf<UiText?>(UNKNOWN_ERROR), signIn(successResponse().copy(data = null)))
 
-        verify(exactly = 0) { pushRegisterInteractor.checkAndRegisterDeviceToken() }
+        verify(pushRegisterInteractor, never()).checkAndRegisterDeviceToken()
     }
 
     @Test
     fun `missing response shows the unknown error`() {
         assertEquals(listOf<UiText?>(UNKNOWN_ERROR), signIn(null))
 
-        verify(exactly = 0) { pushRegisterInteractor.checkAndRegisterDeviceToken() }
+        verify(pushRegisterInteractor, never()).checkAndRegisterDeviceToken()
     }
 
     @Test
@@ -82,13 +87,13 @@ class NetworkSignInInteractorTest {
 
         assertEquals(listOf<UiText?>(UiText.DynamicString("That code is incorrect.")), signIn(response))
 
-        verify(exactly = 0) { pushRegisterInteractor.checkAndRegisterDeviceToken() }
+        verify(pushRegisterInteractor, never()).checkAndRegisterDeviceToken()
     }
 
     private fun signIn(response: UserVerifyResponse?): List<UiText?> {
-        val onResult = slot<(UserVerifyResponse?) -> Unit>()
-        every { networkInteractor.verifyUser(any(), any(), capture(onResult)) } answers {
-            onResult.captured(response)
+        val onResult = argumentCaptor<(UserVerifyResponse?) -> Unit>()
+        whenever(networkInteractor.verifyUser(any(), any(), onResult.capture())) doAnswer {
+            onResult.lastValue(response)
         }
         val results = mutableListOf<UiText?>()
         interactor.signIn(CODE, EMAIL) { results.add(it) }

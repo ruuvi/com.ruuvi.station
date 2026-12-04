@@ -7,24 +7,33 @@ import androidx.core.text.util.LocalePreferences
 import androidx.lifecycle.Observer
 import androidx.preference.PreferenceManager
 import com.ruuvi.station.units.model.UnitType.TemperatureUnit
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
-import io.mockk.verify
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
-import org.junit.After
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.Answers.CALLS_REAL_METHODS
+import org.mockito.MockedStatic
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.mockStatic
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 class PreferencesTest {
     @get:Rule
     val instantTaskExecutorRule = InstantTaskExecutorRule()
 
+    private val staticMocks = mutableListOf<MockedStatic<*>>()
+
     @After
     fun tearDown() {
-        unmockkStatic(PreferenceManager::class)
+        staticMocks.asReversed().forEach { it.close() }
     }
 
     @Test
@@ -60,8 +69,8 @@ class PreferencesTest {
     @Test
     fun `refreshes the OS temperature default when LiveData becomes active again`() {
         var osDefault = TemperatureUnit.Celsius.unitCode
-        val preferences = mockk<SharedPreferences>(relaxed = true)
-        every { preferences.getString("temperature", any()) } answers { secondArg<String>() }
+        val preferences = mock<SharedPreferences>()
+        whenever(preferences.getString(eq("temperature"), any())) doAnswer { invocation -> invocation.getArgument<String>(1) }
         val liveData = SharedPreferenceStringLiveData(
             preferences,
             "temperature",
@@ -84,8 +93,10 @@ class PreferencesTest {
 
     @Test
     fun `uses the OS temperature default when no app unit is saved`() {
-        val sharedPreferences = mockk<SharedPreferences>(relaxed = true)
-        every { sharedPreferences.getString("pref_temperature_unit", any()) } answers { secondArg<String>() }
+        val sharedPreferences = mock<SharedPreferences>()
+        whenever(sharedPreferences.getString(eq("pref_temperature_unit"), anyOrNull())) doAnswer { invocation ->
+            invocation.getArgument<String>(1)
+        }
         val preferences = preferencesUsing(sharedPreferences)
         val values = mutableListOf<String>()
         val observer = Observer<String> { values.add(it) }
@@ -99,13 +110,9 @@ class PreferencesTest {
 
     @Test
     fun `uses the saved temperature unit instead of the OS default`() {
-        val sharedPreferences = mockk<SharedPreferences>(relaxed = true)
-        every {
-            sharedPreferences.getString(
-                "pref_temperature_unit",
-                any()
-            )
-        } returns TemperatureUnit.Kelvin.unitCode
+        val sharedPreferences = mock<SharedPreferences>()
+        whenever(sharedPreferences.getString(eq("pref_temperature_unit"), anyOrNull()))
+            .thenReturn(TemperatureUnit.Kelvin.unitCode)
         val preferences = preferencesUsing(sharedPreferences)
         val values = mutableListOf<String>()
         val observer = Observer<String> { values.add(it) }
@@ -142,42 +149,40 @@ class PreferencesTest {
 
     @Test
     fun `dashboard card timeout defaults to sixty minutes`() {
-        val sharedPreferences = mockk<SharedPreferences>(relaxed = true)
-        every {
-            sharedPreferences.getLong("pref_dashboard_card_timeout_seconds", any())
-        } answers { secondArg<Long>() }
+        val sharedPreferences = mock<SharedPreferences>()
+        whenever(sharedPreferences.getLong(eq("pref_dashboard_card_timeout_seconds"), any())) doAnswer { invocation ->
+            invocation.getArgument<Long>(1)
+        }
 
         assertEquals(3_600L, preferencesUsing(sharedPreferences).dashboardCardTimeoutSeconds)
     }
 
     @Test
     fun `dashboard card timeout reads the saved long value`() {
-        val sharedPreferences = mockk<SharedPreferences>(relaxed = true)
-        every {
-            sharedPreferences.getLong("pref_dashboard_card_timeout_seconds", any())
-        } returns Long.MAX_VALUE
+        val sharedPreferences = mock<SharedPreferences>()
+        whenever(sharedPreferences.getLong(eq("pref_dashboard_card_timeout_seconds"), any())).thenReturn(Long.MAX_VALUE)
 
         assertEquals(Long.MAX_VALUE, preferencesUsing(sharedPreferences).dashboardCardTimeoutSeconds)
     }
 
     @Test
     fun `dashboard card timeout persists the minimum and large custom values`() {
-        val sharedPreferences = mockk<SharedPreferences>(relaxed = true)
-        val editor = mockk<SharedPreferences.Editor>(relaxed = true)
-        every { sharedPreferences.edit() } returns editor
+        val sharedPreferences = mock<SharedPreferences>()
+        val editor = mock<SharedPreferences.Editor>()
+        whenever(sharedPreferences.edit()).thenReturn(editor)
         val preferences = preferencesUsing(sharedPreferences)
 
         for (seconds in listOf(1L, 137L, Long.MAX_VALUE)) {
             preferences.dashboardCardTimeoutSeconds = seconds
 
-            verify { editor.putLong("pref_dashboard_card_timeout_seconds", seconds) }
+            verify(editor).putLong("pref_dashboard_card_timeout_seconds", seconds)
         }
-        verify(exactly = 3) { editor.apply() }
+        verify(editor, times(3)).apply()
     }
 
     @Test
     fun `dashboard card timeout refuses values below one second`() {
-        val sharedPreferences = mockk<SharedPreferences>(relaxed = true)
+        val sharedPreferences = mock<SharedPreferences>()
         val preferences = preferencesUsing(sharedPreferences)
 
         for (seconds in listOf(0L, -1L)) {
@@ -185,7 +190,7 @@ class PreferencesTest {
                 preferences.dashboardCardTimeoutSeconds = seconds
             }
         }
-        verify(exactly = 0) { sharedPreferences.edit() }
+        verify(sharedPreferences, never()).edit()
     }
 
     @Test
@@ -213,46 +218,45 @@ class PreferencesTest {
 
     @Test
     fun `a saved temperature unit is read without looking up the OS default`() {
-        val sharedPreferences = mockk<SharedPreferences>(relaxed = true)
-        every { sharedPreferences.getString("pref_temperature_unit", any()) } returns
-            TemperatureUnit.Kelvin.unitCode
-        mockkStatic(LocalePreferences::class)
-        try {
-            val preferences = preferencesUsing(sharedPreferences)
+        val sharedPreferences = mock<SharedPreferences>()
+        whenever(sharedPreferences.getString(eq("pref_temperature_unit"), anyOrNull())).thenReturn(TemperatureUnit.Kelvin.unitCode)
+        // Unstubbed calls run the real code, as with MockK's mockkStatic.
+        val localePreferences = mockStatic<LocalePreferences>(CALLS_REAL_METHODS).also { staticMocks += it }
+        val preferences = preferencesUsing(sharedPreferences)
 
-            assertEquals(TemperatureUnit.Kelvin, preferences.temperatureUnit)
-            verify { sharedPreferences.getString("pref_temperature_unit", null) }
-            verify(exactly = 0) { LocalePreferences.getTemperatureUnit() }
-        } finally {
-            unmockkStatic(LocalePreferences::class)
-        }
+        assertEquals(TemperatureUnit.Kelvin, preferences.temperatureUnit)
+        verify(sharedPreferences).getString("pref_temperature_unit", null)
+        localePreferences.verify({ LocalePreferences.getTemperatureUnit() }, never())
     }
 
     private fun preferencesUsing(sharedPreferences: SharedPreferences): Preferences {
-        val context = mockk<Context>()
-        mockkStatic(PreferenceManager::class)
-        every { PreferenceManager.getDefaultSharedPreferences(context) } returns sharedPreferences
+        val context = mock<Context>()
+        staticMock<PreferenceManager>()
+            .whenever { PreferenceManager.getDefaultSharedPreferences(context) }
+            .thenReturn(sharedPreferences)
         return Preferences(context)
     }
+
+    private inline fun <reified T> staticMock(): MockedStatic<T> = mockStatic<T>().also { staticMocks += it }
 
     private fun inMemoryPreferences(
         initialValues: Map<String, Long> = emptyMap()
     ): SharedPreferences {
         val values = initialValues.toMutableMap<String, Long>()
-        val editor = mockk<SharedPreferences.Editor>(relaxed = true)
-        val preferences = mockk<SharedPreferences>(relaxed = true)
+        val editor = mock<SharedPreferences.Editor>()
+        val preferences = mock<SharedPreferences>()
 
-        every { preferences.contains(any()) } answers { values.containsKey(firstArg()) }
-        every { preferences.getLong(any(), any()) } answers {
-            values[firstArg()] ?: secondArg()
+        whenever(preferences.contains(any())) doAnswer { invocation -> values.containsKey(invocation.getArgument(0)) }
+        whenever(preferences.getLong(any(), any())) doAnswer { invocation ->
+            values[invocation.getArgument(0)] ?: invocation.getArgument(1)
         }
-        every { preferences.edit() } returns editor
-        every { editor.putLong(any(), any()) } answers {
-            values[firstArg()] = secondArg()
+        whenever(preferences.edit()).thenReturn(editor)
+        whenever(editor.putLong(any(), any())) doAnswer { invocation ->
+            values[invocation.getArgument(0)] = invocation.getArgument(1)
             editor
         }
-        every { editor.remove(any()) } answers {
-            values.remove(firstArg())
+        whenever(editor.remove(any())) doAnswer { invocation ->
+            values.remove(invocation.getArgument(0))
             editor
         }
         return preferences

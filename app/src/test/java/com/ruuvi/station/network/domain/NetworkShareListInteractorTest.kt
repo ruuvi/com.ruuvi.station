@@ -1,12 +1,18 @@
 package com.ruuvi.station.network.domain
 
 import com.ruuvi.station.database.domain.SensorShareListRepository
-import io.mockk.mockk
-import io.mockk.verify
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.atLeastOnce
+import org.mockito.kotlin.atMost
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
 
 class NetworkShareListInteractorTest {
-    private val repository = mockk<SensorShareListRepository>(relaxed = true)
+    private val repository = mock<SensorShareListRepository>()
     private val interactor = NetworkShareListInteractor(repository)
 
     @Test
@@ -22,29 +28,30 @@ class NetworkShareListInteractorTest {
 
         interactor.updateSharingInfo(denseResponse(first, second))
 
-        verify(exactly = 1) { repository.updateSharingList(first.sensor, first.sharedTo, first.sharedToPending) }
-        verify(exactly = 1) { repository.updateSharingList(second.sensor, second.sharedTo, second.sharedToPending) }
-        verify(atLeast = 1, atMost = 2) { repository.updateSharingList(any(), any(), any()) }
+        verify(repository, times(1)).updateSharingList(first.sensor, first.sharedTo, first.sharedToPending)
+        verify(repository, times(1)).updateSharingList(second.sensor, second.sharedTo, second.sharedToPending)
+        verify(repository, atLeastOnce()).updateSharingList(any(), any(), any())
+        verify(repository, atMost(2)).updateSharingList(any(), any(), any())
     }
 
     @Test
     fun `empty sharing lists are forwarded to remove stale local shares`() {
         interactor.updateSharingInfo(denseResponse(denseSensor()))
 
-        verify(exactly = 1) { repository.updateSharingList(SYNC_SENSOR_ID, emptyList(), emptyList()) }
+        verify(repository, times(1)).updateSharingList(SYNC_SENSOR_ID, emptyList(), emptyList())
     }
 
     @Test
     fun `empty sensor list leaves sharing data unchanged`() {
         interactor.updateSharingInfo(denseResponse())
 
-        verify(exactly = 0) { repository.updateSharingList(any(), any(), any()) }
+        verify(repository, never()).updateSharingList(anyOrNull(), anyOrNull(), anyOrNull())
     }
 
     @Test
     fun `missing response data leaves sharing data unchanged`() {
         interactor.updateSharingInfo(denseResponse().copy(data = null))
 
-        verify(exactly = 0) { repository.updateSharingList(any(), any(), any()) }
+        verify(repository, never()).updateSharingList(anyOrNull(), anyOrNull(), anyOrNull())
     }
 }

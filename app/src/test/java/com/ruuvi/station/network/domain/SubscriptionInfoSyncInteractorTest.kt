@@ -5,28 +5,32 @@ import com.ruuvi.station.network.data.response.GetSubscriptionResponse
 import com.ruuvi.station.network.data.response.GetSubscriptionResponseBody
 import com.ruuvi.station.network.data.response.RuuviNetworkResponse
 import com.ruuvi.station.network.data.response.SubscriptionInfo
-import io.mockk.coEvery
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 class SubscriptionInfoSyncInteractorTest {
-    private val preferencesRepository = mockk<PreferencesRepository>(relaxed = true)
-    private val networkInteractor = mockk<RuuviNetworkInteractor>()
+    private val preferencesRepository = mock<PreferencesRepository>()
+    private val networkInteractor = mock<RuuviNetworkInteractor>()
     private val interactor = SubscriptionInfoSyncInteractor(preferencesRepository, networkInteractor)
 
     @Before
     fun setUp() {
-        every { preferencesRepository.getSubscriptionRefreshDate() } returns 0L
+        whenever(preferencesRepository.getSubscriptionRefreshDate()).thenReturn(0L)
     }
 
     @Test
-    fun `stale subscription refresh uses limits from the first active subscription`() = runBlocking {
+    fun `stale subscription refresh uses limits from the first active subscription`() = runBlocking<Unit> {
         val onResult = requestRefresh()
         val active = subscription(active = true, maxShares = 10, maxSharesPerSensor = 3)
 
@@ -36,14 +40,14 @@ class SubscriptionInfoSyncInteractorTest {
             subscription(active = true, maxShares = 20, maxSharesPerSensor = 5),
         ))
 
-        verify(exactly = 1) { preferencesRepository.setSubscriptionMaxSharesTotal(active.maxShares) }
-        verify(exactly = 1) { preferencesRepository.setSubscriptionMaxSharesTotal(any()) }
-        verify(exactly = 1) { preferencesRepository.setSubscriptionMaxSharesPerSensor(active.maxSharesPerSensor) }
-        verify(exactly = 1) { preferencesRepository.setSubscriptionMaxSharesPerSensor(any()) }
+        verify(preferencesRepository, times(1)).setSubscriptionMaxSharesTotal(active.maxShares)
+        verify(preferencesRepository, times(1)).setSubscriptionMaxSharesTotal(any())
+        verify(preferencesRepository, times(1)).setSubscriptionMaxSharesPerSensor(active.maxSharesPerSensor)
+        verify(preferencesRepository, times(1)).setSubscriptionMaxSharesPerSensor(any())
     }
 
     @Test
-    fun `inactive subscriptions do not overwrite saved limits`() = runBlocking {
+    fun `inactive subscriptions do not overwrite saved limits`() = runBlocking<Unit> {
         val onResult = requestRefresh()
 
         onResult(response(subscription(active = false)))
@@ -52,7 +56,7 @@ class SubscriptionInfoSyncInteractorTest {
     }
 
     @Test
-    fun `empty subscription list leaves saved limits unchanged`() = runBlocking {
+    fun `empty subscription list leaves saved limits unchanged`() = runBlocking<Unit> {
         val onResult = requestRefresh()
 
         onResult(response())
@@ -61,7 +65,7 @@ class SubscriptionInfoSyncInteractorTest {
     }
 
     @Test
-    fun `error response does not apply even an active subscription`() = runBlocking {
+    fun `error response does not apply even an active subscription`() = runBlocking<Unit> {
         val onResult = requestRefresh()
 
         onResult(response(subscription(active = true)).copy(
@@ -73,7 +77,7 @@ class SubscriptionInfoSyncInteractorTest {
     }
 
     @Test
-    fun `null subscription response leaves saved limits unchanged`() = runBlocking {
+    fun `null subscription response leaves saved limits unchanged`() = runBlocking<Unit> {
         val onResult = requestRefresh()
 
         onResult(null)
@@ -82,7 +86,7 @@ class SubscriptionInfoSyncInteractorTest {
     }
 
     @Test
-    fun `successful subscription response without data leaves saved limits unchanged`() = runBlocking {
+    fun `successful subscription response without data leaves saved limits unchanged`() = runBlocking<Unit> {
         val onResult = requestRefresh()
 
         onResult(response().copy(data = null))
@@ -92,8 +96,8 @@ class SubscriptionInfoSyncInteractorTest {
 
     private suspend fun requestRefresh(): (GetSubscriptionResponse?) -> Unit {
         val callback = CompletableDeferred<(GetSubscriptionResponse?) -> Unit>()
-        coEvery { networkInteractor.getSubscription(any()) } coAnswers {
-            callback.complete(firstArg())
+        whenever { networkInteractor.getSubscription(any()) } doSuspendableAnswer { invocation ->
+            callback.complete(invocation.getArgument(0))
             Unit
         }
 
@@ -103,8 +107,8 @@ class SubscriptionInfoSyncInteractorTest {
     }
 
     private fun verifyNoLimitChanges() {
-        verify(exactly = 0) { preferencesRepository.setSubscriptionMaxSharesTotal(any()) }
-        verify(exactly = 0) { preferencesRepository.setSubscriptionMaxSharesPerSensor(any()) }
+        verify(preferencesRepository, never()).setSubscriptionMaxSharesTotal(anyOrNull())
+        verify(preferencesRepository, never()).setSubscriptionMaxSharesPerSensor(anyOrNull())
     }
 
     private fun response(vararg subscriptions: SubscriptionInfo): GetSubscriptionResponse =

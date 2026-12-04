@@ -1,7 +1,6 @@
 package com.ruuvi.station.network.domain
 
 import com.ruuvi.station.network.data.response.UserVerifyResponse
-import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -20,6 +19,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.mock
 import java.util.concurrent.CopyOnWriteArrayList
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -42,8 +42,8 @@ class RuuviNetworkRepositoryTest {
 
     private val repository = RuuviNetworkRepository(
         dispatcher = Dispatchers.IO,
-        imageInteractor = mockk(relaxed = true),
-        preferencesRepository = mockk(relaxed = true),
+        imageInteractor = mock(),
+        preferencesRepository = mock(),
         httpClient = client
     )
 

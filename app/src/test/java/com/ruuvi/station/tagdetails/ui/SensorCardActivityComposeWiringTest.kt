@@ -9,9 +9,6 @@ import com.ruuvi.station.feature.data.FeatureFlag
 import com.ruuvi.station.feature.domain.RuntimeBehavior
 import com.ruuvi.station.units.domain.UnitsConverter
 import com.ruuvi.station.util.Period
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +21,10 @@ import org.kodein.di.DIAware
 import org.kodein.di.bind
 import org.kodein.di.factory
 import org.kodein.di.singleton
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -46,23 +47,23 @@ class SensorCardActivityComposeWiringTest {
     @Before
     fun setUp() {
         application = RuntimeEnvironment.getApplication() as SensorCardActivityTestApplication
-        viewModel = mockk(relaxed = true)
-        preferences = mockk()
-        runtimeBehavior = mockk()
+        viewModel = mock()
+        preferences = mock()
+        runtimeBehavior = mock()
 
-        every { viewModel.sensorsFlow } returns MutableStateFlow(emptyList())
-        every { viewModel.selectedSensor } returns MutableStateFlow(null)
-        every { viewModel.chartViewPeriod } returns MutableStateFlow(Period.Day1)
-        every { viewModel.syncInProgress } returns MutableStateFlow(value = false)
-        every { viewModel.showChartStats } returns MutableStateFlow(value = false)
-        every { viewModel.chartSizeLevel } returns MutableStateFlow(0)
-        every { preferences.getDashboardTapAction() } returns DashboardTapAction.SHOW_CHART
-        every { runtimeBehavior.isFeatureEnabled(FeatureFlag.NEW_SENSOR_CARD) } returns true
+        whenever(viewModel.sensorsFlow).thenReturn(MutableStateFlow(emptyList()))
+        whenever(viewModel.selectedSensor).thenReturn(MutableStateFlow(null))
+        whenever(viewModel.chartViewPeriod).thenReturn(MutableStateFlow(Period.Day1))
+        whenever(viewModel.syncInProgress).thenReturn(MutableStateFlow(value = false))
+        whenever(viewModel.showChartStats).thenReturn(MutableStateFlow(value = false))
+        whenever(viewModel.chartSizeLevel).thenReturn(MutableStateFlow(0))
+        whenever(preferences.getDashboardTapAction()).thenReturn(DashboardTapAction.SHOW_CHART)
+        whenever(runtimeBehavior.isFeatureEnabled(FeatureFlag.NEW_SENSOR_CARD)).thenReturn(true)
 
         application.sensorCardViewModel = viewModel
         application.preferences = preferences
         application.runtimeBehavior = runtimeBehavior
-        application.unitsConverter = mockk(relaxed = true)
+        application.unitsConverter = mock()
         application.createdViewModelArguments = null
     }
 
@@ -80,10 +81,8 @@ class SensorCardActivityComposeWiringTest {
 
             assertEquals(SENSOR_ID, application.createdViewModelArguments?.sensorId)
             assertFalse(activity.isFinishing)
-            verify(exactly = 1) { preferences.getDashboardTapAction() }
-            verify(exactly = 1) {
-                runtimeBehavior.isFeatureEnabled(FeatureFlag.NEW_SENSOR_CARD)
-            }
+            verify(preferences, times(1)).getDashboardTapAction()
+            verify(runtimeBehavior, times(1)).isFeatureEnabled(FeatureFlag.NEW_SENSOR_CARD)
         }
     }
 

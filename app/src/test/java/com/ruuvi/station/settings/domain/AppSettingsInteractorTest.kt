@@ -11,35 +11,39 @@ import com.ruuvi.station.units.domain.UnitsConverter
 import com.ruuvi.station.units.model.Accuracy
 import com.ruuvi.station.units.model.UnitType.TemperatureUnit
 import com.ruuvi.station.util.BackgroundScanModes
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.slot
-import io.mockk.verify
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 class AppSettingsInteractorTest {
-    private val preferencesRepository = mockk<PreferencesRepository>(relaxed = true)
-    private val networkApplicationSettings = mockk<NetworkApplicationSettings>(relaxed = true)
-    private val sensorSettingsRepository = mockk<SensorSettingsRepository>()
+    private val preferencesRepository = mock<PreferencesRepository>()
+    private val networkApplicationSettings = mock<NetworkApplicationSettings>()
+    private val sensorSettingsRepository = mock<SensorSettingsRepository>()
     private val interactor = AppSettingsInteractor(
         preferencesRepository = preferencesRepository,
-        dataForwardingSender = mockk(),
-        unitsConverter = mockk<UnitsConverter>(),
+        dataForwardingSender = mock(),
+        unitsConverter = mock<UnitsConverter>(),
         networkApplicationSettings = networkApplicationSettings,
         sensorSettingsRepository = sensorSettingsRepository,
-        tagRepository = mockk<TagRepository>(),
+        tagRepository = mock<TagRepository>(),
     )
 
     @Before
     fun setUp() {
-        every { preferencesRepository.isShowAllGraphPoint() } returns false
-        every { preferencesRepository.graphDrawDots() } returns false
-        every { preferencesRepository.getBackgroundScanMode() } returns BackgroundScanModes.BACKGROUND
-        every { preferencesRepository.getBackgroundScanInterval() } returns 15
-        every { preferencesRepository.getGraphViewPeriodHours() } returns 24
+        whenever(preferencesRepository.isShowAllGraphPoint()).thenReturn(false)
+        whenever(preferencesRepository.graphDrawDots()).thenReturn(false)
+        whenever(preferencesRepository.getBackgroundScanMode()).thenReturn(BackgroundScanModes.BACKGROUND)
+        whenever(preferencesRepository.getBackgroundScanInterval()).thenReturn(15)
+        whenever(preferencesRepository.getGraphViewPeriodHours()).thenReturn(24)
     }
 
     @Test
@@ -48,49 +52,38 @@ class AppSettingsInteractorTest {
 
         interactor.setTemperatureUnit(TemperatureUnit.Fahrenheit)
 
-        val timestamp = slot<Long>()
-        verify {
-            preferencesRepository.setNetworkSetting(
-                NetworkSettingNames.UNIT_TEMPERATURE,
-                TemperatureUnit.Fahrenheit.unitCode,
-                capture(timestamp),
-            )
-        }
-        assertTrue(timestamp.captured in before..System.currentTimeMillis() / 1000)
-        verify { networkApplicationSettings.updateNetworkSetting(NetworkSettingNames.UNIT_TEMPERATURE) }
+        val timestamp = argumentCaptor<Long>()
+        verify(preferencesRepository).setNetworkSetting(
+            eq(NetworkSettingNames.UNIT_TEMPERATURE),
+            eq(TemperatureUnit.Fahrenheit.unitCode),
+            timestamp.capture())
+        assertTrue(timestamp.lastValue in before..System.currentTimeMillis() / 1000)
+        verify(networkApplicationSettings).updateNetworkSetting(NetworkSettingNames.UNIT_TEMPERATURE)
     }
 
     @Test
     fun `humidity accuracy updates all dependent cloud settings`() {
         interactor.setHumidityAccuracy(Accuracy.Accuracy1)
 
-        verify {
-            preferencesRepository.setNetworkSetting(
-                NetworkSettingNames.ACCURACY_HUMIDITY,
-                Accuracy.Accuracy1.code.toString(),
-                any(),
-            )
-        }
-        verify {
-            networkApplicationSettings.updateNetworkSetting(NetworkSettingNames.ACCURACY_HUMIDITY)
-            networkApplicationSettings.updateNetworkSetting(NetworkSettingNames.ACCURACY_HUMIDITY_RELATIVE)
-            networkApplicationSettings.updateNetworkSetting(NetworkSettingNames.ACCURACY_HUMIDITY_ABSOLUTE)
-            networkApplicationSettings.updateNetworkSetting(NetworkSettingNames.ACCURACY_HUMIDITY_DEW_POINT)
-        }
+        verify(preferencesRepository).setNetworkSetting(
+            eq(NetworkSettingNames.ACCURACY_HUMIDITY),
+            eq(Accuracy.Accuracy1.code.toString()),
+            any())
+        verify(networkApplicationSettings).updateNetworkSetting(NetworkSettingNames.ACCURACY_HUMIDITY)
+        verify(networkApplicationSettings).updateNetworkSetting(NetworkSettingNames.ACCURACY_HUMIDITY_RELATIVE)
+        verify(networkApplicationSettings).updateNetworkSetting(NetworkSettingNames.ACCURACY_HUMIDITY_ABSOLUTE)
+        verify(networkApplicationSettings).updateNetworkSetting(NetworkSettingNames.ACCURACY_HUMIDITY_DEW_POINT)
     }
 
     @Test
     fun `setting a routed resolution persists its matching network setting`() {
         interactor.setAccuracy(ResolutionSettingsTarget.Voltage, Accuracy.Accuracy0)
 
-        verify {
-            preferencesRepository.setNetworkSetting(
-                NetworkSettingNames.ACCURACY_VOLTAGE,
-                Accuracy.Accuracy0.code.toString(),
-                any(),
-            )
-        }
-        verify { networkApplicationSettings.updateNetworkSetting(NetworkSettingNames.ACCURACY_VOLTAGE) }
+        verify(preferencesRepository).setNetworkSetting(
+            eq(NetworkSettingNames.ACCURACY_VOLTAGE),
+            eq(Accuracy.Accuracy0.code.toString()),
+            any())
+        verify(networkApplicationSettings).updateNetworkSetting(NetworkSettingNames.ACCURACY_VOLTAGE)
     }
 
     @Test
@@ -101,36 +94,33 @@ class AppSettingsInteractorTest {
         interactor.setBackgroundScanInterval(15)
         interactor.setGraphViewPeriod(24)
 
-        verify(exactly = 0) { preferencesRepository.setNetworkSetting(any(), any(), any()) }
-        verify(exactly = 0) { preferencesRepository.setBackgroundScanMode(any()) }
-        verify(exactly = 0) { preferencesRepository.setBackgroundScanInterval(any()) }
-        verify(exactly = 0) { preferencesRepository.setGraphViewPeriodHours(any()) }
+        verify(preferencesRepository, never()).setNetworkSetting(anyOrNull(), anyOrNull(), anyOrNull())
+        verify(preferencesRepository, never()).setBackgroundScanMode(anyOrNull())
+        verify(preferencesRepository, never()).setBackgroundScanInterval(anyOrNull())
+        verify(preferencesRepository, never()).setGraphViewPeriodHours(anyOrNull())
     }
 
     @Test
     fun `changed chart display setting is persisted and scheduled for cloud sync`() {
         interactor.setGraphDrawDots(true)
 
-        verify {
-            preferencesRepository.setNetworkSetting(
-                NetworkSettingNames.CHART_DRAW_DOTS,
-                "true",
-                any(),
-            )
-        }
-        verify { networkApplicationSettings.updateNetworkSetting(NetworkSettingNames.CHART_DRAW_DOTS) }
+        verify(preferencesRepository).setNetworkSetting(
+            eq(NetworkSettingNames.CHART_DRAW_DOTS),
+            eq("true"),
+            any())
+        verify(networkApplicationSettings).updateNetworkSetting(NetworkSettingNames.CHART_DRAW_DOTS)
     }
 
     @Test
     fun `cloud settings are shown only for signed in users with synced network sensors`() {
-        every { preferencesRepository.signedIn() } returns true
-        every { sensorSettingsRepository.getSensorSettings() } returns listOf(
+        whenever(preferencesRepository.signedIn()).thenReturn(true)
+        whenever(sensorSettingsRepository.getSensorSettings()).thenReturn(listOf(
             SensorSettings(networkSensor = true, networkLastSync = java.util.Date()),
-        )
+        ))
 
         assertTrue(interactor.shouldShowCloudMode())
 
-        every { preferencesRepository.signedIn() } returns false
+        whenever(preferencesRepository.signedIn()).thenReturn(false)
         assertFalse(interactor.shouldShowCloudMode())
     }
 
@@ -139,21 +129,15 @@ class AppSettingsInteractorTest {
         interactor.setEmailAlerts(true)
         interactor.setPushAlerts(false)
 
-        verify {
-            preferencesRepository.setNetworkSetting(
-                NetworkSettingNames.DISABLE_EMAIL_NOTIFICATIONS,
-                "false",
-                any(),
-            )
-            preferencesRepository.setNetworkSetting(
-                NetworkSettingNames.DISABLE_PUSH_NOTIFICATIONS,
-                "true",
-                any(),
-            )
-        }
-        verify {
-            networkApplicationSettings.updateNetworkSetting(NetworkSettingNames.DISABLE_EMAIL_NOTIFICATIONS)
-            networkApplicationSettings.updateNetworkSetting(NetworkSettingNames.DISABLE_PUSH_NOTIFICATIONS)
-        }
+        verify(preferencesRepository).setNetworkSetting(
+            eq(NetworkSettingNames.DISABLE_EMAIL_NOTIFICATIONS),
+            eq("false"),
+            any())
+        verify(preferencesRepository).setNetworkSetting(
+            eq(NetworkSettingNames.DISABLE_PUSH_NOTIFICATIONS),
+            eq("true"),
+            any())
+        verify(networkApplicationSettings).updateNetworkSetting(NetworkSettingNames.DISABLE_EMAIL_NOTIFICATIONS)
+        verify(networkApplicationSettings).updateNetworkSetting(NetworkSettingNames.DISABLE_PUSH_NOTIFICATIONS)
     }
 }

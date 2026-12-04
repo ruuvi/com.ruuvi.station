@@ -16,14 +16,15 @@ import com.ruuvi.station.dfu.ui.DfuUpdateStage
 import com.ruuvi.station.dfu.ui.DfuUpdateViewModel
 import com.ruuvi.station.network.data.response.MarketingConsentStatus
 import com.ruuvi.station.tagsettings.ui.BackgroundActivity
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
@@ -149,23 +150,23 @@ class ChangedScreensComposeTest {
 
     @Test
     fun `firmware screen renders progress success and errors as stage changes`() {
-        val vm = mockk<DfuUpdateViewModel>(relaxed = true)
+        val vm = mock<DfuUpdateViewModel>()
         val stage = MutableLiveData(DfuUpdateStage.CHECKING_CURRENT_FW_VERSION)
-        every { vm.stage } returns stage
-        every { vm.latestFwVersion } returns MutableLiveData("2.0.0")
-        every { vm.sensorFwVersion } returns MutableLiveData<SensorFirmwareResult>(null)
-        every { vm.canStartUpdate } returns androidx.lifecycle.MediatorLiveData<Boolean>().apply { value = true }
-        every { vm.lowBattery } returns MutableLiveData(true)
-        every { vm.downloadFwProgress } returns MutableLiveData(50)
-        every { vm.updateFwProgress } returns MutableLiveData(75)
-        every { vm.deviceDiscovered } returns MutableLiveData(true)
-        every { vm.error } returns MutableLiveData("Test firmware error")
-        every { vm.errorCode } returns MutableLiveData<Int>(null)
+        whenever(vm.stage).thenReturn(stage)
+        whenever(vm.latestFwVersion).thenReturn(MutableLiveData("2.0.0"))
+        whenever(vm.sensorFwVersion).thenReturn(MutableLiveData<SensorFirmwareResult>(null))
+        whenever(vm.canStartUpdate).thenReturn(androidx.lifecycle.MediatorLiveData<Boolean>().apply { value = true })
+        whenever(vm.lowBattery).thenReturn(MutableLiveData(true))
+        whenever(vm.downloadFwProgress).thenReturn(MutableLiveData(50))
+        whenever(vm.updateFwProgress).thenReturn(MutableLiveData(75))
+        whenever(vm.deviceDiscovered).thenReturn(MutableLiveData(true))
+        whenever(vm.error).thenReturn(MutableLiveData("Test firmware error"))
+        whenever(vm.errorCode).thenReturn(MutableLiveData<Int>(null))
         compose.setContent { RuuviTheme { DfuUpdateScreen(vm) {} } }
         compose.onNodeWithText("2.0.0").assertExists()
         compose.onNodeWithText(text(R.string.start_update_process), ignoreCase = true)
             .performScrollTo().performClick()
-        verify { vm.startDownloadProcess(any()) }
+        verify(vm).startDownloadProcess(any())
 
         compose.runOnIdle { stage.value = DfuUpdateStage.DOWNLOADING_FW }
         compose.onNodeWithText("50 %").assertExists()

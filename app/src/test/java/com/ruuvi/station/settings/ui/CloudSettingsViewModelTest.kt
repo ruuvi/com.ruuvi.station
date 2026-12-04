@@ -1,13 +1,13 @@
 package com.ruuvi.station.settings.ui
 
 import com.ruuvi.station.settings.domain.AppSettingsInteractor
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 class CloudSettingsViewModelTest {
 
@@ -16,8 +16,8 @@ class CloudSettingsViewModelTest {
 
     @Before
     fun setUp() {
-        interactor = mockk(relaxed = true)
-        every { interactor.isCloudModeEnabled() } returns false
+        interactor = mock()
+        whenever(interactor.isCloudModeEnabled()).thenReturn(false)
         viewModel = CloudSettingsViewModel(interactor)
     }
 
@@ -28,10 +28,10 @@ class CloudSettingsViewModelTest {
 
     @Test
     fun `setIsCloudModeEnabled updates interactor and state flow`() {
-        every { interactor.isCloudModeEnabled() } returns true
+        whenever(interactor.isCloudModeEnabled()).thenReturn(true)
         viewModel.setIsCloudModeEnabled(true)
 
-        verify { interactor.setIsCloudModeEnabled(true) }
+        verify(interactor).setIsCloudModeEnabled(true)
         assertTrue(viewModel.cloudModeEnabled.value)
     }
 }

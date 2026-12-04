@@ -1,12 +1,6 @@
 package com.ruuvi.station.tagdetails.ui
 
-import com.ruuvi.station.util.ui.toastShownCount
-import com.ruuvi.station.util.ui.RuuviToast
-import com.ruuvi.station.util.ui.latestToastText
-import org.robolectric.shadows.ShadowToast
-import org.junit.Assert.assertFalse
 import android.app.Application
-import androidx.lifecycle.Lifecycle
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -20,6 +14,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
 import com.ruuvi.station.R
 import com.ruuvi.station.alarm.domain.AlarmSensorStatus
 import com.ruuvi.station.alarm.ui.AlarmItemsViewModel
@@ -35,19 +30,26 @@ import com.ruuvi.station.tagsettings.ui.led_control.LedControlViewModel
 import com.ruuvi.station.tagsettings.ui.notes.NotesViewModel
 import com.ruuvi.station.tagsettings.ui.visible_measurements.VisibleMeasurementsViewModel
 import com.ruuvi.station.util.Period
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
+import com.ruuvi.station.util.ui.RuuviToast
+import com.ruuvi.station.util.ui.latestToastText
+import com.ruuvi.station.util.ui.toastShownCount
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.atLeast
+import org.mockito.kotlin.atLeastOnce
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import java.util.Date
 
 @RunWith(RobolectricTestRunner::class)
@@ -58,15 +60,15 @@ class SensorDetailRouteComposeTest {
 
     private val sensors = MutableStateFlow<List<RuuviTag>>(emptyList())
     private val selectedSensorFlow = MutableStateFlow<String?>(null)
-    private val viewModel = mockk<SensorCardViewModel>(relaxed = true) {
-        every { sensorsFlow } returns sensors
-        every { selectedSensor } returns selectedSensorFlow
-        every { chartViewPeriod } returns MutableStateFlow(Period.Day1)
-        every { syncInProgress } returns MutableStateFlow(false)
-        every { showChartStats } returns MutableStateFlow(false)
-        every { chartSizeLevel } returns MutableStateFlow(0)
-        every { initialSensorId } returns null
-        every { sensorDataTimeoutSeconds } returns 60
+    private val viewModel = mock<SensorCardViewModel>() {
+        on { sensorsFlow } doReturn sensors
+        on { selectedSensor } doReturn selectedSensorFlow
+        on { chartViewPeriod } doReturn MutableStateFlow(Period.Day1)
+        on { syncInProgress } doReturn MutableStateFlow(false)
+        on { showChartStats } doReturn MutableStateFlow(false)
+        on { chartSizeLevel } doReturn MutableStateFlow(0)
+        on { initialSensorId } doReturn null
+        on { sensorDataTimeoutSeconds } doReturn 60
     }
 
     @Test
@@ -76,7 +78,7 @@ class SensorDetailRouteComposeTest {
                 viewModel = viewModel,
                 startDestination = SensorDetailStartDestination(SensorDetailDestination.CARD),
                 viewModelProvider = viewModelProvider(),
-                unitsConverter = mockk(relaxed = true),
+                unitsConverter = mock(),
                 useNewSensorCard = true,
                 onFinish = {},
             )
@@ -94,11 +96,11 @@ class SensorDetailRouteComposeTest {
         compose.runOnIdle { selectedSensorFlow.value = "two" }
         settleAnimations()
         compose.onNodeWithContentDescription("Sensor Two").assertExists()
-        verify(atLeast = 1) { viewModel.saveSelected("two") }
+        verify(viewModel, atLeastOnce()).saveSelected("two")
 
         compose.runOnIdle { selectedSensorFlow.value = "missing" }
         compose.waitForIdle()
-        verify(atLeast = 1) { viewModel.saveSelected("two") }
+        verify(viewModel, atLeastOnce()).saveSelected("two")
 
         compose.runOnIdle { selectedSensorFlow.value = "one" }
         settleAnimations()
@@ -114,7 +116,7 @@ class SensorDetailRouteComposeTest {
         settleAnimations()
 
         compose.onNodeWithContentDescription("Sensor Two").assertExists()
-        verify(atLeast = 2) { viewModel.saveSelected("two") }
+        verify(viewModel, atLeast(2)).saveSelected("two")
     }
 
     @Test
@@ -128,7 +130,7 @@ class SensorDetailRouteComposeTest {
                 viewModel = viewModel,
                 startDestination = SensorDetailStartDestination(SensorDetailDestination.CARD),
                 viewModelProvider = viewModelProvider(),
-                unitsConverter = mockk(relaxed = true),
+                unitsConverter = mock(),
                 useNewSensorCard = true,
                 onFinish = {},
             )
@@ -188,7 +190,7 @@ class SensorDetailRouteComposeTest {
                     settingsViewModel = settingsViewModel,
                     removeSensorViewModel = removeSensorViewModel,
                 ),
-                unitsConverter = mockk(relaxed = true),
+                unitsConverter = mock(),
                 useNewSensorCard = true,
                 onFinish = { finishCalls++ },
             )
@@ -236,7 +238,7 @@ class SensorDetailRouteComposeTest {
                 viewModel = viewModel,
                 startDestination = SensorDetailStartDestination(SensorDetailDestination.CARD),
                 viewModelProvider = viewModelProvider(),
-                unitsConverter = mockk(relaxed = true),
+                unitsConverter = mock(),
                 useNewSensorCard = true,
                 onFinish = {},
             )
@@ -280,7 +282,7 @@ class SensorDetailRouteComposeTest {
                 viewModel = viewModel,
                 startDestination = SensorDetailStartDestination(SensorDetailDestination.CARD),
                 viewModelProvider = viewModelProvider(),
-                unitsConverter = mockk(relaxed = true),
+                unitsConverter = mock(),
                 useNewSensorCard = true,
                 onFinish = {},
             )
@@ -311,7 +313,7 @@ class SensorDetailRouteComposeTest {
                 viewModelProvider = viewModelProvider(
                     removeSensorViewModel = removeSensorViewModel,
                 ),
-                unitsConverter = mockk(relaxed = true),
+                unitsConverter = mock(),
                 useNewSensorCard = true,
                 onFinish = { finishCalls++ },
             )
@@ -360,34 +362,34 @@ class SensorDetailRouteComposeTest {
     )
 
     private fun removeSensorViewModel(sensor: RuuviTag) =
-        mockk<RemoveSensorViewModel>(relaxed = true) {
-            every { sensorState } returns MutableStateFlow(sensor)
-            every { sensorOwnedByUser } returns MutableStateFlow(false)
-            every { removeWithCloudData } returns MutableStateFlow(false)
+        mock<RemoveSensorViewModel>() {
+            on { sensorState } doReturn MutableStateFlow(sensor)
+            on { sensorOwnedByUser } doReturn MutableStateFlow(false)
+            on { removeWithCloudData } doReturn MutableStateFlow(false)
         }
 
     private fun tagSettingsViewModel(sensor: RuuviTag) =
-        mockk<TagSettingsViewModel>(relaxed = true) {
-            every { sensorState } returns MutableStateFlow(sensor)
-            every { userLoggedIn } returns MutableStateFlow(false)
-            every { sensorShared } returns MutableStateFlow(UiText.EmptyString)
-            every { sensorOwnedByUser } returns flowOf(false)
-            every { sensorOwnedOrOffline } returns flowOf(false)
-            every { isLowBattery } returns flowOf(false)
-            every { firmware } returns flowOf(null)
-            every { askToClaim } returns MutableSharedFlow()
-            every { uiEvent } returns MutableSharedFlow()
+        mock<TagSettingsViewModel>() {
+            on { sensorState } doReturn MutableStateFlow(sensor)
+            on { userLoggedIn } doReturn MutableStateFlow(false)
+            on { sensorShared } doReturn MutableStateFlow(UiText.EmptyString)
+            on { sensorOwnedByUser } doReturn flowOf(false)
+            on { sensorOwnedOrOffline } doReturn flowOf(false)
+            on { isLowBattery } doReturn flowOf(false)
+            on { firmware } doReturn flowOf(null)
+            on { askToClaim } doReturn MutableSharedFlow()
+            on { uiEvent } doReturn MutableSharedFlow()
         }
 
     private fun viewModelProvider(
-        settingsViewModel: TagSettingsViewModel = mockk(relaxed = true),
-        removeSensorViewModel: RemoveSensorViewModel = mockk(relaxed = true),
+        settingsViewModel: TagSettingsViewModel = mock(),
+        removeSensorViewModel: RemoveSensorViewModel = mock(),
     ) = SensorDetailViewModelProvider(
         settings = { settingsViewModel },
-        alerts = { mockk<AlarmItemsViewModel>(relaxed = true) },
+        alerts = { mock<AlarmItemsViewModel>() },
         removeSensor = { removeSensorViewModel },
-        visibleMeasurements = { mockk<VisibleMeasurementsViewModel>(relaxed = true) },
-        ledControl = { mockk<LedControlViewModel>(relaxed = true) },
-        notes = { mockk<NotesViewModel>(relaxed = true) },
+        visibleMeasurements = { mock<VisibleMeasurementsViewModel>() },
+        ledControl = { mock<LedControlViewModel>() },
+        notes = { mock<NotesViewModel>() },
     )
 }

@@ -2,7 +2,6 @@
 
 package com.ruuvi.station.network.ui
 
-import com.ruuvi.station.util.ui.latestToastDuration
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
@@ -40,9 +39,9 @@ import com.ruuvi.station.network.domain.RuuviNetworkInteractor
 import com.ruuvi.station.util.ui.RuuviToast
 import com.ruuvi.station.util.ui.UiTestApplication
 import com.ruuvi.station.util.ui.latestToast
+import com.ruuvi.station.util.ui.latestToastDuration
 import com.ruuvi.station.util.ui.latestToastText
-import io.mockk.every
-import io.mockk.mockk
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CoroutineExceptionHandler
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -52,12 +51,16 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import kotlin.coroutines.EmptyCoroutineContext
 
 @Suppress("DEPRECATION")
 @RunWith(RobolectricTestRunner::class)
@@ -102,18 +105,18 @@ class ShareSensorActivityComposeTest {
     @Test
     fun `invitations confirm briefly and keep the explanation on screen while errors stay long`() {
         val email = "recipient@example.com"
-        val network = mockk<RuuviNetworkInteractor>()
+        val network = mock<RuuviNetworkInteractor>()
         var response = ShareSensorResponse(
             result = RuuviNetworkResponse.successResult,
             error = "",
             data = ShareSensorResponseBody(sensor = SENSOR_ID, invited = true),
             code = null,
         )
-        every { network.shareSensor(email, SENSOR_ID, any(), any()) } answers {
-            arg<(ShareSensorResponse?) -> Unit>(3)(response)
+        whenever(network.shareSensor(eq(email), eq(SENSOR_ID), any(), any())) doAnswer { invocation ->
+            invocation.getArgument<(ShareSensorResponse?) -> Unit>(3)(response)
         }
-        every { network.unshareSensor(email, SENSOR_ID, any(), any()) } answers {
-            arg<(ShareSensorResponse?) -> Unit>(3)(
+        whenever(network.unshareSensor(eq(email), eq(SENSOR_ID), any(), any())) doAnswer { invocation ->
+            invocation.getArgument<(ShareSensorResponse?) -> Unit>(3)(
                 ShareSensorResponse(RuuviNetworkResponse.errorResult, "Unshare unavailable", null, null)
             )
         }
@@ -156,10 +159,10 @@ class ShareSensorActivityComposeTest {
     @Test
     fun `sharing exceptions reach the toast even when they have no message`() {
         val email = "recipient@example.com"
-        val network = mockk<RuuviNetworkInteractor>()
+        val network = mock<RuuviNetworkInteractor>()
         var failure = IllegalStateException("Sharing is offline")
-        every { network.shareSensor(email, SENSOR_ID, any(), any()) } answers {
-            thirdArg<CoroutineExceptionHandler>().handleException(EmptyCoroutineContext, failure)
+        whenever(network.shareSensor(eq(email), eq(SENSOR_ID), any(), any())) doAnswer { invocation ->
+            invocation.getArgument<CoroutineExceptionHandler>(2).handleException(EmptyCoroutineContext, failure)
         }
         val viewModel = createViewModel(network = network)
         (RuntimeEnvironment.getApplication() as UiTestApplication).shareSensorViewModel = viewModel
@@ -199,7 +202,7 @@ class ShareSensorActivityComposeTest {
             assertFalse(
                 client.shouldOverrideUrlLoading(
                     webView,
-                    mockk<WebResourceRequest>(relaxed = true),
+                    mock<WebResourceRequest>(),
                 ),
             )
             client.onPageStarted(webView, webView.url, null)
@@ -355,26 +358,26 @@ class ShareSensorActivityComposeTest {
 
     private fun createViewModel(
         useWebShare: Boolean = false,
-        network: RuuviNetworkInteractor = mockk(relaxed = true),
+        network: RuuviNetworkInteractor = mock(),
     ): ShareSensorViewModel {
-        val preferences = mockk<PreferencesRepository>()
-        every { preferences.getSubscriptionMaxSharesPerSensor() } returns 5
-        every { preferences.getSubscriptionMaxSharesTotal() } returns 10
-        every { preferences.getSubscriptionUsedSharesTotal() } returns 2
-        every { preferences.getUseWebShare() } returns useWebShare
+        val preferences = mock<PreferencesRepository>()
+        whenever(preferences.getSubscriptionMaxSharesPerSensor()).thenReturn(5)
+        whenever(preferences.getSubscriptionMaxSharesTotal()).thenReturn(10)
+        whenever(preferences.getSubscriptionUsedSharesTotal()).thenReturn(2)
+        whenever(preferences.getUseWebShare()).thenReturn(useWebShare)
 
-        val sensorSettings = mockk<SensorSettings>()
-        every { sensorSettings.canShare } returns true
-        val sensorSettingsRepository = mockk<SensorSettingsRepository>()
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns sensorSettings
+        val sensorSettings = mock<SensorSettings>()
+        whenever(sensorSettings.canShare).thenReturn(true)
+        val sensorSettingsRepository = mock<SensorSettingsRepository>()
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(sensorSettings)
 
-        val tokenRepository = mockk<NetworkTokenRepository>()
-        every { tokenRepository.getTokenInfo() } returns null
+        val tokenRepository = mock<NetworkTokenRepository>()
+        whenever(tokenRepository.getTokenInfo()).thenReturn(null)
 
         return ShareSensorViewModel(
             sensorId = SENSOR_ID,
             ruuviNetworkInteractor = network,
-            networkShareListInteractor = mockk<NetworkShareListInteractor>(relaxed = true),
+            networkShareListInteractor = mock<NetworkShareListInteractor>(),
             sensorShareListRepository = SensorShareListRepository(),
             sensorSettingsRepository = sensorSettingsRepository,
             preferencesRepository = preferences,

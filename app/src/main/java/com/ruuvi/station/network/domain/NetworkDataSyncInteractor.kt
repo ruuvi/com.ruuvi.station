@@ -5,6 +5,7 @@ import com.ruuvi.station.app.preferences.GlobalSettings
 import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.bluetooth.BluetoothLibrary
 import com.ruuvi.station.bluetooth.DefaultOnTagFoundListener.Companion.legacyAirDataformats
+import com.ruuvi.station.bluetooth.contract.FoundRuuviTag
 import com.ruuvi.station.calibration.domain.CalibrationInteractor
 import com.ruuvi.station.database.domain.SensorHistoryRepository
 import com.ruuvi.station.database.domain.SensorSettingsRepository
@@ -53,7 +54,11 @@ class NetworkDataSyncInteractor (
     private val tagSettingsInteractor: TagSettingsInteractor,
     private val pushRegisterInteractor: PushRegisterInteractor,
     private val networkShareListInteractor: NetworkShareListInteractor,
-    private val subscriptionInfoSyncInteractor: SubscriptionInfoSyncInteractor
+    private val subscriptionInfoSyncInteractor: SubscriptionInfoSyncInteractor,
+    // Passed in so tests can replace these static calls: they run on Dispatchers.IO.
+    private val decodeMeasurement: (sensorId: String, data: String, rssi: Int) -> FoundRuuviTag =
+        BluetoothLibrary::decode,
+    private val fileUri: (File) -> String = { Uri.fromFile(it).toString() },
 ) {
     @Volatile
     private var syncJob: Job = Job().also { it.complete() }
@@ -311,7 +316,7 @@ class NetworkDataSyncInteractor (
         return try {
             if (measurement.data.isNotEmpty()) {
                 val reading = TagSensorReading(
-                    BluetoothLibrary.decode(sensorSettings.id, measurement.data, measurement.rssi),
+                    decodeMeasurement(sensorSettings.id, measurement.data, measurement.rssi),
                     Date(measurement.timestamp * 1000)
                 )
                 reading
@@ -590,7 +595,7 @@ class NetworkDataSyncInteractor (
                 }
                 sensorSettingsRepository.updateSensorBackground(
                     sensor.sensor,
-                    Uri.fromFile(imageFile).toString(),
+                    fileUri(imageFile),
                     null,
                     networkImageGuid,
                     sensor.lastUpdated

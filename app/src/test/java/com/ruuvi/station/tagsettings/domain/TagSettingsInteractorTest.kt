@@ -9,25 +9,30 @@ import com.ruuvi.station.network.data.response.SensorSettings_defaultDisplayOrde
 import com.ruuvi.station.network.data.response.SensorSettings_description
 import com.ruuvi.station.network.domain.OperationStatus
 import com.ruuvi.station.network.domain.RuuviNetworkInteractor
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.slot
-import io.mockk.verify
 import kotlinx.coroutines.flow.emptyFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 class TagSettingsInteractorTest {
-    private val tagRepository = mockk<TagRepository>(relaxed = true)
-    private val sensorSettingsRepository = mockk<SensorSettingsRepository>(relaxed = true)
-    private val networkInteractor = mockk<RuuviNetworkInteractor>(relaxed = true)
-    private val imageInteractor = mockk<ImageInteractor>(relaxed = true)
+    private val tagRepository = mock<TagRepository>()
+    private val sensorSettingsRepository = mock<SensorSettingsRepository>()
+    private val networkInteractor = mock<RuuviNetworkInteractor>()
+    private val imageInteractor = mock<ImageInteractor>()
     private val interactor = TagSettingsInteractor(
         tagRepository = tagRepository,
-        preferencesRepository = mockk<PreferencesRepository>(),
+        preferencesRepository = mock<PreferencesRepository>(),
         sensorSettingsRepository = sensorSettingsRepository,
         networkInteractor = networkInteractor,
         imageInteractor = imageInteractor,
@@ -35,112 +40,107 @@ class TagSettingsInteractorTest {
 
     @Test
     fun `deleting an owned network sensor removes it locally then unclaims it`() {
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns SensorSettings(
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(SensorSettings(
             id = SENSOR_ID,
             networkSensor = true,
             owner = EMAIL,
-        )
-        every { networkInteractor.getEmail() } returns EMAIL
+        ))
+        whenever(networkInteractor.getEmail()).thenReturn(EMAIL)
 
         interactor.deleteTagsAndRelatives(SENSOR_ID, deleteData = true)
 
-        verify { tagRepository.deleteSensorAndRelatives(SENSOR_ID) }
-        verify { networkInteractor.unclaimSensor(SENSOR_ID, true) }
-        verify(exactly = 0) { networkInteractor.unshareSensor(any(), any()) }
+        verify(tagRepository).deleteSensorAndRelatives(SENSOR_ID)
+        verify(networkInteractor).unclaimSensor(SENSOR_ID, true)
+        verify(networkInteractor, never()).unshareSensor(anyOrNull(), anyOrNull())
     }
 
     @Test
     fun `deleting a shared network sensor unshares it from the current user`() {
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns SensorSettings(
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(SensorSettings(
             id = SENSOR_ID,
             networkSensor = true,
             owner = "owner@example.com",
-        )
-        every { networkInteractor.getEmail() } returns EMAIL
+        ))
+        whenever(networkInteractor.getEmail()).thenReturn(EMAIL)
 
         interactor.deleteTagsAndRelatives(SENSOR_ID, deleteData = false)
 
-        verify { tagRepository.deleteSensorAndRelatives(SENSOR_ID) }
-        verify { networkInteractor.unshareSensor(EMAIL, SENSOR_ID) }
-        verify(exactly = 0) { networkInteractor.unclaimSensor(any(), any()) }
+        verify(tagRepository).deleteSensorAndRelatives(SENSOR_ID)
+        verify(networkInteractor).unshareSensor(EMAIL, SENSOR_ID)
+        verify(networkInteractor, never()).unclaimSensor(anyOrNull(), anyOrNull())
     }
 
     @Test
     fun `local sensor settings changes are not sent to the network`() {
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns SensorSettings(id = SENSOR_ID)
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(SensorSettings(id = SENSOR_ID))
 
         interactor.setUseDefaultSensorsOrder(SENSOR_ID, useDefault = false)
 
-        verify { sensorSettingsRepository.updateUseDefaultSensorOrder(eq(SENSOR_ID), false, any()) }
-        verify(exactly = 0) { networkInteractor.updateSensorSetting(any(), any(), any(), any()) }
+        verify(sensorSettingsRepository).updateUseDefaultSensorOrder(eq(SENSOR_ID), eq(false), any())
+        verify(networkInteractor, never()).updateSensorSetting(anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull())
     }
 
     @Test
     fun `network sensor display order change is persisted and queued with one timestamp`() {
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns SensorSettings(
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(SensorSettings(
             id = SENSOR_ID,
             networkSensor = true,
-        )
+        ))
 
         interactor.setUseDefaultSensorsOrder(SENSOR_ID, useDefault = false)
 
-        val localTimestamp = slot<Long>()
-        val networkTimestamp = slot<Long>()
-        verify {
-            sensorSettingsRepository.updateUseDefaultSensorOrder(SENSOR_ID, false, capture(localTimestamp))
-            networkInteractor.updateSensorSetting(
-                SENSOR_ID,
-                SensorSettings_defaultDisplayOrder,
-                "false",
-                capture(networkTimestamp),
-            )
-        }
-        assertEquals(localTimestamp.captured, networkTimestamp.captured)
+        val localTimestamp = argumentCaptor<Long>()
+        val networkTimestamp = argumentCaptor<Long>()
+        verify(sensorSettingsRepository).updateUseDefaultSensorOrder(eq(SENSOR_ID), eq(false), localTimestamp.capture())
+        verify(networkInteractor).updateSensorSetting(
+            eq(SENSOR_ID),
+            eq(SensorSettings_defaultDisplayOrder),
+            eq("false"),
+            networkTimestamp.capture(),
+        )
+        assertEquals(localTimestamp.lastValue, networkTimestamp.lastValue)
     }
 
     @Test
     fun `network description change is persisted and returns the network operation flow`() {
         val status = emptyFlow<OperationStatus>()
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns SensorSettings(
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(SensorSettings(
             id = SENSOR_ID,
             networkSensor = true,
-        )
-        every {
-            networkInteractor.updateSensorSettingWithStatus(SENSOR_ID, SensorSettings_description, "Kitchen", any())
-        } returns status
+        ))
+        whenever(networkInteractor.updateSensorSettingWithStatus(eq(SENSOR_ID), eq(SensorSettings_description), eq("Kitchen"), any()))
+            .thenReturn(status)
 
         val result = interactor.updateDescriptionWithStatus(SENSOR_ID, "Kitchen")
 
         assertSame(status, result)
-        verify { sensorSettingsRepository.newDescription(SENSOR_ID, "Kitchen", any()) }
+        verify(sensorSettingsRepository).newDescription(eq(SENSOR_ID), eq("Kitchen"), any())
     }
 
     @Test
     fun `local description change is persisted without a network operation`() {
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns SensorSettings(id = SENSOR_ID)
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(SensorSettings(id = SENSOR_ID))
 
         val result = interactor.updateDescriptionWithStatus(SENSOR_ID, null)
 
         assertNull(result)
-        verify { sensorSettingsRepository.newDescription(SENSOR_ID, null, any()) }
-        verify(exactly = 0) { networkInteractor.updateSensorSettingWithStatus(any(), any(), any(), any()) }
+        verify(sensorSettingsRepository).newDescription(eq(SENSOR_ID), eq(null), any())
+        verify(networkInteractor, never()).updateSensorSettingWithStatus(anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull())
     }
 
     @Test
     fun `setting a network background deletes the previous file and uploads the new one`() {
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns SensorSettings(
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(SensorSettings(
             id = SENSOR_ID,
             userBackground = OLD_IMAGE,
             networkSensor = true,
-        )
+        ))
 
         interactor.setBackgroundImage(SENSOR_ID, NEW_IMAGE, uploadNow = true)
 
-        verify(exactly = 1) { imageInteractor.deleteFile(OLD_IMAGE) }
-        verify(exactly = 1) {
-            sensorSettingsRepository.updateSensorBackground(SENSOR_ID, NEW_IMAGE, 0, null, any(), null)
-        }
-        verify(exactly = 1) { networkInteractor.uploadImage(SENSOR_ID, NEW_IMAGE, true) }
+        verify(imageInteractor, times(1)).deleteFile(OLD_IMAGE)
+        verify(sensorSettingsRepository, times(1)).updateSensorBackground(eq(SENSOR_ID), eq(NEW_IMAGE), eq(0), eq(null), any(), eq(null))
+        verify(networkInteractor, times(1)).uploadImage(SENSOR_ID, NEW_IMAGE, true)
     }
 
     companion object {

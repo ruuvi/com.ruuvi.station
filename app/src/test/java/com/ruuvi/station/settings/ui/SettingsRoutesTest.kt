@@ -2,11 +2,11 @@ package com.ruuvi.station.settings.ui
 
 import android.content.Context
 import com.ruuvi.station.R
-import io.mockk.every
-import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 
 class SettingsRoutesTest {
 
@@ -14,20 +14,20 @@ class SettingsRoutesTest {
 
     @Before
     fun setUp() {
-        mockContext = mockk()
-        every { mockContext.getString(R.string.settings_appearance) } returns "Appearance"
-        every { mockContext.getString(R.string.menu_app_settings) } returns "App settings"
-        every { mockContext.getString(R.string.settings_global_units) } returns "Units"
-        every { mockContext.getString(R.string.settings_resolution) } returns "Resolution"
-        every { mockContext.getString(R.string.settings_temperature) } returns "Temperature unit"
-        every { mockContext.getString(R.string.settings_humidity) } returns "Humidity unit"
-        every { mockContext.getString(R.string.settings_pressure) } returns "Pressure unit"
-        every { mockContext.getString(R.string.settings_background_scan) } returns "Background scan"
-        every { mockContext.getString(R.string.settings_chart) } returns "Chart settings"
-        every { mockContext.getString(R.string.ruuvi_cloud) } returns "Ruuvi Cloud"
-        every { mockContext.getString(R.string.settings_data_forwarding) } returns "Data forwarding"
-        every { mockContext.getString(R.string.settings_alert_notifications) } returns "Alert notifications"
-        every { mockContext.getString(R.string.settings_developer) } returns "Developer settings"
+        mockContext = mock()
+        whenever(mockContext.getString(R.string.settings_appearance)).thenReturn("Appearance")
+        whenever(mockContext.getString(R.string.menu_app_settings)).thenReturn("App settings")
+        whenever(mockContext.getString(R.string.settings_global_units)).thenReturn("Units")
+        whenever(mockContext.getString(R.string.settings_resolution)).thenReturn("Resolution")
+        whenever(mockContext.getString(R.string.settings_temperature)).thenReturn("Temperature unit")
+        whenever(mockContext.getString(R.string.settings_humidity)).thenReturn("Humidity unit")
+        whenever(mockContext.getString(R.string.settings_pressure)).thenReturn("Pressure unit")
+        whenever(mockContext.getString(R.string.settings_background_scan)).thenReturn("Background scan")
+        whenever(mockContext.getString(R.string.settings_chart)).thenReturn("Chart settings")
+        whenever(mockContext.getString(R.string.ruuvi_cloud)).thenReturn("Ruuvi Cloud")
+        whenever(mockContext.getString(R.string.settings_data_forwarding)).thenReturn("Data forwarding")
+        whenever(mockContext.getString(R.string.settings_alert_notifications)).thenReturn("Alert notifications")
+        whenever(mockContext.getString(R.string.settings_developer)).thenReturn("Developer settings")
     }
 
     @Test
