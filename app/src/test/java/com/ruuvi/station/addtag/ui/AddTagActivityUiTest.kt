@@ -21,6 +21,7 @@ import com.ruuvi.station.database.tables.RuuviTagEntity
 import com.ruuvi.station.tagdetails.ui.SensorCardActivity
 import com.ruuvi.station.util.BackgroundScanModes
 import com.ruuvi.station.util.ui.BottomFadingEdgeListView
+import com.ruuvi.station.util.ui.RuuviToast
 import com.ruuvi.station.util.ui.UiTestApplication
 import io.mockk.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +44,8 @@ class AddTagActivityUiTest {
     private var oldMode = AppCompatDelegate.MODE_NIGHT_UNSPECIFIED
 
     @Before fun setUp() {
+        // A toast left on screen by an earlier test would make this test's toasts wait.
+        RuuviToast.cancel()
         oldMode = AppCompatDelegate.getDefaultNightMode()
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
         mockkConstructor(PermissionsInteractor::class)
@@ -57,6 +60,7 @@ class AddTagActivityUiTest {
     }
 
     @After fun tearDown() {
+        RuuviToast.cancel()
         unmockkConstructor(PermissionsInteractor::class)
         AppCompatDelegate.setDefaultNightMode(oldMode)
     }

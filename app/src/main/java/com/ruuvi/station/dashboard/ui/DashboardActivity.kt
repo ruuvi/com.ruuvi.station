@@ -155,6 +155,7 @@ class DashboardActivity : NfcActivity(), DIAware {
                 val staleToastMessage = stringResource(R.string.sensor_measurements_outdated)
                 val scope = rememberCoroutineScope()
                 HideToastWhenScreenStopsEffect(staleToastMessage)
+                ManualTimeToastEffect()
                 val userEmail by dashboardViewModel.userEmail.observeAsState()
                 val signedIn = !userEmail.isNullOrEmpty()
                 val marketingConsent by dashboardViewModel.marketingConsent.observeAsState(false)

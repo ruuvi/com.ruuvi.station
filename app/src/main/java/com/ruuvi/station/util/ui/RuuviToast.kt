@@ -33,11 +33,22 @@ import com.ruuvi.station.R
 import com.ruuvi.station.app.ui.theme.ToastBackground
 import com.ruuvi.station.app.ui.theme.Titan
 
-enum class ToastDuration(internal val toastLength: Int, internal val visibleMillis: Long) {
-    // Matches the system's Toast.LENGTH_SHORT / LENGTH_LONG display times.
-    Short(Toast.LENGTH_SHORT, 2_000L),
-    Long(Toast.LENGTH_LONG, 3_500L),
+/**
+ * [visibleMillis] controls the in-app overlay. The system fallback uses [toastLength],
+ * with [systemVisibleMillis] as its expected display time.
+ */
+enum class ToastDuration(
+    internal val toastLength: Int,
+    internal val systemVisibleMillis: Long,
+    internal val visibleMillis: Long = systemVisibleMillis,
+) {
+    Short(Toast.LENGTH_SHORT, SYSTEM_SHORT_MILLIS),
+    Long(Toast.LENGTH_LONG, SYSTEM_LONG_MILLIS),
+    ExtraLong(Toast.LENGTH_LONG, SYSTEM_LONG_MILLIS, visibleMillis = 5_000L),
 }
+
+private const val SYSTEM_SHORT_MILLIS = 2_000L
+private const val SYSTEM_LONG_MILLIS = 3_500L
 
 // Layout of Android's default toast (frameworks text_toast.xml): a rounded pill sized to its
 // text, with a small app icon. Only the background, font and position are the app's own.
@@ -50,11 +61,18 @@ private const val ICON_TEXT_SPACING_DP = 10
 private const val HORIZONTAL_PADDING_DP = 16
 private const val VERTICAL_PADDING_DP = 8
 private const val TEXT_SIZE_SP = 14f
+// Enough for a few distinct messages; beyond that, older news would arrive too late to matter.
+private const val MAX_QUEUED = 5
 
 /**
  * Android's default toast with the app's background (light mint) and font (Mulish SemiBold,
- * Titan), shown at the bottom of the screen. It replaces the old snackbars. Showing a toast
- * replaces the one currently visible instead of queueing behind it.
+ * Titan), shown at the bottom of the screen. It replaces the old snackbars.
+ *
+ * A toast requested while a different one is visible waits in a queue and is shown when the
+ * visible one hides or is cancelled, so one message does not cut off another. Showing the
+ * message that is already visible again restarts it instead. A step in a sequence that
+ * supersedes the previous step (e.g. a save result) passes `replaceCurrent` to replace the
+ * visible toast at once.
  *
  * While one of the app's screens is visible, the toast is drawn inside that screen's window
  * rather than as a system toast window. Its position is then the app's own: just above the
@@ -78,9 +96,18 @@ private const val TEXT_SIZE_SP = 14f
 object RuuviToast {
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private var current: Toast? = null
-    private var currentOverlay: View? = null
+    // The activity's decor view owns the overlay while it is attached.
+    private var currentOverlay: WeakReference<View>? = null
     private var overlayHost: WeakReference<Activity>? = null
-    private val overlayTimeout = Runnable { removeOverlay() }
+    private val overlayTimeout = Runnable {
+        removeOverlay()
+        showNext()
+    }
+    // A system toast gives no callback when it hides, so the queue moves on at its hide time.
+    private val systemToastTimeout = Runnable {
+        current = null
+        showNext()
+    }
     private var currentText: CharSequence? = null
     private var currentFollowsUser = true
     private var currentMessage: String? = null
@@ -97,6 +124,17 @@ object RuuviToast {
         val followToNextScreen: Boolean,
     )
 
+    /** A toast waiting for the visible one; [host] is the screen that asked for it, if any. */
+    private class QueuedToast(
+        val message: CharSequence,
+        val duration: ToastDuration,
+        val followToNextScreen: Boolean,
+        val appContext: Context,
+        val host: WeakReference<Activity>?,
+    )
+
+    private val queue = ArrayDeque<QueuedToast>()
+
     internal var clock: () -> Long = SystemClock::uptimeMillis
 
     /** The last toast shown and how many have been shown, whichever way they were drawn (tests). */
@@ -110,7 +148,7 @@ object RuuviToast {
         shownCount = 0
     }
 
-    /** Android's accessibility-adjusted display time for a toast that would last [millis]. */
+    /** Adjusts the requested display time using Android's accessibility settings. */
     internal var recommendedTimeout: (Context, Long) -> Long = { context, millis ->
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             context.getSystemService(AccessibilityManager::class.java)
@@ -130,15 +168,15 @@ object RuuviToast {
             resumedActivity = WeakReference(activity)
             pending?.let { toast ->
                 pending = null
-                show(activity, toast.message, toast.duration, toast.followToNextScreen)
+                show(activity, toast.message, toast.duration, toast.followToNextScreen, replaceCurrent = true)
                 return
             }
             // A toast drawn in the previous screen follows the user to this one.
             val text = currentText
             val remaining = hiddenAt - clock()
-            if (currentOverlay != null && currentFollowsUser && overlayHost?.get() !== activity &&
-                text != null && remaining > 0
-            ) {
+            val shouldMoveOverlay =
+                currentOverlay != null && currentFollowsUser && overlayHost?.get() !== activity
+            if (shouldMoveOverlay && text != null && remaining > 0) {
                 removeOverlay()
                 showInActivity(activity, text, remaining)
             }
@@ -176,27 +214,36 @@ object RuuviToast {
         startedActivities = 0
         resumedActivity = null
         pending = null
+        queue.clear()
     }
 
     private fun inBackground(appContext: Context): Boolean =
         trackedApplication != null && trackedApplication === appContext && startedActivities == 0
 
     /**
-     * Shows [message], replacing any visible toast. With [followToNextScreen] false the toast
-     * stays with the screen it was shown on instead of moving when another screen opens; use it
-     * for messages about that screen only, such as a stale-measurements warning.
+     * Shows [message]. If a different toast is visible, [message] waits in the queue until that
+     * one hides, unless [replaceCurrent] is true, which replaces the visible toast at once. With
+     * [followToNextScreen] false the toast stays with the screen it was shown on instead of
+     * moving when another screen opens; use it for messages about that screen only, such as a
+     * stale-measurements warning. Such a message is dropped from the queue if its screen is no
+     * longer on screen when its turn comes.
      */
     fun show(
         context: Context,
         message: CharSequence,
         duration: ToastDuration = ToastDuration.Short,
         followToNextScreen: Boolean = true,
+        replaceCurrent: Boolean = false,
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler.post { show(context, message, duration, followToNextScreen) }
+            mainHandler.post { show(context, message, duration, followToNextScreen, replaceCurrent) }
             return
         }
         val appContext = context.applicationContext ?: context
+        if (!replaceCurrent && isShowing() && message.toString() != currentMessage) {
+            enqueue(appContext, context.findActivity(), message, duration, followToNextScreen)
+            return
+        }
         hideCurrent()
         if (inBackground(appContext)) {
             // Shown when an activity resumes; only the latest message is kept, as on screen.
@@ -227,11 +274,14 @@ object RuuviToast {
             hiddenAt = 0L
             return
         }
-        val visibleMillis = recommendedTimeout(appContext, duration.visibleMillis)
+        // A system toast cannot outlast its LENGTH_SHORT / LENGTH_LONG time, so isShowing() and
+        // the queue follow that time on the fallback rather than the in-app one.
+        val baseMillis = if (activity != null) duration.visibleMillis else duration.systemVisibleMillis
+        val visibleMillis = recommendedTimeout(appContext, baseMillis)
         if (activity != null) {
             showInActivity(activity, message, visibleMillis)
         } else {
-            showSystemToast(appContext, message, duration)
+            showSystemToast(appContext, message, duration, visibleMillis)
         }
         currentText = message
         currentMessage = message.toString()
@@ -241,7 +291,43 @@ object RuuviToast {
         shownCount++
     }
 
-    private fun showSystemToast(appContext: Context, message: CharSequence, duration: ToastDuration) {
+    private fun enqueue(
+        appContext: Context,
+        host: Activity?,
+        message: CharSequence,
+        duration: ToastDuration,
+        followToNextScreen: Boolean,
+    ) {
+        val text = message.toString()
+        if (queue.any { it.message.toString() == text } || queue.size >= MAX_QUEUED) return
+        queue.addLast(QueuedToast(message, duration, followToNextScreen, appContext, host?.let(::WeakReference)))
+    }
+
+    /** Shows the next queued toast once nothing is on screen. */
+    private fun showNext() {
+        if (isShowing()) return
+        while (queue.isNotEmpty()) {
+            val next = queue.removeFirst()
+            val host = next.host?.get()
+            // A message about one screen only is dropped once the user has left that screen.
+            if (!next.followToNextScreen && next.host != null && host?.isOnScreen() != true) continue
+            show(
+                host?.takeIf { it.isUsable() } ?: next.appContext,
+                next.message,
+                next.duration,
+                next.followToNextScreen,
+                replaceCurrent = true,
+            )
+            return
+        }
+    }
+
+    private fun showSystemToast(
+        appContext: Context,
+        message: CharSequence,
+        duration: ToastDuration,
+        visibleMillis: Long,
+    ) {
         current = Toast(appContext).apply {
             @Suppress("DEPRECATION") // Custom toast views still show while the app is foreground.
             view = createView(appContext, message)
@@ -252,6 +338,7 @@ object RuuviToast {
             this.duration = duration.toastLength
             show()
         }
+        mainHandler.postDelayed(systemToastTimeout, visibleMillis)
     }
 
     private fun showInActivity(activity: Activity, message: CharSequence, visibleMillis: Long) {
@@ -284,12 +371,13 @@ object RuuviToast {
             insets
         }
         decor.addView(overlay, params)
-        currentOverlay = overlay
+        currentOverlay = WeakReference(overlay)
         overlayHost = WeakReference(activity)
         mainHandler.postDelayed(overlayTimeout, visibleMillis)
     }
 
     private fun hideCurrent() {
+        mainHandler.removeCallbacks(systemToastTimeout)
         current?.cancel()
         current = null
         removeOverlay()
@@ -297,24 +385,34 @@ object RuuviToast {
 
     private fun removeOverlay() {
         mainHandler.removeCallbacks(overlayTimeout)
-        currentOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        currentOverlay?.get()?.let { (it.parent as? ViewGroup)?.removeView(it) }
         currentOverlay = null
         overlayHost = null
     }
 
     /** Whether a toast (or the toast with [message], if given) is still on screen. */
     fun isShowing(message: CharSequence? = null): Boolean =
-        (current != null || currentOverlay != null) && clock() < hiddenAt &&
+        (current != null || currentOverlay?.get() != null) && clock() < hiddenAt &&
             (message == null || message.toString() == currentMessage)
 
-    /** Hides the visible toast; with [message], only if that is the toast being shown. */
+    /**
+     * Hides the visible toast and drops the queue. With [message], only that message is dropped
+     * from the queue, and the visible toast is hidden only if it shows [message]; the next queued
+     * toast is then shown.
+     */
     fun cancel(message: CharSequence? = null) {
         if (message == null || message.toString() == pending?.message?.toString()) pending = null
+        if (message == null) {
+            queue.clear()
+        } else {
+            queue.removeAll { it.message.toString() == message.toString() }
+        }
         if (message != null && message.toString() != currentMessage) return
         hideCurrent()
         currentText = null
         currentMessage = null
         hiddenAt = 0L
+        if (message != null) showNext()
     }
 
     private fun createView(context: Context, message: CharSequence): View {
@@ -391,8 +489,14 @@ private fun Context.findActivity(): Activity? =
         .filterIsInstance<Activity>()
         .firstOrNull { it.isUsable() }
 
-fun Context.showToast(message: CharSequence, duration: ToastDuration = ToastDuration.Short) =
-    RuuviToast.show(this, message, duration)
+fun Context.showToast(
+    message: CharSequence,
+    duration: ToastDuration = ToastDuration.Short,
+    replaceCurrent: Boolean = false,
+) = RuuviToast.show(this, message, duration, replaceCurrent = replaceCurrent)
 
-fun Context.showToast(@StringRes messageRes: Int, duration: ToastDuration = ToastDuration.Short) =
-    RuuviToast.show(this, getText(messageRes), duration)
+fun Context.showToast(
+    @StringRes messageRes: Int,
+    duration: ToastDuration = ToastDuration.Short,
+    replaceCurrent: Boolean = false,
+) = RuuviToast.show(this, getText(messageRes), duration, replaceCurrent = replaceCurrent)

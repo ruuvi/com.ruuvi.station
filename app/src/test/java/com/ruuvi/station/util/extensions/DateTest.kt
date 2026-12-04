@@ -48,6 +48,24 @@ class DateTest {
     }
 
     @Test
+    fun `describes future timestamps using localized date and time`() {
+        val context = contextWithLocale(englishFinnishLocale())
+        val future = Date(System.currentTimeMillis() + 3_723 * 1_000)
+
+        mockkStatic(DateFormat::class)
+        every { DateFormat.getTimeFormat(context) } returns SimpleDateFormat("HH:mm")
+
+        try {
+            val expected = "${SimpleDateFormat("d.M.yyyy").format(future)} " +
+                    SimpleDateFormat("HH:mm").format(future)
+            assertEquals(expected, future.describingTimeSince(context))
+        } finally {
+            unmockkStatic(DateFormat::class)
+            unmockkStatic(ConfigurationCompat::class)
+        }
+    }
+
+    @Test
     fun `describes old timestamps using localized date and time`() {
         val context = contextWithLocale(englishFinnishLocale())
         val date = Date(System.currentTimeMillis() - hours24 - 1_000)
