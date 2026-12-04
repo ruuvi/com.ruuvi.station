@@ -21,6 +21,8 @@ class HistoryQATest {
         val policies = mutableListOf<HistoryRefresh>()
         try {
             controller.start(sensor, "rolling", full) { range, policy -> flow {
+                if (policy.renderPoints > 400) return@flow // Drawing cache, not a foreground request.
+
                 policies += policy
                 emit(HistoryProgress(HistoryPlot(range, coverage = listOf(range), complete = true), 1f, 0, 0))
             } }
@@ -42,7 +44,9 @@ class HistoryQATest {
         val controller = HistoryController(this, clock = { now })
         var calls = 0
         try {
-            controller.start(sensor, "fixed", full, rolling = false) { range, _ -> flow {
+            controller.start(sensor, "fixed", full, rolling = false) { range, drawingPolicy -> flow {
+                if (drawingPolicy.renderPoints > 400) return@flow // Drawing cache, not a foreground request.
+
                 calls++
                 emit(HistoryProgress(HistoryPlot(range, coverage = listOf(range), complete = true), 1f, 0, 0))
             } }
@@ -141,11 +145,15 @@ class HistoryQATest {
     @Test fun `switching sensor does not inherit errors or another sensor retry delay`() = runTest {
         val controller = HistoryController(this, clock = { testScheduler.currentTime + 2000_000L })
         try {
-            controller.start(sensor, "a", window) { _, _ -> flow { throw HistoryFailure.Http(503) } }
+            controller.start(sensor, "a", window) { _, drawingPolicy -> flow {
+                if (drawingPolicy.renderPoints > 400) return@flow // Drawing cache, not a foreground request.
+ throw HistoryFailure.Http(503) } }
             runCurrent()
             assertTrue(controller.state.value.failureFor(sensor))
             assertFalse(controller.state.value.failureFor("other"))
-            controller.start("other", "b", window) { _, _ -> flow {
+            controller.start("other", "b", window) { _, drawingPolicy -> flow {
+                if (drawingPolicy.renderPoints > 400) return@flow // Drawing cache, not a foreground request.
+
                 emit(HistoryProgress(HistoryPlot(window, complete = true), 1f, 0, 0))
             } }
             runCurrent()
@@ -158,7 +166,9 @@ class HistoryQATest {
         val controller = HistoryController(this, clock = { 2000_000L })
         var failDetail = true; var calls = 0
         try {
-            controller.start(sensor, "a", window) { range, _ -> flow {
+            controller.start(sensor, "a", window) { range, drawingPolicy -> flow {
+                if (drawingPolicy.renderPoints > 400) return@flow // Drawing cache, not a foreground request.
+
                 calls++
                 if (range != window && failDetail) throw HistoryFailure.Invalid()
                 emit(HistoryProgress(HistoryPlot(range, complete = true), 1f, 0, 0))

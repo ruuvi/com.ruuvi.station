@@ -16,7 +16,9 @@ class HistoryInteractionTest {
     @Test fun `unchanged overview gestures keep the request and progress alive`() = runTest {
         val controller = HistoryController(this, clock = { 20000_000L })
         var starts = 0; var cancellations = 0
-        controller.start("test", "one", window) { range, _ -> flow {
+        controller.start("test", "one", window) { range, drawingPolicy -> flow {
+                if (drawingPolicy.renderPoints > 400) return@flow // Drawing cache, not a foreground request.
+
             starts++
             try { emit(progress(range)); delay(1000); emit(progress(range, true)) }
             catch (e: CancellationException) { cancellations++; throw e }
@@ -35,7 +37,9 @@ class HistoryInteractionTest {
     @Test fun `scrolling during detail loading neither restarts nor redraws the plot`() = runTest {
         val controller = HistoryController(this, clock = { 20000_000L })
         var starts = 0
-        controller.start("test", "one", window) { range, _ -> flow {
+        controller.start("test", "one", window) { range, drawingPolicy -> flow {
+                if (drawingPolicy.renderPoints > 400) return@flow // Drawing cache, not a foreground request.
+
             starts++
             if (range == window) emit(progress(range, true)) else {
                 emit(progress(range)); delay(1000); emit(progress(range, true))
@@ -59,7 +63,9 @@ class HistoryInteractionTest {
     @Test fun `real horizontal range change still cancels the superseded producer`() = runTest {
         val controller = HistoryController(this, clock = { 20000_000L })
         var cancellations = 0
-        controller.start("test", "one", window) { range, _ -> flow {
+        controller.start("test", "one", window) { range, drawingPolicy -> flow {
+                if (drawingPolicy.renderPoints > 400) return@flow // Drawing cache, not a foreground request.
+
             if (range == window) emit(progress(range, true)) else {
                 try { delay(1000); emit(progress(range, true)) }
                 catch (e: CancellationException) { cancellations++; throw e }
@@ -130,7 +136,9 @@ class HistoryInteractionTest {
         var starts = 0
         var cancellations = 0
         val controller = HistoryController(this, clock = { 20000_000L })
-        controller.start("test", "one", window) { range, _ -> flow {
+        controller.start("test", "one", window) { range, drawingPolicy -> flow {
+                if (drawingPolicy.renderPoints > 400) return@flow // Drawing cache, not a foreground request.
+
             starts++
             emit(progress(range, complete = range == window))
             if (range != window) try { awaitCancellation() } finally { cancellations++ }
@@ -152,7 +160,9 @@ class HistoryInteractionTest {
     @Test fun `background failure retains data without reopening an error dialog`() = runTest {
         val controller = HistoryController(this, clock = { 20000_000L })
         var fail = false
-        controller.start("test", "one", window) { range, _ -> flow {
+        controller.start("test", "one", window) { range, drawingPolicy -> flow {
+                if (drawingPolicy.renderPoints > 400) return@flow // Drawing cache, not a foreground request.
+
             if (fail) throw HistoryFailure.Http(500)
             emit(progress(range, true))
         } }

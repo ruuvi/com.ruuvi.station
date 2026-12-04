@@ -381,3 +381,61 @@ The normal `withoutFileLogsDebug` APK built successfully and `git diff --check` 
 No account payloads, real cloud requests, backend changes, commits or pushes were used
 for this validation. The initially attempted tablet emulator had System UI/package
 installation stalls; the phone emulator supplied the successful gesture results.
+
+## Buffered pan and zoom (December 2026)
+
+Timestamp spacing stays fixed during a pan at the same scale. Android now generates
+its ticks in local calendar time, including fractional-hour time zones, instead of
+shifting a short UTC grid outside the visible range. Both apps size labels against
+a stable set of time/date strings and retain at least one label at minute zoom.
+
+The exact visible detail remains separate from drawing context. After visible
+history finishes, the app prepares and, where needed, downloads one neighboring
+viewport on each side, capped at one day per side and clamped to the selected
+history window. At most two context drawings are retained, each limited to 1,200
+actual readings per metric. Overview and visible detail retain their 400-point
+budgets. These are extrema-preserving drawing samples, not averaged measurements.
+Statistics and exports continue to use eligible raw readings for their own range.
+
+During a gesture, only cached neighboring pages are prepared (80 ms coalescing).
+Network look-ahead is cancelled immediately when interaction resumes or the
+selection changes. Visible requests take priority after the existing 200 ms
+settling delay; speculative requests never show an extra Downloading cycle.
+A transient prefetch failure is silent and does not mark missing history as loaded;
+loss of authorization still clears displayed history. Clear, navigation and
+backgrounding cancel this work too. Stored coverage prevents redundant downloads.
+
+Finer prepared data replaces coarser drawing data only where its coverage is
+known. Real gaps remain gaps, and the shipped line/fill/dot/alert style is retained.
+A context update preserves the current X transform and active gesture's Y scale.
+Returning to the full timeline uses the retained overview. History outside the
+prepared neighbor range can still need file preparation or a network request;
+this does not promise instant data after an arbitrary jump into uncached history.
+
+Viewport/progress-only changes reuse chart entries and the previous sensor/alert
+metadata. They update interaction/statistics state without rebuilding the drawing
+or rereading metadata on every pan frame. A changed overview, detail, neighbor
+context, sensor or overview/zoom mode invalidates that drawing projection.
+
+Validation for this change: the normal app unit suite passed 909 tests with one
+opt-in live test skipped. The graph/history subset includes local-only preparation,
+bounded neighboring prefetch, exact statistics, stable timezone labels and reuse
+of drawing entries through 200 viewport/progress changes. The regular debug APK
+and isolated instrumentation APKs build successfully. No backend code or chart
+fork dependency was changed.
+
+The existing Android 15 emulator passed all three real-gesture instrumentation
+tests: vertical scrolling while horizontally zoomed/loading, ten-day minute zoom,
+and 1,096-day minute zoom. Both history journeys verify fill on either side of
+readings, three pans, repeated full zoom-out, and zero additional cloud pages or
+false progress cycles after the selected history was cached. Fine pinch increments
+are required near the bundled fork's cap because it rejects an oversized pinch
+step rather than clamping it. The test also checks the exact matrix limit.
+
+The host graphics path froze two existing emulators during verification. The
+completed run used the same Android 15 AVD headlessly with SwiftShader and Vulkan
+disabled; no device was created or wiped. Software-rendered frame timings were
+87.9/208.6 ms median/p95 for ten days and 64.0/161.5 ms for three years. These are
+functional emulation results, not a physical-device smoothness or 60 fps claim.
+A GPU-backed phone profile is still needed for that claim. No live backend latency
+comparison or private sensor measurement was used in these tests.

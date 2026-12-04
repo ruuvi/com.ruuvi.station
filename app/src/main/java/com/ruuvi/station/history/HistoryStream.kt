@@ -23,16 +23,16 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
     fun snapshots(sensor: String, window: HistoryWindow, metrics: List<String>, scope: String, decoderKey: String,
                   refresh: HistoryRefresh?, local: HistoryLocalLoad, decode: HistoryDecode, previewKey: String?,
                   initialLocal: (suspend () -> HistoryPlot?)? = null): Flow<HistoryProgress> = flow {
-        val savedPreview = previewKey?.let { cache.previews.read(scope, sensor, it, window) }
+        val savedPreview = previewKey?.takeUnless { refresh?.cacheOnly == true || (refresh?.renderPoints ?: 400) > 400 }?.let { cache.previews.read(scope, sensor, it, window) }
         savedPreview?.let { emit(HistoryProgress(it, 0f, 0, 0, preview = true)) }
         val now = clock(); val split = now / 1000 - 86400
         val candidates = cache.candidates(scope, sensor, now)
         val localPreview = if (savedPreview == null && candidates.none { it.window.intersect(window) != null })
             HistoryDiagnostics.measure("local_preview") { initialLocal?.invoke() } else null
         localPreview?.let { emit(HistoryProgress(it, 0f, 0, 0)) }
-        val run = Run(sensor, window, metrics, split, local, decode)
+        val run = Run(sensor, window, metrics, split, local, decode, refresh?.renderPoints ?: 400)
         val revalidate = refresh != null && refresh.networkSince == null && refresh.since != Long.MAX_VALUE
-        val preview = if (revalidate) Run(sensor, window, metrics, split, local, decode) else run
+        val preview = if (revalidate) Run(sensor, window, metrics, split, local, decode, refresh?.renderPoints ?: 400) else run
         var staleRecent = false
         var lastPublish = 0L
         suspend fun publish(state: Run, force: Boolean = false, complete: Boolean = false) {
@@ -64,7 +64,7 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
         publish(preview, force = true)
         val loader = HistoryPageLoader(load)
         val stored = run.combinedCoverage()
-        val requests = HistoryMode.entries.flatMap { mode ->
+        val requests = (if (refresh?.cacheOnly == true) emptyList() else HistoryMode.entries).flatMap { mode ->
             val lane = run.lane(mode)
             val lower = lane?.let { max(it.since, refresh?.networkSince ?: it.since) }
             if (lane == null || lower == null || lower > lane.until) emptyList()
@@ -81,14 +81,14 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
                 if (!(staleRecent && refresh != null && checked.since >= refresh.since)) publish(run, force = run.networkPages == 1)
             }
         }
-        if (previewKey != null) cache.previews.save(scope, sensor, previewKey, run.progress(true).plot)
+        if (previewKey != null && refresh?.cacheOnly != true && (refresh?.renderPoints ?: 400) == 400) cache.previews.save(scope, sensor, previewKey, run.progress(true).plot)
         publish(run, force = true, complete = true)
     }.flowOn(Dispatchers.IO).buffer(Channel.CONFLATED)
 
     private class Run(val sensor: String, val window: HistoryWindow, metrics: List<String>, val split: Long,
-                      val local: HistoryLocalLoad, val decode: HistoryDecode) {
+                      val local: HistoryLocalLoad, val decode: HistoryDecode, renderPoints: Int) {
         val coverage = HistoryMode.entries.associateWith { HistoryRanges() }
-        private val summary = HistorySampler(window, metrics)
+        private val summary = HistorySampler(window, metrics, renderPoints)
         var cachedPages = 0; var networkPages = 0
         var downloading = false
         var networkTotal = 0L; var networkCovered = 0L

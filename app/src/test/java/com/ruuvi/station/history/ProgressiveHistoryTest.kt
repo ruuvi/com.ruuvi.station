@@ -144,7 +144,9 @@ class ProgressiveHistoryTest {
     @Test fun `completed overview survives zoom and clamped zoom out without another request`() = runTest {
         val windows = mutableListOf<HistoryWindow>(); val all = HistoryWindow(100, 10000)
         val controller = HistoryController(this) { now * 1000 }
-        controller.start(sensor, "selection", all) { window, _ -> flow { windows += window; emit(HistoryProgress(HistoryPlot(window, complete = true), 1f, 0, 0)) } }
+        controller.start(sensor, "selection", all) { window, drawingPolicy -> flow {
+                if (drawingPolicy.renderPoints > 400) return@flow // Drawing cache, not a foreground request.
+ windows += window; emit(HistoryProgress(HistoryPlot(window, complete = true), 1f, 0, 0)) } }
         runCurrent(); assertEquals(listOf(all), windows)
         controller.interaction(true); controller.move(300.0, 600.0); runCurrent(); assertEquals(1, windows.size)
         controller.interaction(false); advanceTimeBy(199); runCurrent(); assertEquals(1, windows.size)

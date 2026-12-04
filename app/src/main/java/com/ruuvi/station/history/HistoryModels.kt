@@ -50,7 +50,7 @@ data class HistoryPlot(
 )
 data class HistoryProgress(val plot: HistoryPlot, val fraction: Float, val networkPages: Int, val cachedPages: Int, val downloading: Boolean = false, val preview: Boolean = false)
 data class HistoryRefresh(val since: Long, val startedMillis: Long,
-                          val networkSince: Long? = null) {
+                          val networkSince: Long? = null, val cacheOnly: Boolean = false, val renderPoints: Int = 400) {
     companion object {
         fun opening(nowMillis: Long) = HistoryRefresh(Long.MAX_VALUE, nowMillis)
         fun live(nowMillis: Long) = HistoryRefresh.opening(nowMillis)

@@ -37,6 +37,7 @@ import com.ruuvi.station.vico.model.Segment
 import com.ruuvi.station.vico.model.SegmentType
 import com.ruuvi.station.history.*
 import com.ruuvi.station.graph.HistoryChartData
+import com.ruuvi.station.graph.HistoryChartProjection
 import com.ruuvi.station.export.HistoryRecordExporter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -161,14 +162,19 @@ class SensorCardViewModel(
     fun retryLongerHistory() { historySetupFailed.value = null; historyWake.trySend(Unit); historyController.refresh() }
     fun cancelHistoryExport() { historyExportJob?.cancel() }
 
-    private fun progressiveChartData(sensorId: String): Flow<MutableList<ChartContainer>> = historyState
-        .filter { it.sensor == sensorId && it.timeline != null }
-        .map { state ->
-        val sensor = tagDetailsInteractor.getTagById(sensorId) ?: return@map mutableListOf<ChartContainer>()
+    private fun progressiveChartData(sensorId: String): Flow<MutableList<ChartContainer>> = flow {
+        val projection = HistoryChartProjection()
+        emitAll(historyState.filter { it.sensor == sensorId && it.timeline != null }.map { state ->
+            projection.update(state) { buildProgressiveChartData(sensorId, state) }
+        })
+    }.flowOn(Dispatchers.IO)
+
+    private suspend fun buildProgressiveChartData(sensorId: String, state: HistoryController.State): MutableList<ChartContainer> {
+        val sensor = tagDetailsInteractor.getTagById(sensorId) ?: return mutableListOf()
         val timeline = state.timeline!!
         val origin = timeline.since * 1000
         val alarms = getActiveAlarms(sensorId)
-        sensor.displayOrder.filter { it !is MovementUnit }.map { unit ->
+        return sensor.displayOrder.filter { it !is MovementUnit }.map { unit ->
             val metric = unit.javaClass.name
             val groups = state.groups(metric).map { group -> group.map { point ->
                 Entry((point.timestamp * 1000 - origin).toFloat(), point.value.toFloat(), point)
@@ -220,7 +226,7 @@ class SensorCardViewModel(
                         }, origin,
                 timeline.until * 1000, model)
         }.toMutableList()
-    }.flowOn(Dispatchers.IO)
+    }
 
     val sensorsFlow: StateFlow<List<RuuviTag>> = flow {
         while (true) {

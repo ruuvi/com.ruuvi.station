@@ -348,11 +348,13 @@ fun ChartViewPrototype(
 
                 if (history != null && (renderedHistory == null ||
                         renderedHistory?.state?.overview !== history.state.overview ||
-                        renderedHistory?.state?.detail !== history.state.detail || renderedStyle != drawingStyle)) {
+                        renderedHistory?.state?.detail !== history.state.detail ||
+                        renderedHistory?.state?.contexts !== history.state.contexts ||
+                        renderedHistory?.state?.zoomed != history.state.zoomed || renderedStyle != drawingStyle)) {
                     val matrix = Matrix(view.viewPortHandler.matrixTouch)
                     val previous = renderedHistory
                     val oldY = view.axisLeft.axisMinimum to view.axisLeft.axisMaximum
-                    val preserveY = view.viewPortHandler.scaleY > 1.001f
+                    val preserveY = history.state.moving || view.viewPortHandler.scaleY > 1.001f
                     addDataToChart(context, chartData, view, "", graphDrawDots, limits, from, to, history)
                     val sameSelection = previous?.state?.timeline == history.state.timeline ||
                         (previous?.state?.zoomed == false && history.state.zoomed == false &&
@@ -581,7 +583,8 @@ private fun addDataToChart(
         chart.viewPortHandler.setMaximumScaleX(5000f)
     }
     chart.setXAxisRenderer(
-        if (history != null) HistoryXAxisRenderer(from, chart.viewPortHandler, chart.xAxis, chart.getTransformer(YAxis.AxisDependency.LEFT)) else CustomXAxisRenderer(
+        if (history != null) (chart.rendererXAxis as? HistoryXAxisRenderer)?.takeIf { it.origin == from }
+            ?: HistoryXAxisRenderer(from, chart.viewPortHandler, chart.xAxis, chart.getTransformer(YAxis.AxisDependency.LEFT)) else CustomXAxisRenderer(
             from,
             chart.viewPortHandler,
             chart.xAxis,
@@ -711,6 +714,13 @@ fun synchronizeChartGestures(charts: Set<LineChart>, historyModel: (LineChart) -
         }
     }
 
+    fun reportViewport(chart: LineChart) {
+        historyModel(chart)?.let { model ->
+            val origin = (model.state.timeline?.since ?: return@let) * 1000.0
+            model.onViewport(origin + chart.lowestVisibleX, origin + chart.highestVisibleX)
+        }
+    }
+
     charts.forEach { chart: LineChart ->
         chart.onChartGestureListener = object : OnChartGestureListener {
             override fun onChartGestureEnd(
@@ -742,12 +752,14 @@ fun synchronizeChartGestures(charts: Set<LineChart>, historyModel: (LineChart) -
 
             override fun onChartScale(me: MotionEvent?, scaleX: Float, scaleY: Float) {
                 synchronizeCharts(chart)
+                reportViewport(chart)
             }
 
             override fun onChartLongPressed(me: MotionEvent?) {}
             override fun onChartDoubleTapped(me: MotionEvent?) {}
             override fun onChartTranslate(me: MotionEvent?, dX: Float, dY: Float) {
                 synchronizeCharts(chart)
+                reportViewport(chart)
             }
         }
     }

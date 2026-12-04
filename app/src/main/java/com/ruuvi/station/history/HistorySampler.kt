@@ -4,7 +4,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** Port of iOS CloudHistorySampler: actual endpoints/extrema, raw statistics, true gap identity. */
-class HistorySampler(private val window: HistoryWindow, private val metrics: List<String>) {
+class HistorySampler(private val window: HistoryWindow, private val metrics: List<String>, private val maximumPoints: Int = MAX_POINTS) {
     private data class Point(val time: Long, val value: Double)
     private data class Piece(val first: Point, var last: Point = first, var min: Double = first.value,
                              var max: Double = first.value, var area: Double = 0.0, var count: Int = 1) {
@@ -13,7 +13,8 @@ class HistorySampler(private val window: HistoryWindow, private val metrics: Lis
             min = min(min, point.value); max = max(max, point.value); last = point; count++
         }
     }
-    private class Reduction {
+    private class Reduction(private val maximumPoints: Int) {
+        private val buckets = (maximumPoints - 2) / 2
         val low = mutableMapOf<Int, Point>()
         val high = mutableMapOf<Int, Point>()
         var small: MutableList<Point>? = mutableListOf()
@@ -27,15 +28,15 @@ class HistorySampler(private val window: HistoryWindow, private val metrics: Lis
                 if (index > 0) {
                     if (point.time - piece.last.time > 3600) {
                         gapEnds += point.time
-                        if (gapEdges.size < MAX_POINTS - 4) gapEdges += listOf(piece.last, point)
+                        if (gapEdges.size < maximumPoints - 4) gapEdges += listOf(piece.last, point)
                     }
                     piece.add(point)
                 }
-                val bin = min(BUCKETS - 1, ((point.time - window.since).toDouble() / window.seconds * BUCKETS).toInt())
+                val bin = min(buckets - 1, ((point.time - window.since).toDouble() / window.seconds * buckets).toInt())
                 val oldLow = low[bin]; val oldHigh = high[bin]
                 if (oldLow == null || point.value < oldLow.value || point.value == oldLow.value && point.time < oldLow.time) low[bin] = point
                 if (oldHigh == null || point.value > oldHigh.value || point.value == oldHigh.value && point.time > oldHigh.time) high[bin] = point
-                small?.let { if (it.size < MAX_POINTS) it += point else small = null }
+                small?.let { if (it.size < maximumPoints) it += point else small = null }
             }
             pieces += piece
         }
@@ -51,7 +52,7 @@ class HistorySampler(private val window: HistoryWindow, private val metrics: Lis
                     area += (piece.first.time - it.time).toDouble() * (it.value + piece.first.value) / 2
                     if (piece.first.time - it.time > 3600) {
                         ends += piece.first.time
-                        if (edges.size < MAX_POINTS - 4) edges += listOf(it, piece.first)
+                        if (edges.size < maximumPoints - 4) edges += listOf(it, piece.first)
                     }
                 }
                 area += piece.area; minimum = min(minimum, piece.min); maximum = max(maximum, piece.max)
@@ -65,9 +66,9 @@ class HistorySampler(private val window: HistoryWindow, private val metrics: Lis
                 val byValue = compareBy<Point> { it.value }.thenBy { it.time }
                 (listOf(first, last) + listOfNotNull(extrema.minWithOrNull(byValue), extrema.maxWithOrNull(byValue)))
                     .forEach { retained[it.time] = it }
-                if (ends.size * 2 < MAX_POINTS - 4) edges.forEach { retained[it.time] = it }
+                if (ends.size * 2 < maximumPoints - 4) edges.forEach { retained[it.time] = it }
                 val candidates = extrema.filter { !retained.containsKey(it.time) }.sortedBy { it.time }
-                val capacity = min(MAX_POINTS - retained.size, candidates.size)
+                val capacity = min(maximumPoints - retained.size, candidates.size)
                 repeat(capacity) { val point = candidates[it * candidates.size / capacity]; retained[point.time] = point }
             }
             ends.sort()
@@ -80,7 +81,7 @@ class HistorySampler(private val window: HistoryWindow, private val metrics: Lis
             return samples to HistoryStatistics(minimum, maximum, average)
         }
     }
-    private val reductions = metrics.associateWith { Reduction() }
+    private val reductions = metrics.associateWith { Reduction(maximumPoints.coerceIn(400, 1200)) }
     var readings = 0L; private set
     fun addPage(rows: List<HistoryValues>) {
         val ordered = rows.filter { it.timestamp in window }.sortedBy { it.timestamp }
@@ -95,5 +96,5 @@ class HistorySampler(private val window: HistoryWindow, private val metrics: Lis
         val finished = reductions.mapNotNull { (metric, reduction) -> reduction.finish()?.let { metric to it } }.toMap()
         return HistoryPlot(window, finished.mapValues { it.value.first }, finished.mapValues { it.value.second }, coverage, complete, readings)
     }
-    companion object { const val MAX_POINTS = 400; private const val BUCKETS = (MAX_POINTS - 2) / 2 }
+    companion object { const val MAX_POINTS = 400 }
 }
