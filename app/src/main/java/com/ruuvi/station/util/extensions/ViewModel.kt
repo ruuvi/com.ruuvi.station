@@ -46,7 +46,9 @@ fun ViewModel.processStatus(
                         uiEventFlow.emit(
                             UiEvent.ShowToast(
                                 UiText.StringResource(R.string.saving_success),
-                                ToastDuration.Short
+                                ToastDuration.Short,
+                                // A save result supersedes any earlier one, so it never waits.
+                                replaceCurrent = true,
                             )
                         )
                         onSuccess?.invoke()
@@ -62,7 +64,9 @@ fun ViewModel.processStatus(
                         uiEventFlow.emit(
                             UiEvent.ShowToast(
                                 UiText.StringResource(R.string.saving_fail),
-                                ToastDuration.Short
+                                ToastDuration.Short,
+                                // A save result supersedes any earlier one, so it never waits.
+                                replaceCurrent = true,
                             )
                         )
                         onFail?.invoke()

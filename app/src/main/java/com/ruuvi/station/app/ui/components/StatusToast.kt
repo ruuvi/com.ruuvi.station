@@ -89,7 +89,11 @@ fun ShowStatusToast(uiEvent: SharedFlow<UiEvent>) {
             when (uiEvent) {
                 is UiEvent.ShowToast -> {
                     Timber.d("ShowToast $uiEvent")
-                    context.showToast(uiEvent.message.asString(context), uiEvent.duration)
+                    context.showToast(
+                        uiEvent.message.asString(context),
+                        uiEvent.duration,
+                        replaceCurrent = uiEvent.replaceCurrent,
+                    )
                 }
                 is UiEvent.Progress -> {
                     progressMessage = uiEvent.message?.asString(context).takeIf { uiEvent.inProgress }

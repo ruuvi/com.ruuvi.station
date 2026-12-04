@@ -52,7 +52,7 @@ class ShareSensorViewModel (
 
     private val handler = CoroutineExceptionHandler { _, exception ->
         CoroutineScope(Dispatchers.Main).launch {
-            _uiEvent.emit(UiEvent.ShowToast(UiText.DynamicString(exception.message ?: ""), ToastDuration.Long))
+            _uiEvent.emit(shareResultToast(UiText.DynamicString(exception.message ?: ""), ToastDuration.Long))
         }
     }
 
@@ -134,13 +134,13 @@ class ShareSensorViewModel (
                     // A short confirmation only: the pending-invitations section that now lists
                     // this email explains the account requirement and stays on screen.
                     CoroutineScope(Dispatchers.Main).launch{
-                        _uiEvent.emit(UiEvent.ShowToast(UiText.StringResource(R.string.successfully_shared)))
+                        _uiEvent.emit(shareResultToast(UiText.StringResource(R.string.successfully_shared)))
                     }
                     sensorShareListRepository.insertToShareList(sensorId, email, true)
                     setEmailsFromRepository()
                 } else {
                     CoroutineScope(Dispatchers.Main).launch{
-                        _uiEvent.emit(UiEvent.ShowToast(UiText.StringResource(R.string.successfully_shared)))
+                        _uiEvent.emit(shareResultToast(UiText.StringResource(R.string.successfully_shared)))
                     }
                     sensorShareListRepository.insertToShareList(sensorId, email, false)
                     setEmailsFromRepository()
@@ -148,7 +148,7 @@ class ShareSensorViewModel (
             } else {
                 val error = response?.error ?: "Unknown error"
                 CoroutineScope(Dispatchers.Main).launch{
-                    _uiEvent.emit(UiEvent.ShowToast(UiText.DynamicString(error), ToastDuration.Long))
+                    _uiEvent.emit(shareResultToast(UiText.DynamicString(error), ToastDuration.Long))
                 }
             }
         }
@@ -162,9 +162,13 @@ class ShareSensorViewModel (
             } else {
                 val error = response?.error ?: "Unknown error"
                 CoroutineScope(Dispatchers.Main).launch{
-                    _uiEvent.emit(UiEvent.ShowToast(UiText.DynamicString(error), ToastDuration.Long))
+                    _uiEvent.emit(shareResultToast(UiText.DynamicString(error), ToastDuration.Long))
                 }
             }
         }
     }
+
+    // A share or unshare result supersedes the previous one, so it replaces it instead of waiting.
+    private fun shareResultToast(message: UiText, duration: ToastDuration = ToastDuration.Short) =
+        UiEvent.ShowToast(message, duration, replaceCurrent = true)
 }
