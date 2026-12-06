@@ -66,6 +66,14 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
+      - name: Cache Robolectric Android SDK jars
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ runner.os }}-firebase-robolectric-${{ hashFiles('app/build.gradle') }}
+          restore-keys: |
+            ${{ runner.os }}-firebase-robolectric-
+
       - name: Set up Ruby
         uses: ruby/setup-ruby@4ff6f3611a42bc75eee1e5138240eb1613f48c8f # v1.266.0
         with:
@@ -162,7 +170,10 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ruuvi-station-android-firebase-ci-logs
-          path: ci-logs/**
+          path: |
+            ci-logs/**
+            app/build/test-results/testWithoutFileLogsDebugUnitTest/*.xml
+            app/build/reports/tests/testWithoutFileLogsDebugUnitTest/**
           if-no-files-found: ignore
           retention-days: 14
 

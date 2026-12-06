@@ -153,6 +153,11 @@ android {
             returnDefaultValues = true
             all {
                 maxHeapSize = '1g'
+                // Robolectric downloads Android SDK jars separately from Gradle dependencies.
+                systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+                testLogging {
+                    exceptionFormat = 'full'
+                }
                 jacoco {
                     includeNoLocationClasses = true
                     excludes = ['jdk.internal.*']
