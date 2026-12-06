@@ -912,4 +912,5 @@ Totalt antal använda delningar för ditt konto: %3$,d/%4$,d</string>
     <string name="marketing_consent_prompt_saved">Tack, sparat.</string>
     <string name="sensor_measurements_outdated">Mätvärdena kan vara inaktuella.</string>
     <string name="device_time_set_manually">Enhetens datum och tid är inställda manuellt. Aktivera automatiskt datum och tid i systeminställningarna.</string>
+    <string name="history_preparing_export">Förbereder export av historik</string>
 </resources>

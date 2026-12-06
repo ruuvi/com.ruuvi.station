@@ -917,4 +917,5 @@ Total des partages utilisés pour votre compte : %3$,d/%4$,d</string>
     <string name="marketing_consent_prompt_saved">Merci, votre préférence a été enregistrée.</string>
     <string name="sensor_measurements_outdated">Les données de mesure ne sont peut-être plus à jour.</string>
     <string name="device_time_set_manually">La date et l’heure de votre appareil sont réglées manuellement. Activez le réglage automatique de la date et de l’heure dans les paramètres système.</string>
+    <string name="history_preparing_export">Préparation de l’exportation de l’historique</string>
 </resources>

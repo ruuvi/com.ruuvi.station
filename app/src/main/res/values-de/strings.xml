@@ -922,4 +922,5 @@ Wenn die Beanspruchung nicht erfolgreich war oder NFC auf Ihrem Gerät nicht ver
     <string name="marketing_consent_prompt_saved">Vielen Dank, erfolgreich gespeichert.</string>
     <string name="sensor_measurements_outdated">Die Messwerte sind möglicherweise veraltet.</string>
     <string name="device_time_set_manually">Datum und Uhrzeit Ihres Geräts sind manuell eingestellt. Aktivieren Sie in den Systemeinstellungen die automatische Einstellung von Datum und Uhrzeit.</string>
+    <string name="history_preparing_export">Export des Verlaufs wird vorbereitet</string>
 </resources>
