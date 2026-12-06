@@ -8,6 +8,7 @@ import com.github.mikephil.charting.renderer.LineChartRenderer
 import com.ruuvi.station.history.HistoryController
 import com.ruuvi.station.history.HistorySample
 import com.ruuvi.station.history.HistoryStatistics
+import com.ruuvi.station.units.model.UnitType
 
 /** A bounded graph model, separate from local sensor retention and raw export pages. */
 data class HistoryChartData(
@@ -65,6 +66,9 @@ data class HistoryChartData(
  * Only replace its distance-based gap classification with raw-reading segment identity.
  */
 class HistoryLineChartRenderer(chart: LineChart) : LineChartRenderer(chart, chart.animator, chart.viewPortHandler) {
+    // The chart survives lazy-list disposal; its rendered selection must survive too.
+    internal var renderedHistory: HistoryChartData? = null
+    internal var renderedStyle: Triple<Boolean, Pair<Double, Double>?, UnitType>? = null
     // Attached history datasets are immutable; new plots install a new renderer.
     // The fork rebuilds intersections on every draw. Reuse the finished geometry
     // until either the dataset or its alert limits change.

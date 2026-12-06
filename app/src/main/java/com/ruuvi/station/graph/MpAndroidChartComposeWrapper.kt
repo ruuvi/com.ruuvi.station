@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import com.github.mikephil.charting.renderer.LineChartRenderer
 import android.graphics.Matrix
+import androidx.core.view.doOnLayout
 import android.graphics.Paint
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
@@ -130,8 +131,6 @@ fun ChartViewPrototype(
     val title = stringResource(id = unitType.measurementName).substringBefore(" (")
     val icon = unitType.iconRes
     var description by remember(lineChart, unitsConverter, unitType) { mutableStateOf("") }
-    var renderedHistory by remember(lineChart) { mutableStateOf<HistoryChartData?>(null) }
-    var renderedStyle by remember(lineChart) { mutableStateOf<Triple<Boolean, Pair<Double, Double>?, UnitType>?>(null) }
     val historyYAxis = remember(lineChart) { HistoryYAxisController(lineChart) }
     DisposableEffect(historyYAxis) { onDispose { historyYAxis.cancel() } }
     val drawingStyle = Triple(graphDrawDots, limits, unitType)
@@ -350,6 +349,9 @@ fun ChartViewPrototype(
             update = { view ->
                 Timber.d("ChartView AndroidView - update $from pointsCount = ${chartData.size}")
 
+                val renderer = view.renderer as? HistoryLineChartRenderer
+                val renderedHistory = renderer?.renderedHistory
+                val renderedStyle = renderer?.renderedStyle
                 var resetHistoryYAxis = false
                 if (history != null && (renderedHistory == null ||
                         renderedHistory?.state?.overview !== history.state.overview ||
@@ -372,10 +374,18 @@ fun ChartViewPrototype(
                             view.notifyDataSetChanged()
                         }
                         view.viewPortHandler.refresh(matrix, view, false)
-                    } else view.fitScreen()
+                    } else {
+                        view.fitScreen()
+                        // A previously off-screen chart may never have had usable dimensions
+                        // when gesture synchronization copied the touch matrix. Initialize it
+                        // from the shared time window after layout, without reporting a gesture.
+                        val installedRenderer = view.renderer
+                        view.doOnLayout {
+                            if (view.renderer === installedRenderer) restoreHistoryViewport(view, history)
+                        }
+                    }
                     (view.marker as ChartMarkerView).getFrom = { from }
-                    renderedHistory = history
-                    renderedStyle = drawingStyle
+                    (view.renderer as HistoryLineChartRenderer).renderedStyle = drawingStyle
                     view.invalidate()
                 } else if (history == null && (view.data == null || view.highestVisibleX >= view.data.xMax)) {
                     addDataToChart(context, chartData, view, "", graphDrawDots, limits, from, to)
@@ -585,7 +595,7 @@ private fun addDataToChart(
     if (history != null) {
         // Drop the fork's per-dataset bitmap cache when replacing datasets.
         (chart.renderer as? LineChartRenderer)?.releaseBitmap()
-        chart.renderer = HistoryLineChartRenderer(chart)
+        chart.renderer = HistoryLineChartRenderer(chart).also { it.renderedHistory = history }
         chart.setDragDecelerationEnabled(false)
         chart.viewPortHandler.setMaximumScaleX(maxOf(1f, (to - from) / 60_000f))
     } else if (chart.renderer is HistoryLineChartRenderer) {
@@ -705,6 +715,23 @@ fun normalizeOffsets(charts: List<Pair<UnitType, LineChart>>) {
             offsetBottom
         )
     }
+}
+
+/** Initialize an unmeasured history chart from the same selected window as the visible charts. */
+internal fun restoreHistoryViewport(chart: LineChart, history: HistoryChartData) {
+    val timeline = history.state.timeline ?: return
+    val visible = history.state.visible ?: return
+    val total = (timeline.until - timeline.since).toDouble()
+    val duration = (visible.until - visible.since).toDouble()
+    val width = chart.viewPortHandler.contentWidth()
+    if (total <= 0 || duration <= 0 || width <= 0) return
+    val values = FloatArray(9)
+    chart.viewPortHandler.matrixTouch.getValues(values)
+    val scale = (total / duration).toFloat().coerceIn(1f, chart.viewPortHandler.maxScaleX)
+    values[Matrix.MSCALE_X] = scale
+    values[Matrix.MTRANS_X] = (-(visible.since - timeline.since) / total * width * scale).toFloat()
+    values[Matrix.MSKEW_X] = 0f
+    chart.viewPortHandler.refresh(Matrix().apply { setValues(values) }, chart, true)
 }
 
 fun synchronizeChartGestures(charts: Set<LineChart>, historyModel: (LineChart) -> HistoryChartData? = { null }) {

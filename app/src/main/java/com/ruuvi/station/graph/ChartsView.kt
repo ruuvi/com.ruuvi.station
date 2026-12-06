@@ -233,7 +233,7 @@ fun VerticalChartsPrototype(
                     val from = chartContainer.from
                     val to  = chartContainer.to
                     if (data != null && to != null && from != null) {
-                        item {
+                        item(key = "${chartContainer.unitType.measurementCode}:${chartContainer.unitType.unitCode}") {
                             ChartViewPrototype(
                                 chartContainer.uiComponent!!,
                                 Modifier
