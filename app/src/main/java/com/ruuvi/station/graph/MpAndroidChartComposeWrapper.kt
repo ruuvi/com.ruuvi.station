@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -131,6 +132,8 @@ fun ChartViewPrototype(
     var description by remember(lineChart, unitsConverter, unitType) { mutableStateOf("") }
     var renderedHistory by remember(lineChart) { mutableStateOf<HistoryChartData?>(null) }
     var renderedStyle by remember(lineChart) { mutableStateOf<Triple<Boolean, Pair<Double, Double>?, UnitType>?>(null) }
+    val historyYAxis = remember(lineChart) { HistoryYAxisController(lineChart) }
+    DisposableEffect(historyYAxis) { onDispose { historyYAxis.cancel() } }
     val drawingStyle = Triple(graphDrawDots, limits, unitType)
     val getRawValue = remember(unitsConverter, unitType) { unitsConverter.rawValueFormatter(unitType) }
 
@@ -331,6 +334,7 @@ fun ChartViewPrototype(
                             v.parent?.requestDisallowInterceptTouchEvent(false)
                         }
                         MotionEvent.ACTION_DOWN -> {
+                            historyYAxis.cancel()
                             longPressActive = false
                             touchStartX = event.x; touchStartY = event.y
                             verticalScroll = false; horizontalDrag = false
@@ -346,6 +350,7 @@ fun ChartViewPrototype(
             update = { view ->
                 Timber.d("ChartView AndroidView - update $from pointsCount = ${chartData.size}")
 
+                var resetHistoryYAxis = false
                 if (history != null && (renderedHistory == null ||
                         renderedHistory?.state?.overview !== history.state.overview ||
                         renderedHistory?.state?.detail !== history.state.detail ||
@@ -354,13 +359,15 @@ fun ChartViewPrototype(
                     val matrix = Matrix(view.viewPortHandler.matrixTouch)
                     val previous = renderedHistory
                     val oldY = view.axisLeft.axisMinimum to view.axisLeft.axisMaximum
-                    val preserveY = history.state.moving || view.viewPortHandler.scaleY > 1.001f
+                    val hadEntries = (view.data?.entryCount ?: 0) > 0
+                    historyYAxis.cancel()
                     addDataToChart(context, chartData, view, "", graphDrawDots, limits, from, to, history)
                     val sameSelection = previous?.state?.timeline == history.state.timeline ||
                         (previous?.state?.zoomed == false && history.state.zoomed == false &&
                             previous.state.timeline?.seconds == history.state.timeline?.seconds)
+                    resetHistoryYAxis = !sameSelection || !hadEntries
                     if (sameSelection) {
-                        if (preserveY) {
+                        if (hadEntries) {
                             view.axisLeft.axisMinimum = oldY.first; view.axisLeft.axisMaximum = oldY.second
                             view.notifyDataSetChanged()
                         }
@@ -374,6 +381,11 @@ fun ChartViewPrototype(
                     addDataToChart(context, chartData, view, "", graphDrawDots, limits, from, to)
                     (view.marker as ChartMarkerView).getFrom = { from }
                 }
+
+                if (history != null && !history.state.moving) {
+                    historyYAxis.update(history.settledBounds(), history.visibleDrawingBounds(),
+                        moving = false, reset = resetHistoryYAxis)
+                } else historyYAxis.cancel()
 
                 if (view.data != null) {
                     val x = sharedX.value

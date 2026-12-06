@@ -19,6 +19,25 @@ data class HistoryChartData(
 ) {
     fun statistics(): HistoryStatistics? = state.statistics(metric)
     fun statisticsDisplay() = state.statisticsDisplay(metric)
+    fun settledBounds(): Pair<Double, Double>? {
+        val selected = if (state.zoomed) state.detail?.takeIf { it.window == state.visible } else state.overview
+        return if (!state.moving && selected?.complete == true && !selected.statisticsPartial) bounds() else null
+    }
+
+    fun visibleDrawingBounds(): Pair<Double, Double>? {
+        val window = state.visible ?: state.timeline ?: return null
+        val margin = if (state.zoomed) minOf(window.seconds, 86400L) else 0
+        val origin = state.timeline?.since ?: return null
+        val low = (window.since - margin - origin) * 1000.0
+        val high = (window.until + margin - origin) * 1000.0
+        var minimum = Double.POSITIVE_INFINITY
+        var maximum = Double.NEGATIVE_INFINITY
+        for (group in groups) for (entry in group) if (entry.x >= low && entry.x <= high && entry.y.isFinite()) {
+            minimum = minOf(minimum, entry.y.toDouble()); maximum = maxOf(maximum, entry.y.toDouble())
+        }
+        return if (minimum.isFinite()) minimum to maximum else null
+    }
+
     fun bounds(): Pair<Double, Double>? {
         // Only settled, fully prepared detail can change automatic Y bounds.
         // Explicit Y zoom is preserved separately by the chart wrapper.

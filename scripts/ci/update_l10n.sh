@@ -124,4 +124,25 @@ for lang in $languages; do
 
   append_required_language_strings "$filename"
   echo '</resources>' >> "$filename"
+
+  # Feature strings remain usable with the currently pinned localization revision.
+  # Once a key moves into the shared source, remove its local fallback to avoid
+  # duplicate Android resources and let the generated translation take over.
+  history_file="$(dirname "$filename")/history_strings.xml"
+  if [ -f "$history_file" ]; then
+    history_tmp=$(mktemp "${TMPDIR:-/tmp}/ruuvi-history-strings.XXXXXX")
+    awk '
+      NR == FNR {
+        if ($0 ~ /<string name="/) { split($0, fields, "\""); generated[fields[2]] = 1 }
+        next
+      }
+      /<string name="/ {
+        split($0, fields, "\"")
+        if (fields[2] in generated) next
+      }
+      { print }
+    ' "$filename" "$history_file" > "$history_tmp"
+    cat "$history_tmp" > "$history_file"
+    rm "$history_tmp"
+  fi
 done

@@ -779,10 +779,14 @@ private fun ColumnScope.SensorHistoryContent(
     )
 
     // Pager neighbors are composed too. Their dialogs must never use the active sensor's error.
-    if (selected && longerHistory && (historyDays > 0 || historySetupError == sensor.id)) key(sensor.id) {
+    if (selected) key(sensor.id) {
+        val cloudHistoryStatus = longerHistory && (historyDays > 0 || historySetupError == sensor.id)
         HistoryStatus(
-            historySetupError == sensor.id || historyState.failureFor(sensor.id),
-            exporting, historyCustom, viewModel::retryLongerHistory, viewModel::cancelHistoryExport)
+            failed = cloudHistoryStatus && (historySetupError == sensor.id || historyState.failureFor(sensor.id)),
+            exporting = exporting,
+            custom = historyCustom.takeIf { cloudHistoryStatus },
+            retry = viewModel::retryLongerHistory,
+            cancel = viewModel::cancelHistoryExport)
     }
 
     ChartsView(

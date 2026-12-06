@@ -13,6 +13,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.UUID
 
 /** One export at a time. A shareable URI exists only after all requested pages and the file close succeed. */
@@ -22,8 +24,12 @@ class HistoryRecordExporter(private val context: Context, private val preparator
     suspend fun export(access: ProgressiveHistoryRepository.Access, window: HistoryWindow, xlsx: Boolean): Uri = withContext(Dispatchers.IO) {
         mutex.withLock {
             val schema = preparator.prepareStreamingExport(access.sensor) ?: error("Sensor unavailable.")
-            val directory = File(context.cacheDir, "export").also { check(it.isDirectory || it.mkdirs()) }
-            val file = File(directory, "${schema.sensorName.prepareFilename().take(80).ifEmpty { "History" }}_${UUID.randomUUID()}.${if (xlsx) "xlsx" else "csv"}")
+            // Keep each share independent without exposing a UUID in the legacy filename.
+            val directory = File(File(context.cacheDir, "export"), UUID.randomUUID().toString())
+                .also { check(it.isDirectory || it.mkdirs()) }
+            val sensorName = if (schema.sensorName.isEmpty()) access.sensor else schema.sensorName.prepareFilename()
+            val timestamp = SimpleDateFormat("yyyyMMdd'T'HHmmssZ").format(Date())
+            val file = File(directory, "${sensorName}_${timestamp}.${if (xlsx) "xlsx" else "csv"}")
             var completed = false
             try {
                 if (xlsx) {
@@ -43,7 +49,7 @@ class HistoryRecordExporter(private val context: Context, private val preparator
                 currentCoroutineContext().ensureActive()
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                 completed = true; uri
-            } finally { if (!completed) file.delete() }
+            } finally { if (!completed) directory.deleteRecursively() }
         }
     }
 }

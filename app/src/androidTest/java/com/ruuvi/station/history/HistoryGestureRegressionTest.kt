@@ -128,6 +128,83 @@ class HistoryGestureRegressionTest {
         } finally { compose.runOnIdle { controller.stop(true); scope.cancel() } }
     }
 
+    @Test fun detailArrivalFitsYGraduallyAndKeepsManualZoom() {
+        val window = HistoryWindow(1_800_000_000, 1_800_000_000 + 1096 * 86400L)
+        val visible = HistoryWindow(window.until - 3600, window.until)
+        fun plot(range: HistoryWindow, low: Double, high: Double, complete: Boolean) = HistoryPlot(range,
+            samples = mapOf("t" to listOf(HistorySample(range.since, 19.0, 0), HistorySample(range.until, 21.0, 0))),
+            statistics = mapOf("t" to HistoryStatistics(low, high, (low + high) / 2)),
+            coverage = listOf(range), complete = complete, statisticsPartial = !complete)
+        var state by mutableStateOf(HistoryController.State(sensor = "synthetic",
+            overview = plot(window, -20.0, 100.0, true), visible = window))
+        lateinit var chart: LineChart
+        compose.setContent {
+            RuuviTheme(darkTheme = true) {
+                val units = remember { UnitsConverter(compose.activity, PreferencesRepository(Preferences(compose.activity))) }
+                chart = remember { LineChart(compose.activity).also { applyChartStyle(compose.activity, it) } }
+                val model = HistoryChartData(state, "t", state.groups("t").map { group -> group.map {
+                    Entry(((it.timestamp - window.since) * 1000).toFloat(), it.value.toFloat(), it)
+                } }, {}, { _, _ -> })
+                ChartViewPrototype(chart, Modifier.fillMaxWidth().height(320.dp), model.groups.flatten().toMutableList(), units,
+                    UnitType.TemperatureUnit.Celsius, false, false, true, null, window.since * 1000, window.until * 1000,
+                    remember { mutableStateOf<Float?>(null) }, model)
+            }
+        }
+        compose.waitForIdle()
+        var originalX = 0f
+        var originalTranslation = 0f
+        compose.runOnIdle {
+            chart.zoom(100f, 1f, 0f, 0f)
+            originalX = chart.viewPortHandler.scaleX
+            val values = FloatArray(9); chart.viewPortHandler.matrixTouch.getValues(values)
+            originalTranslation = values[android.graphics.Matrix.MTRANS_X]
+            state = state.copy(visible = visible, detail = plot(visible, 19.0, 21.0, false))
+        }
+        compose.waitForIdle()
+        SystemClock.sleep(450)
+        compose.runOnIdle {
+            assertEquals(-21f, chart.axisLeft.axisMinimum, .001f)
+            assertEquals(101f, chart.axisLeft.axisMaximum, .001f)
+            state = state.copy(detail = plot(visible, 19.0, 21.0, true), moving = true)
+        }
+        compose.waitForIdle()
+        SystemClock.sleep(450)
+        compose.runOnIdle {
+            assertEquals("No Y fitting during a gesture", -21f, chart.axisLeft.axisMinimum, .001f)
+            state = state.copy(moving = false)
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals("No immediate rescale on release", -21f, chart.axisLeft.axisMinimum, .001f) }
+        var intermediate = false
+        compose.waitUntil(3000) {
+            val min = chart.axisLeft.axisMinimum
+            if (min > -20f && min < 17f) intermediate = true
+            kotlin.math.abs(min - 18f) < .001f
+        }
+        compose.runOnIdle {
+            assertTrue("Y limits must animate through intermediate values", intermediate)
+            assertEquals(22f, chart.axisLeft.axisMaximum, .001f)
+            assertEquals(originalX, chart.viewPortHandler.scaleX, .001f)
+            val values = FloatArray(9); chart.viewPortHandler.matrixTouch.getValues(values)
+            assertEquals(originalTranslation, values[android.graphics.Matrix.MTRANS_X], .001f)
+            state = state.copy(detail = plot(visible, 19.1, 21.1, true))
+        }
+        compose.waitForIdle()
+        SystemClock.sleep(450)
+        compose.runOnIdle {
+            assertEquals("Small changes must not cause Y wobble", 18f, chart.axisLeft.axisMinimum, .001f)
+            chart.zoom(1f, 2f, 0f, 0f)
+            state = state.copy(detail = plot(visible, -50.0, 120.0, true))
+        }
+        compose.waitForIdle()
+        SystemClock.sleep(450)
+        compose.runOnIdle {
+            assertEquals("Explicit Y zoom must retain its value range", 18f, chart.axisLeft.axisMinimum, .001f)
+            assertEquals(22f, chart.axisLeft.axisMaximum, .001f)
+            assertEquals(2f, chart.viewPortHandler.scaleY, .001f)
+        }
+    }
+
     private fun swipe(chart: LineChart, vertical: Boolean) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val position = IntArray(2)

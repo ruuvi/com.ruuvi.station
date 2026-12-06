@@ -167,7 +167,13 @@ fun HistoryStatus(failed: Boolean, exporting: Boolean, custom: HistoryWindow?, r
         AlertDialog(onDismissRequest = cancel,
             backgroundColor = RuuviStationTheme.colors.background,
             contentColor = RuuviStationTheme.colors.settingsTitleText,
-            text = { Text(stringResource(R.string.history_preparing_export)) },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp).testTag("historyExportSpinner"),
+                        color = RuuviStationTheme.colors.accent, strokeWidth = 2.dp)
+                    Text(stringResource(R.string.history_preparing_export))
+                }
+            },
             confirmButton = { TextButton(onClick = cancel) { Text(stringResource(R.string.cancel), color = RuuviStationTheme.colors.accent) } })
     } else if (failed && !dismissed) {
         AlertDialog(onDismissRequest = { dismissed = true },

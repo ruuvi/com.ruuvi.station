@@ -35,7 +35,9 @@ class HistorySyncControlTest {
         compose.setContent { RuuviTheme(darkTheme = dark) { HistoryStatus(true, exporting, null, {}, {}) } }
         for (mode in listOf(false, true)) for (export in listOf(false, true)) {
             compose.runOnIdle { dark = mode; exporting = export }
-            val text = if (export) "Preparing export" else "Could not load history"
+            if (export) compose.onNodeWithTag("historyExportSpinner").assertIsDisplayed()
+            else compose.onNodeWithTag("historyExportSpinner").assertDoesNotExist()
+            val text = if (export) "Preparing history export" else "Could not load history"
             val layouts = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText(text).assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val foreground = layouts.single().layoutInput.style.color
@@ -44,6 +46,33 @@ class HistorySyncControlTest {
             val low = minOf(foreground.luminance(), background.luminance())
             assertTrue("Readable dialog in dark=$mode export=$export", (high + .05f) / (low + .05f) >= 4.5f)
         }
+    }
+
+    @Test fun `export spinner works without cloud history and stays until completion or cancellation`() {
+        var exporting by mutableStateOf(false)
+        var cancellations = 0
+        compose.setContent {
+            RuuviTheme(darkTheme = true) {
+                Column(Modifier.width(390.dp).height(500.dp)) {
+                    HistoryStatus(false, exporting, null, {}, { cancellations++; exporting = false })
+                    Box(Modifier.fillMaxWidth().weight(1f).testTag("localExportPlot"))
+                }
+            }
+        }
+        val plot = compose.onNodeWithTag("localExportPlot").fetchSemanticsNode().boundsInRoot
+        for (cancel in listOf(false, true)) {
+            compose.runOnIdle { exporting = true }
+            compose.onNodeWithTag("historyExportSpinner").assertIsDisplayed()
+            compose.onNodeWithText("Preparing history export").assertIsDisplayed()
+            compose.mainClock.advanceTimeBy(2500)
+            compose.onNodeWithTag("historyExportSpinner").assertIsDisplayed()
+            assertEquals(plot, compose.onNodeWithTag("localExportPlot").fetchSemanticsNode().boundsInRoot)
+            if (cancel) compose.onNodeWithText("Cancel").performClick()
+            else compose.runOnIdle { exporting = false }
+            compose.onNodeWithTag("historyExportSpinner").assertDoesNotExist()
+            assertEquals(plot, compose.onNodeWithTag("localExportPlot").fetchSemanticsNode().boundsInRoot)
+        }
+        assertEquals(1, cancellations)
     }
 
     @Test fun `first statistics reserve their row without showing or announcing dashes`() {
@@ -157,7 +186,7 @@ class HistorySyncControlTest {
         compose.runOnIdle { assertEquals(1, syncs) }
         val stablePlot = compose.onNodeWithTag("plot").fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { exporting = true }
-        compose.onNodeWithText("Preparing export").assertIsDisplayed()
+        compose.onNodeWithText("Preparing history export").assertIsDisplayed()
         assertEquals(stablePlot, compose.onNodeWithTag("plot").fetchSemanticsNode().boundsInRoot)
         compose.onNodeWithText("Cancel").performClick()
         compose.runOnIdle { assertFalse(exporting); failed = true }
