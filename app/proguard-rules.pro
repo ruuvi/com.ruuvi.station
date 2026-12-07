@@ -41,6 +41,13 @@
 # DBFlow finds its generated database holder by class name.
 -keep class * extends com.raizlabs.android.dbflow.config.DatabaseHolder { *; }
 
+# Glance creates widget click callbacks (open sensor, refresh) by reflection through their no-arg
+# constructor. Glance's own rule keeps only the class, and R8 full mode then removes the unused
+# constructor, so widget taps fail with NoSuchMethodException in release builds.
+-keep public class * extends androidx.glance.appwidget.action.ActionCallback {
+    public <init>();
+}
+
 # Ion and AndroidAsync (data forwarding) ship no rules and load parts of themselves by reflection.
 -keep class com.koushikdutta.** { *; }
 -dontwarn com.koushikdutta.**
