@@ -4,22 +4,22 @@ import android.content.Context
 import android.net.Uri
 import androidx.compose.ui.unit.IntSize
 import androidx.test.core.app.ApplicationProvider
-import coil.size.Scale
 import coil.size.Precision
+import coil.size.Scale
 import coil.size.Size
-import kotlinx.coroutines.runBlocking
 import com.ruuvi.station.R
 import com.ruuvi.station.alarm.domain.AlarmSensorStatus
 import com.ruuvi.station.tag.domain.RuuviTag
 import com.ruuvi.station.tag.domain.SensorMeasurements
 import com.ruuvi.station.util.ui.UiTestApplication
-import io.mockk.every
-import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -50,7 +50,7 @@ class SensorDetailBackgroundTest {
         val after = sensor(
             "air",
             userBackground = photo,
-            latestMeasurement = mockk { every { dataFormat } returns 0xE1 },
+            latestMeasurement = mock { on { dataFormat } doReturn 0xE1 },
         )
 
         assertEquals(sensorBackground(before), sensorBackground(after))
@@ -58,7 +58,7 @@ class SensorDetailBackgroundTest {
 
     @Test
     fun `air sensors use the air default background`() {
-        val air = sensor("air", latestMeasurement = mockk { every { dataFormat } returns 0xE1 })
+        val air = sensor("air", latestMeasurement = mock { on { dataFormat } doReturn 0xE1 })
 
         assertEquals(R.drawable.new_bg_air, sensorBackground(air).defaultBackground)
         assertEquals(R.drawable.new_bg2, sensorBackground(sensor("tag")).defaultBackground)
@@ -72,7 +72,7 @@ class SensorDetailBackgroundTest {
     }
 
     @Test
-    fun `background request matches the coded background image request`() = runBlocking {
+    fun `background request matches the coded background image request`() = runBlocking<Unit> {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val request = sensorBackgroundRequest(
             context = context,

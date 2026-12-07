@@ -20,23 +20,13 @@ import com.ruuvi.station.network.data.requestWrappers.UploadImageRequestWrapper
 import com.ruuvi.station.network.data.response.RuuviNetworkResponse
 import com.ruuvi.station.network.data.response.UploadImageResponseBody
 import com.ruuvi.station.network.domain.NetworkRequestExecutor.NetworkJobManager
-import io.mockk.Called
-import io.mockk.coEvery
-import io.mockk.coVerify
-import io.mockk.coVerifySequence
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
-import io.mockk.verify
-import io.mockk.verifyOrder
-import io.mockk.verifySequence
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -48,32 +38,49 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.atMost
+import org.mockito.kotlin.atLeastOnce
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.inOrder
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyBlocking
+import org.mockito.kotlin.verifyNoInteractions
+import org.mockito.kotlin.verifyNoMoreInteractions
+import org.mockito.kotlin.whenever
 import java.io.IOException
+import java.util.Date
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.Date
-import kotlin.time.Duration.Companion.milliseconds
 
 class NetworkRequestExecutorTest {
-    private val tokenRepository = mockk<NetworkTokenRepository>()
-    private val networkRepository = mockk<RuuviNetworkRepository>()
-    private val requestRepository = mockk<NetworkRequestRepository>(relaxUnitFun = true)
-    private val sensorSettingsRepository = mockk<SensorSettingsRepository>(relaxUnitFun = true)
+    private val tokenRepository = mock<NetworkTokenRepository>()
+    private val networkRepository = mock<RuuviNetworkRepository>()
+    private val requestRepository = mock<NetworkRequestRepository>()
+    private val sensorSettingsRepository = mock<SensorSettingsRepository>()
     private val jobManager = NetworkJobManager()
+    private var crashlytics: () -> FirebaseCrashlytics = FirebaseCrashlytics::getInstance
     private val executor = NetworkRequestExecutor(
         tokenRepository,
         networkRepository,
         requestRepository,
         sensorSettingsRepository,
         jobManager,
+        crashlytics = { crashlytics() },
     )
 
     @Before
     fun setUp() {
-        every { tokenRepository.getTokenInfo() } returns NetworkTokenInfo("owner@example.com", TOKEN)
-        every { requestRepository.startExecuting(any()) } returns true
-        every { requestRepository.getScheduledRequests() } returns emptyList()
-        every { requestRepository.getSimilar(any()) } returns emptyList()
+        whenever(tokenRepository.getTokenInfo()).thenReturn(NetworkTokenInfo("owner@example.com", TOKEN))
+        whenever(requestRepository.startExecuting(any())).thenReturn(true)
+        whenever(requestRepository.getScheduledRequests()).thenReturn(emptyList())
+        whenever(requestRepository.getSimilar(any())).thenReturn(emptyList())
     }
 
     @After
@@ -82,7 +89,7 @@ class NetworkRequestExecutorTest {
     }
 
     @Test
-    fun `scheduled requests deserialize and route every request type in queue order`() = runBlocking {
+    fun `scheduled requests deserialize and route every request type in queue order`() = runBlocking<Unit> {
         val unclaim = UnclaimSensorRequest(SENSOR_ID, deleteData = true)
         val update = UpdateSensorRequest(
             sensor = SENSOR_ID,
@@ -114,77 +121,79 @@ class NetworkRequestExecutorTest {
             queuedRequest(7, NetworkRequestType.SET_ALERT, alert),
             queuedRequest(8, NetworkRequestType.SENSOR_SETTINGS, sensorSettings),
         )
-        every { requestRepository.getScheduledRequests() } returns requests
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns currentBackground()
-        coEvery { networkRepository.unclaimSensor(unclaim, TOKEN) } returns response()
-        coEvery { networkRepository.updateSensor(update, TOKEN) } returns response()
-        coEvery { networkRepository.uploadImage(IMAGE_FILENAME, upload.request, TOKEN) } returns
-            response(UploadImageResponseBody(uploadURL = "", guid = "uploaded-guid"))
-        coEvery { networkRepository.updateUserSettings(settings, TOKEN) } returns response()
-        coEvery { networkRepository.unshareSensor(unshare, TOKEN) } returns response()
-        coEvery { networkRepository.resetImage(reset, TOKEN) } returns response()
-        coEvery { networkRepository.setAlert(alert, TOKEN) } returns response()
-        coEvery { networkRepository.updateSensorSettings(sensorSettings, TOKEN) } returns response()
+        whenever(requestRepository.getScheduledRequests()).thenReturn(requests)
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(currentBackground())
+        whenever { networkRepository.unclaimSensor(unclaim, TOKEN) }.thenReturn(response())
+        whenever { networkRepository.updateSensor(update, TOKEN) }.thenReturn(response())
+        whenever { networkRepository.uploadImage(IMAGE_FILENAME, upload.request, TOKEN) }
+            .thenReturn(response(UploadImageResponseBody(uploadURL = "", guid = "uploaded-guid")))
+        whenever { networkRepository.updateUserSettings(settings, TOKEN) }.thenReturn(response())
+        whenever { networkRepository.unshareSensor(unshare, TOKEN) }.thenReturn(response())
+        whenever { networkRepository.resetImage(reset, TOKEN) }.thenReturn(response())
+        whenever { networkRepository.setAlert(alert, TOKEN) }.thenReturn(response())
+        whenever { networkRepository.updateSensorSettings(sensorSettings, TOKEN) }.thenReturn(response())
 
         executeScheduled()
 
-        coVerifySequence {
-            networkRepository.unclaimSensor(unclaim, TOKEN)
-            networkRepository.updateSensor(update, TOKEN)
-            networkRepository.uploadImage(IMAGE_FILENAME, upload.request, TOKEN)
-            networkRepository.updateUserSettings(settings, TOKEN)
-            networkRepository.unshareSensor(unshare, TOKEN)
-            networkRepository.resetImage(reset, TOKEN)
-            networkRepository.setAlert(alert, TOKEN)
-            networkRepository.updateSensorSettings(sensorSettings, TOKEN)
+        inOrder(networkRepository) {
+            verifyBlocking(networkRepository) { unclaimSensor(unclaim, TOKEN) }
+            verifyBlocking(networkRepository) { updateSensor(update, TOKEN) }
+            verifyBlocking(networkRepository) { uploadImage(IMAGE_FILENAME, upload.request, TOKEN) }
+            verifyBlocking(networkRepository) { updateUserSettings(settings, TOKEN) }
+            verifyBlocking(networkRepository) { unshareSensor(unshare, TOKEN) }
+            verifyBlocking(networkRepository) { resetImage(reset, TOKEN) }
+            verifyBlocking(networkRepository) { setAlert(alert, TOKEN) }
+            verifyBlocking(networkRepository) { updateSensorSettings(sensorSettings, TOKEN) }
         }
+        verifyNoMoreInteractions(networkRepository)
         requests.forEach { request ->
-            verifyOrder {
-                requestRepository.startExecuting(request)
-                requestRepository.disableRequest(request, NetworkRequestStatus.SUCCESS)
+            inOrder(requestRepository) {
+                verify(requestRepository).startExecuting(request)
+                verify(requestRepository).disableRequest(request, NetworkRequestStatus.SUCCESS)
             }
-            verify(exactly = 1) { requestRepository.startExecuting(request) }
+            verify(requestRepository, times(1)).startExecuting(request)
             verifyTerminal(request, NetworkRequestStatus.SUCCESS)
             assertFalse(jobManager.isJobRunning(request.id))
         }
-        verifySequence {
-            sensorSettingsRepository.getSensorSettings(SENSOR_ID)
-            sensorSettingsRepository.updateNetworkBackground(SENSOR_ID, "uploaded-guid", null)
+        inOrder(sensorSettingsRepository) {
+            verify(sensorSettingsRepository).getSensorSettings(SENSOR_ID)
+            verify(sensorSettingsRepository).updateNetworkBackground(SENSOR_ID, "uploaded-guid", null)
         }
+        verifyNoMoreInteractions(sensorSettingsRepository)
     }
 
     @Test
-    fun `empty schedule does not acquire a token or start network work`() = runBlocking {
+    fun `empty schedule does not acquire a token or start network work`() = runBlocking<Unit> {
         executeScheduled()
 
-        verify { tokenRepository wasNot Called }
-        verify { networkRepository wasNot Called }
-        verify { sensorSettingsRepository wasNot Called }
-        verify(exactly = 0) { requestRepository.startExecuting(any()) }
+        verifyNoInteractions(tokenRepository)
+        verifyNoInteractions(networkRepository)
+        verifyNoInteractions(sensorSettingsRepository)
+        verify(requestRepository, never()).startExecuting(anyOrNull())
     }
 
     @Test
-    fun `request rejected by the repository is not executed or marked failed`() = runBlocking {
+    fun `request rejected by the repository is not executed or marked failed`() = runBlocking<Unit> {
         val request = queuedRequest()
-        every { requestRepository.getScheduledRequests() } returns listOf(request)
-        every { requestRepository.startExecuting(request) } returns false
+        whenever(requestRepository.getScheduledRequests()).thenReturn(listOf(request))
+        whenever(requestRepository.startExecuting(request)).thenReturn(false)
 
         executeScheduled()
 
-        verify(exactly = 1) { requestRepository.startExecuting(request) }
-        verify(exactly = 0) { requestRepository.disableRequest(any(), any()) }
-        verify(exactly = 0) { requestRepository.registerFailedAttempt(any()) }
-        verify(exactly = 1) { tokenRepository.getTokenInfo() }
-        verify { networkRepository wasNot Called }
+        verify(requestRepository, times(1)).startExecuting(request)
+        verify(requestRepository, never()).disableRequest(anyOrNull(), anyOrNull())
+        verify(requestRepository, never()).registerFailedAttempt(anyOrNull())
+        verify(tokenRepository, times(1)).getTokenInfo()
+        verifyNoInteractions(networkRepository)
     }
 
     @Test
-    fun `another scheduler pass does not duplicate an already running request`() = runBlocking {
+    fun `another scheduler pass does not duplicate an already running request`() = runBlocking<Unit> {
         val request = queuedRequest()
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        every { requestRepository.getScheduledRequests() } returns listOf(request)
-        coEvery { networkRepository.unclaimSensor(any(), TOKEN) } coAnswers {
+        whenever(requestRepository.getScheduledRequests()).thenReturn(listOf(request))
+        whenever { networkRepository.unclaimSensor(any(), eq(TOKEN)) } doSuspendableAnswer {
             started.complete(Unit)
             release.await()
             response()
@@ -198,10 +207,10 @@ class NetworkRequestExecutorTest {
 
                 executor.executeScheduledRequests()
 
-                verify(exactly = 1) { requestRepository.startExecuting(request) }
-                coVerify(exactly = 1) { networkRepository.unclaimSensor(any(), TOKEN) }
-                verify(exactly = 0) { requestRepository.disableRequest(any(), any()) }
-                verify(exactly = 0) { requestRepository.registerFailedAttempt(any()) }
+                verify(requestRepository, times(1)).startExecuting(request)
+                verifyBlocking(networkRepository, times(1)) { unclaimSensor(any(), eq(TOKEN)) }
+                verify(requestRepository, never()).disableRequest(anyOrNull(), anyOrNull())
+                verify(requestRepository, never()).registerFailedAttempt(anyOrNull())
 
                 release.complete(Unit)
                 execution.join()
@@ -215,15 +224,15 @@ class NetworkRequestExecutorTest {
     }
 
     @Test
-    fun `concurrent scheduler passes claim and execute a request only once`() = runBlocking {
+    fun `concurrent scheduler passes claim and execute a request only once`() = runBlocking<Unit> {
         val request = queuedRequest()
         val callersReady = CountDownLatch(2)
         val firstClaimEntered = CountDownLatch(1)
         val releaseFirstClaim = CountDownLatch(1)
         val firstClaim = AtomicBoolean(true)
         val requestIsReady = AtomicBoolean(true)
-        every { requestRepository.getScheduledRequests() } returns listOf(request)
-        every { requestRepository.startExecuting(request) } answers {
+        whenever(requestRepository.getScheduledRequests()).thenReturn(listOf(request))
+        whenever(requestRepository.startExecuting(request)) doAnswer {
             val wasReady = requestIsReady.get()
             if (firstClaim.compareAndSet(true, false)) {
                 firstClaimEntered.countDown()
@@ -232,7 +241,7 @@ class NetworkRequestExecutorTest {
             requestIsReady.set(false)
             wasReady
         }
-        coEvery { networkRepository.unclaimSensor(any(), TOKEN) } returns response()
+        whenever { networkRepository.unclaimSensor(any(), eq(TOKEN)) }.thenReturn(response())
 
         try {
             withTimeout(TIMEOUT.milliseconds) {
@@ -251,17 +260,18 @@ class NetworkRequestExecutorTest {
             releaseFirstClaim.countDown()
         }
 
-        verify(atLeast = 1, atMost = 2) { requestRepository.startExecuting(request) }
-        coVerify(exactly = 1) { networkRepository.unclaimSensor(any(), TOKEN) }
+        verify(requestRepository, atLeastOnce()).startExecuting(request)
+        verify(requestRepository, atMost(2)).startExecuting(request)
+        verifyBlocking(networkRepository, times(1)) { unclaimSensor(any(), eq(TOKEN)) }
         verifyTerminal(request, NetworkRequestStatus.SUCCESS)
     }
 
     @Test
-    fun `conflict is terminal rather than a retryable failure`() = runBlocking {
+    fun `conflict is terminal rather than a retryable failure`() = runBlocking<Unit> {
         val request = queuedRequest()
-        every { requestRepository.getScheduledRequests() } returns listOf(request)
-        coEvery { networkRepository.unclaimSensor(any(), TOKEN) } returns
-            response(result = RuuviNetworkResponse.errorResult, code = "ER_CONFLICT")
+        whenever(requestRepository.getScheduledRequests()).thenReturn(listOf(request))
+        whenever { networkRepository.unclaimSensor(any(), eq(TOKEN)) }
+            .thenReturn(response(result = RuuviNetworkResponse.errorResult, code = "ER_CONFLICT"))
 
         executeScheduled()
 
@@ -269,11 +279,11 @@ class NetworkRequestExecutorTest {
     }
 
     @Test
-    fun `non-conflict error is retryable`() = runBlocking {
+    fun `non-conflict error is retryable`() = runBlocking<Unit> {
         val request = queuedRequest()
-        every { requestRepository.getScheduledRequests() } returns listOf(request)
-        coEvery { networkRepository.unclaimSensor(any(), TOKEN) } returns
-            response(result = RuuviNetworkResponse.errorResult, code = "ER_UNAVAILABLE")
+        whenever(requestRepository.getScheduledRequests()).thenReturn(listOf(request))
+        whenever { networkRepository.unclaimSensor(any(), eq(TOKEN)) }
+            .thenReturn(response(result = RuuviNetworkResponse.errorResult, code = "ER_UNAVAILABLE"))
 
         executeScheduled()
 
@@ -281,10 +291,10 @@ class NetworkRequestExecutorTest {
     }
 
     @Test
-    fun `null response is retryable`() = runBlocking {
+    fun `null response is retryable`() = runBlocking<Unit> {
         val request = queuedRequest()
-        every { requestRepository.getScheduledRequests() } returns listOf(request)
-        coEvery { networkRepository.unclaimSensor(any(), TOKEN) } returns null
+        whenever(requestRepository.getScheduledRequests()).thenReturn(listOf(request))
+        whenever { networkRepository.unclaimSensor(any(), eq(TOKEN)) }.thenReturn(null)
 
         executeScheduled()
 
@@ -292,33 +302,32 @@ class NetworkRequestExecutorTest {
     }
 
     @Test
-    fun `network exception is retryable and does not stop later scheduled requests`() = runBlocking {
+    fun `network exception is retryable and does not stop later scheduled requests`() = runBlocking<Unit> {
         val failedPayload = UnclaimSensorRequest(SENSOR_ID)
         val nextPayload = UnclaimSensorRequest("11:22:33:44:55:66")
         val failed = queuedRequest(1, payload = failedPayload)
         val next = queuedRequest(2, payload = nextPayload)
-        every { requestRepository.getScheduledRequests() } returns listOf(failed, next)
-        coEvery { networkRepository.unclaimSensor(failedPayload, TOKEN) } throws IOException("Offline")
-        coEvery { networkRepository.unclaimSensor(nextPayload, TOKEN) } returns response()
+        whenever(requestRepository.getScheduledRequests()).thenReturn(listOf(failed, next))
+        whenever { networkRepository.unclaimSensor(failedPayload, TOKEN) }.thenAnswer { throw IOException("Offline") }
+        whenever { networkRepository.unclaimSensor(nextPayload, TOKEN) }.thenReturn(response())
 
         executeScheduled()
 
         verifyRetry(failed)
         verifyTerminal(next, NetworkRequestStatus.SUCCESS)
-        coVerifySequence {
-            networkRepository.unclaimSensor(failedPayload, TOKEN)
-            networkRepository.unclaimSensor(nextPayload, TOKEN)
+        inOrder(networkRepository) {
+            verifyBlocking(networkRepository) { unclaimSensor(failedPayload, TOKEN) }
+            verifyBlocking(networkRepository) { unclaimSensor(nextPayload, TOKEN) }
         }
+        verifyNoMoreInteractions(networkRepository)
     }
 
     @Test
-    fun `completed failed job can be retried successfully by a later scheduler pass`() = runBlocking {
+    fun `completed failed job can be retried successfully by a later scheduler pass`() = runBlocking<Unit> {
         val request = queuedRequest()
-        every { requestRepository.getScheduledRequests() } returns listOf(request)
-        coEvery { networkRepository.unclaimSensor(any(), TOKEN) } returnsMany listOf(
-            response(result = RuuviNetworkResponse.errorResult),
-            response(),
-        )
+        whenever(requestRepository.getScheduledRequests()).thenReturn(listOf(request))
+        whenever { networkRepository.unclaimSensor(any(), eq(TOKEN)) }.thenReturn(response(result = RuuviNetworkResponse.errorResult),
+            response())
 
         executeScheduled()
         verifyRetry(request)
@@ -326,74 +335,71 @@ class NetworkRequestExecutorTest {
 
         executeScheduled()
 
-        coVerify(atLeast = 1, atMost = 2) { networkRepository.unclaimSensor(any(), TOKEN) }
-        verify(atLeast = 1, atMost = 2) { requestRepository.startExecuting(request) }
-        verify(exactly = 1) { requestRepository.registerFailedAttempt(request) }
-        verify(exactly = 1) { requestRepository.disableRequest(request, NetworkRequestStatus.SUCCESS) }
+        verifyBlocking(networkRepository, atLeastOnce()) { unclaimSensor(any(), eq(TOKEN)) }
+        verifyBlocking(networkRepository, atMost(2)) { unclaimSensor(any(), eq(TOKEN)) }
+        verify(requestRepository, atLeastOnce()).startExecuting(request)
+        verify(requestRepository, atMost(2)).startExecuting(request)
+        verify(requestRepository, times(1)).registerFailedAttempt(request)
+        verify(requestRepository, times(1)).disableRequest(request, NetworkRequestStatus.SUCCESS)
         assertFalse(jobManager.isJobRunning(request.id))
     }
 
     @Test
-    fun `malformed JSON is terminal and does not stop later scheduled requests`() = runBlocking {
+    fun `malformed JSON is terminal and does not stop later scheduled requests`() = runBlocking<Unit> {
         val malformed = queuedRequest(1).copy(requestData = "{\"sensor\":")
         val next = queuedRequest(2)
-        val crashlytics = mockk<FirebaseCrashlytics>(relaxed = true)
-        every { requestRepository.getScheduledRequests() } returns listOf(malformed, next)
-        coEvery { networkRepository.unclaimSensor(any(), TOKEN) } returns response()
-        mockkStatic(FirebaseCrashlytics::class)
-        try {
-            every { FirebaseCrashlytics.getInstance() } returns crashlytics
+        val crashlytics = mock<FirebaseCrashlytics>()
+        whenever(requestRepository.getScheduledRequests()).thenReturn(listOf(malformed, next))
+        whenever { networkRepository.unclaimSensor(any(), eq(TOKEN)) }.thenReturn(response())
+        this@NetworkRequestExecutorTest.crashlytics = { crashlytics }
 
-            executeScheduled()
+        executeScheduled()
 
-            verifyTerminal(malformed, NetworkRequestStatus.PARSE_FAIL)
-            verifyTerminal(next, NetworkRequestStatus.SUCCESS)
-            coVerify(exactly = 1) { networkRepository.unclaimSensor(any(), TOKEN) }
-            verify(exactly = 1) { crashlytics.recordException(any()) }
-        } finally {
-            unmockkStatic(FirebaseCrashlytics::class)
-        }
+        verifyTerminal(malformed, NetworkRequestStatus.PARSE_FAIL)
+        verifyTerminal(next, NetworkRequestStatus.SUCCESS)
+        verifyBlocking(networkRepository, times(1)) { unclaimSensor(any(), eq(TOKEN)) }
+        verify(crashlytics, times(1)).recordException(any())
     }
 
     @Test
-    fun `null and empty JSON payloads are terminal parse failures without network calls`() = runBlocking {
+    fun `null and empty JSON payloads are terminal parse failures without network calls`() = runBlocking<Unit> {
         val requests = listOf(
             queuedRequest(1).copy(requestData = "null"),
             queuedRequest(2).copy(requestData = ""),
         )
-        every { requestRepository.getScheduledRequests() } returns requests
+        whenever(requestRepository.getScheduledRequests()).thenReturn(requests)
 
         executeScheduled()
 
         requests.forEach { verifyTerminal(it, NetworkRequestStatus.PARSE_FAIL) }
-        verify { networkRepository wasNot Called }
+        verifyNoInteractions(networkRepository)
     }
 
     @Test
-    fun `missing token leaves scheduled request ready without sending it`() = runBlocking {
+    fun `missing token leaves scheduled request ready without sending it`() = runBlocking<Unit> {
         val request = queuedRequest()
-        every { tokenRepository.getTokenInfo() } returns null
-        every { requestRepository.getScheduledRequests() } returns listOf(request)
+        whenever(tokenRepository.getTokenInfo()).thenReturn(null)
+        whenever(requestRepository.getScheduledRequests()).thenReturn(listOf(request))
 
         executeScheduled()
 
-        verify(exactly = 1) { tokenRepository.getTokenInfo() }
-        verify(exactly = 0) { requestRepository.startExecuting(request) }
-        verify(exactly = 0) { requestRepository.disableRequest(any(), any()) }
-        verify(exactly = 0) { requestRepository.registerFailedAttempt(any()) }
-        verify { networkRepository wasNot Called }
-        verify { sensorSettingsRepository wasNot Called }
+        verify(tokenRepository, times(1)).getTokenInfo()
+        verify(requestRepository, never()).startExecuting(request)
+        verify(requestRepository, never()).disableRequest(anyOrNull(), anyOrNull())
+        verify(requestRepository, never()).registerFailedAttempt(anyOrNull())
+        verifyNoInteractions(networkRepository)
+        verifyNoInteractions(sensorSettingsRepository)
     }
 
     @Test
-    fun `queued registration cancels similar jobs before disabling and saving without execution`() = runBlocking {
+    fun `queued registration cancels similar jobs before disabling and saving without execution`() = runBlocking<Unit> {
         val replacement = queuedRequest(3)
         val similar = listOf(queuedRequest(1), queuedRequest(2))
         val oldJobs = similar.map { request -> Job().also { jobManager.registerJob(request.id, it) } }
         val unrelated = Job()
         jobManager.registerJob(99, unrelated)
-        every { requestRepository.getSimilar(replacement) } returns similar
-        every { requestRepository.disableSimilar(replacement) } answers {
+        whenever(requestRepository.getSimilar(replacement)).thenReturn(similar)
+        whenever(requestRepository.disableSimilar(replacement)) doAnswer {
             assertTrue(oldJobs.all { it.isCancelled })
         }
 
@@ -403,17 +409,18 @@ class NetworkRequestExecutorTest {
         assertFalse(registration.isCancelled)
         assertTrue(oldJobs.all { it.isCompleted })
         assertTrue(unrelated.isActive)
-        verifySequence {
-            requestRepository.getSimilar(replacement)
-            requestRepository.disableSimilar(replacement)
-            requestRepository.saveRequest(replacement)
+        inOrder(requestRepository) {
+            verify(requestRepository).getSimilar(replacement)
+            verify(requestRepository).disableSimilar(replacement)
+            verify(requestRepository).saveRequest(replacement)
         }
-        verify { tokenRepository wasNot Called }
-        verify { networkRepository wasNot Called }
+        verifyNoMoreInteractions(requestRepository)
+        verifyNoInteractions(tokenRepository)
+        verifyNoInteractions(networkRepository)
     }
 
     @Test
-    fun `queued registration is rejected while cancellation cleanup is in progress`() = runBlocking {
+    fun `queued registration is rejected while cancellation cleanup is in progress`() = runBlocking<Unit> {
         val request = queuedRequest()
         val cleanupStarted = CompletableDeferred<Unit>()
         val releaseCleanup = CompletableDeferred<Unit>()
@@ -430,8 +437,8 @@ class NetworkRequestExecutorTest {
             val registration = executor.registerRequest(request, executeNow = false)
             withTimeout(TIMEOUT.milliseconds) { registration.join() }
 
-            verify(exactly = 0) { requestRepository.getSimilar(request) }
-            verify(exactly = 0) { requestRepository.saveRequest(request) }
+            verify(requestRepository, never()).getSimilar(request)
+            verify(requestRepository, never()).saveRequest(request)
         } finally {
             releaseCleanup.complete(Unit)
             withTimeout(TIMEOUT.milliseconds) { cancellation.await() }
@@ -439,28 +446,28 @@ class NetworkRequestExecutorTest {
     }
 
     @Test
-    fun `status registration saves then reports progress and success`() = runBlocking {
+    fun `status registration saves then reports progress and success`() = runBlocking<Unit> {
         val request = queuedRequest()
-        coEvery { networkRepository.unclaimSensor(any(), TOKEN) } returns response()
+        whenever { networkRepository.unclaimSensor(any(), eq(TOKEN)) }.thenReturn(response())
 
         val statuses = collectStatuses(request)
 
         assertEquals(listOf(OperationStatus.InProgress, OperationStatus.Success), statuses)
-        verifySequence {
-            requestRepository.getSimilar(request)
-            requestRepository.disableSimilar(request)
-            requestRepository.saveRequest(request)
-            requestRepository.startExecuting(request)
-            requestRepository.disableRequest(request, NetworkRequestStatus.SUCCESS)
+        inOrder(requestRepository) {
+            verify(requestRepository).getSimilar(request)
+            verify(requestRepository).disableSimilar(request)
+            verify(requestRepository).saveRequest(request)
+            verify(requestRepository).startExecuting(request)
+            verify(requestRepository).disableRequest(request, NetworkRequestStatus.SUCCESS)
         }
-        coVerify(exactly = 1) { networkRepository.unclaimSensor(any(), TOKEN) }
+        verifyNoMoreInteractions(requestRepository)
+        verifyBlocking(networkRepository, times(1)) { unclaimSensor(any(), eq(TOKEN)) }
     }
 
     @Test
-    fun `status registration reports progress and failure for a retryable response`() = runBlocking {
+    fun `status registration reports progress and failure for a retryable response`() = runBlocking<Unit> {
         val request = queuedRequest()
-        coEvery { networkRepository.unclaimSensor(any(), TOKEN) } returns
-            response(result = RuuviNetworkResponse.errorResult)
+        whenever { networkRepository.unclaimSensor(any(), eq(TOKEN)) }.thenReturn(response(result = RuuviNetworkResponse.errorResult))
 
         val statuses = collectStatuses(request)
 
@@ -472,9 +479,9 @@ class NetworkRequestExecutorTest {
     }
 
     @Test
-    fun `status registration reports failure without sending work when start is rejected`() = runBlocking {
+    fun `status registration reports failure without sending work when start is rejected`() = runBlocking<Unit> {
         val request = queuedRequest()
-        every { requestRepository.startExecuting(request) } returns false
+        whenever(requestRepository.startExecuting(request)).thenReturn(false)
 
         val statuses = collectStatuses(request)
 
@@ -482,19 +489,19 @@ class NetworkRequestExecutorTest {
             listOf(OperationStatus.InProgress, OperationStatus.Fail(UiText.EmptyString)),
             statuses,
         )
-        verify(exactly = 1) { requestRepository.saveRequest(request) }
-        verify(exactly = 0) { requestRepository.registerFailedAttempt(any()) }
-        verify(exactly = 0) { requestRepository.disableRequest(any(), any()) }
-        verify { networkRepository wasNot Called }
+        verify(requestRepository, times(1)).saveRequest(request)
+        verify(requestRepository, never()).registerFailedAttempt(anyOrNull())
+        verify(requestRepository, never()).disableRequest(anyOrNull(), anyOrNull())
+        verifyNoInteractions(networkRepository)
     }
 
     @Test
-    fun `cancelling executing requests waits for network cancellation and does not report success`() = runBlocking {
+    fun `cancelling executing requests waits for network cancellation and does not report success`() = runBlocking<Unit> {
         val request = queuedRequest()
         val started = CompletableDeferred<Unit>()
         val stopped = CompletableDeferred<Unit>()
-        every { requestRepository.getScheduledRequests() } returns listOf(request)
-        coEvery { networkRepository.unclaimSensor(any(), TOKEN) } coAnswers {
+        whenever(requestRepository.getScheduledRequests()).thenReturn(listOf(request))
+        whenever { networkRepository.unclaimSensor(any(), eq(TOKEN)) } doSuspendableAnswer {
             started.complete(Unit)
             try {
                 awaitCancellation()
@@ -514,81 +521,76 @@ class NetworkRequestExecutorTest {
             execution.join()
         }
         verifyRetry(request)
-        coVerify(exactly = 1) { networkRepository.unclaimSensor(any(), TOKEN) }
+        verifyBlocking(networkRepository, times(1)) { unclaimSensor(any(), eq(TOKEN)) }
     }
 
     @Test
-    fun `upload for missing sensor settings is retired without network or background writes`() = runBlocking {
+    fun `upload for missing sensor settings is retired without network or background writes`() = runBlocking<Unit> {
         verifyStaleUploadSkipped(null)
     }
 
     @Test
-    fun `upload replaced by a default background is retired without network or background writes`() = runBlocking {
+    fun `upload replaced by a default background is retired without network or background writes`() = runBlocking<Unit> {
         verifyStaleUploadSkipped(SensorSettings(id = SENSOR_ID, defaultBackground = 2))
     }
 
     @Test
-    fun `upload replaced by another user image is retired without network or background writes`() = runBlocking {
+    fun `upload replaced by another user image is retired without network or background writes`() = runBlocking<Unit> {
         verifyStaleUploadSkipped(SensorSettings(id = SENSOR_ID, userBackground = "newer-image.jpg"))
     }
 
     @Test
-    fun `successful uploads without a guid preserve the stored network background`() = runBlocking {
+    fun `successful uploads without a guid preserve the stored network background`() = runBlocking<Unit> {
         val upload = imageRequest()
         val requests = listOf(
             queuedRequest(1, NetworkRequestType.UPLOAD_IMAGE, upload),
             queuedRequest(2, NetworkRequestType.UPLOAD_IMAGE, upload),
         )
-        every { requestRepository.getScheduledRequests() } returns requests
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns currentBackground()
-        coEvery { networkRepository.uploadImage(IMAGE_FILENAME, upload.request, TOKEN) } returnsMany listOf(
-            response(),
-            response(UploadImageResponseBody(uploadURL = "", guid = "")),
-        )
+        whenever(requestRepository.getScheduledRequests()).thenReturn(requests)
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(currentBackground())
+        whenever { networkRepository.uploadImage(IMAGE_FILENAME, upload.request, TOKEN) }.thenReturn(response(),
+            response(UploadImageResponseBody(uploadURL = "", guid = "")))
 
         executeScheduled()
 
         requests.forEach { verifyTerminal(it, NetworkRequestStatus.SUCCESS) }
-        coVerify(exactly = 2) { networkRepository.uploadImage(IMAGE_FILENAME, upload.request, TOKEN) }
-        verify(exactly = 0) { sensorSettingsRepository.updateNetworkBackground(any(), any(), any()) }
+        verifyBlocking(networkRepository, times(2)) { uploadImage(IMAGE_FILENAME, upload.request, TOKEN) }
+        verify(sensorSettingsRepository, never()).updateNetworkBackground(anyOrNull(), anyOrNull(), anyOrNull())
     }
 
     @Test
-    fun `failed upload is retryable and does not apply a guid from an error response`() = runBlocking {
+    fun `failed upload is retryable and does not apply a guid from an error response`() = runBlocking<Unit> {
         val upload = imageRequest()
         val request = queuedRequest(type = NetworkRequestType.UPLOAD_IMAGE, payload = upload)
-        every { requestRepository.getScheduledRequests() } returns listOf(request)
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns currentBackground()
-        coEvery { networkRepository.uploadImage(IMAGE_FILENAME, upload.request, TOKEN) } returns response(
+        whenever(requestRepository.getScheduledRequests()).thenReturn(listOf(request))
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(currentBackground())
+        whenever { networkRepository.uploadImage(IMAGE_FILENAME, upload.request, TOKEN) }.thenReturn(response(
             data = UploadImageResponseBody(uploadURL = "", guid = "must-not-be-saved"),
             result = RuuviNetworkResponse.errorResult,
-        )
+        ))
 
         executeScheduled()
 
         verifyRetry(request)
-        verify(exactly = 0) { sensorSettingsRepository.updateNetworkBackground(any(), any(), any()) }
+        verify(sensorSettingsRepository, never()).updateNetworkBackground(anyOrNull(), anyOrNull(), anyOrNull())
     }
 
     @Test
     fun `image sync lookup is restricted to active uploads for the requested sensor`() {
         val otherSensor = "11:22:33:44:55:66"
         val upload = queuedRequest(type = NetworkRequestType.UPLOAD_IMAGE, payload = imageRequest())
-        every {
-            requestRepository.getActiveRequestsForKeyType(SENSOR_ID, NetworkRequestType.UPLOAD_IMAGE)
-        } returns listOf(upload)
-        every {
-            requestRepository.getActiveRequestsForKeyType(otherSensor, NetworkRequestType.UPLOAD_IMAGE)
-        } returns emptyList()
+        whenever(requestRepository.getActiveRequestsForKeyType(SENSOR_ID, NetworkRequestType.UPLOAD_IMAGE)).thenReturn(listOf(upload))
+        whenever(requestRepository.getActiveRequestsForKeyType(otherSensor, NetworkRequestType.UPLOAD_IMAGE)).thenReturn(emptyList())
 
         assertTrue(executor.gotAnyImagesInSync(SENSOR_ID))
         assertFalse(executor.gotAnyImagesInSync(otherSensor))
 
-        verifySequence {
-            requestRepository.getActiveRequestsForKeyType(SENSOR_ID, NetworkRequestType.UPLOAD_IMAGE)
-            requestRepository.getActiveRequestsForKeyType(otherSensor, NetworkRequestType.UPLOAD_IMAGE)
+        inOrder(requestRepository) {
+            verify(requestRepository).getActiveRequestsForKeyType(SENSOR_ID, NetworkRequestType.UPLOAD_IMAGE)
+            verify(requestRepository).getActiveRequestsForKeyType(otherSensor, NetworkRequestType.UPLOAD_IMAGE)
         }
-        verify { networkRepository wasNot Called }
+        verifyNoMoreInteractions(requestRepository)
+        verifyNoInteractions(networkRepository)
     }
 
     @Test
@@ -596,19 +598,17 @@ class NetworkRequestExecutorTest {
         val nonSettingsRequests = NetworkRequestType.entries
             .filter { it != NetworkRequestType.SETTINGS }
             .mapIndexed { index, type -> queuedRequest(index + 1, type) }
-        every { requestRepository.getScheduledRequests() } returnsMany listOf(
-            emptyList(),
+        whenever(requestRepository.getScheduledRequests()).thenReturn(emptyList(),
             nonSettingsRequests,
-            nonSettingsRequests + queuedRequest(99, NetworkRequestType.SETTINGS),
-        )
+            nonSettingsRequests + queuedRequest(99, NetworkRequestType.SETTINGS))
 
         assertFalse(executor.anySettingsRequests())
         assertFalse(executor.anySettingsRequests())
         assertTrue(executor.anySettingsRequests())
 
-        verify(exactly = 3) { requestRepository.getScheduledRequests() }
-        verify(exactly = 0) { requestRepository.startExecuting(any()) }
-        verify { networkRepository wasNot Called }
+        verify(requestRepository, times(3)).getScheduledRequests()
+        verify(requestRepository, never()).startExecuting(anyOrNull())
+        verifyNoInteractions(networkRepository)
     }
 
     private suspend fun executeScheduled() {
@@ -620,26 +620,26 @@ class NetworkRequestExecutorTest {
 
     private suspend fun verifyStaleUploadSkipped(settings: SensorSettings?) {
         val request = queuedRequest(type = NetworkRequestType.UPLOAD_IMAGE, payload = imageRequest())
-        every { requestRepository.getScheduledRequests() } returns listOf(request)
-        every { sensorSettingsRepository.getSensorSettings(SENSOR_ID) } returns settings
+        whenever(requestRepository.getScheduledRequests()).thenReturn(listOf(request))
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
 
         executeScheduled()
 
         verifyTerminal(request, NetworkRequestStatus.SUCCESS)
-        verify { networkRepository wasNot Called }
-        verify(exactly = 1) { sensorSettingsRepository.getSensorSettings(SENSOR_ID) }
-        verify(exactly = 0) { sensorSettingsRepository.updateNetworkBackground(any(), any(), any()) }
+        verifyNoInteractions(networkRepository)
+        verify(sensorSettingsRepository, times(1)).getSensorSettings(SENSOR_ID)
+        verify(sensorSettingsRepository, never()).updateNetworkBackground(anyOrNull(), anyOrNull(), anyOrNull())
     }
 
     private fun verifyTerminal(request: NetworkRequest, status: NetworkRequestStatus) {
-        verify(exactly = 1) { requestRepository.disableRequest(request, status) }
-        verify(exactly = 1) { requestRepository.disableRequest(request, any()) }
-        verify(exactly = 0) { requestRepository.registerFailedAttempt(request) }
+        verify(requestRepository, times(1)).disableRequest(request, status)
+        verify(requestRepository, times(1)).disableRequest(eq(request), any())
+        verify(requestRepository, never()).registerFailedAttempt(request)
     }
 
     private fun verifyRetry(request: NetworkRequest) {
-        verify(exactly = 1) { requestRepository.registerFailedAttempt(request) }
-        verify(exactly = 0) { requestRepository.disableRequest(request, any()) }
+        verify(requestRepository, times(1)).registerFailedAttempt(request)
+        verify(requestRepository, never()).disableRequest(eq(request), anyOrNull())
     }
 
     private fun queuedRequest(

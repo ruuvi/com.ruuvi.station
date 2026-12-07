@@ -10,8 +10,6 @@ import com.ruuvi.station.tag.domain.ruuviTagPreview
 import com.ruuvi.station.tagsettings.domain.TagSettingsInteractor
 import com.ruuvi.station.units.domain.UnitsConverter
 import com.ruuvi.station.units.model.UnitType
-import io.mockk.every
-import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -25,6 +23,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VisibleMeasurementsViewModelTest {
@@ -48,14 +48,14 @@ class VisibleMeasurementsViewModelTest {
             defaultDisplayOrder = false,
             possibleDisplayOptions = listOf(possibleUnit),
         )
-        val interactor = mockk<TagSettingsInteractor> {
-            every { getFavouriteSensorById(SENSOR_ID) } returns sensor
+        val interactor = mock<TagSettingsInteractor> {
+            on { getFavouriteSensorById(SENSOR_ID) } doReturn sensor
         }
-        val preferences = mockk<PreferencesRepository> {
-            every { getDashboardType() } returns DashboardType.IMAGE_VIEW
+        val preferences = mock<PreferencesRepository> {
+            on { getDashboardType() } doReturn DashboardType.IMAGE_VIEW
         }
-        val unitsConverter = mockk<UnitsConverter> {
-            every { getTitleForUnitType(possibleUnit) } returns UNIT_TITLE
+        val unitsConverter = mock<UnitsConverter> {
+            on { getTitleForUnitType(possibleUnit) } doReturn UNIT_TITLE
         }
 
         val viewModel = VisibleMeasurementsViewModel(
@@ -63,10 +63,10 @@ class VisibleMeasurementsViewModelTest {
             interactor = interactor,
             preferencesRepository = preferences,
             unitsConverter = unitsConverter,
-            alarmsInteractor = mockk<AlarmsInteractor>(relaxed = true),
-            visibleMeasurementsOrderInteractor = mockk<VisibleMeasurementsOrderInteractor>(relaxed = true),
-            sensorSettingsRepository = mockk<SensorSettingsRepository>(relaxed = true),
-            imageInteractor = mockk<ImageInteractor>(relaxed = true),
+            alarmsInteractor = mock<AlarmsInteractor>(),
+            visibleMeasurementsOrderInteractor = mock<VisibleMeasurementsOrderInteractor>(),
+            sensorSettingsRepository = mock<SensorSettingsRepository>(),
+            imageInteractor = mock<ImageInteractor>(),
         )
 
         assertFalse(viewModel.useDefaultOrder.value)

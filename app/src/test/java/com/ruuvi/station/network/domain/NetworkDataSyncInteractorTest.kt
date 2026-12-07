@@ -1,7 +1,6 @@
 package com.ruuvi.station.network.domain
 
 import com.ruuvi.station.app.preferences.PreferencesRepository
-import com.ruuvi.station.bluetooth.BluetoothLibrary
 import com.ruuvi.station.bluetooth.contract.FoundRuuviTag
 import com.ruuvi.station.calibration.domain.CalibrationInteractor
 import com.ruuvi.station.database.domain.SensorHistoryRepository
@@ -21,24 +20,13 @@ import com.ruuvi.station.network.data.response.GetSensorDataResponse
 import com.ruuvi.station.network.data.response.GetSensorDataResponseBody
 import com.ruuvi.station.network.data.response.RuuviNetworkResponse
 import com.ruuvi.station.network.data.response.SensorDataMeasurementResponse
+import com.ruuvi.station.network.data.response.SensorSettings as CloudSensorSettings
 import com.ruuvi.station.network.data.response.SensorSettings_defaultDisplayOrder
 import com.ruuvi.station.network.data.response.SensorSettings_description
 import com.ruuvi.station.network.data.response.SensorSettings_displayOrder
 import com.ruuvi.station.network.data.response.SensorsDenseInfo
 import com.ruuvi.station.tagsettings.domain.TagSettingsInteractor
-import io.mockk.coEvery
-import io.mockk.coVerify
-import io.mockk.coVerifyOrder
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.mockkObject
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
-import android.net.Uri
-import io.mockk.slot
-import io.mockk.spyk
-import io.mockk.unmockkObject
-import io.mockk.verify
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -48,7 +36,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -56,31 +43,45 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argThat
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doCallRealMethod
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.spy
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyBlocking
+import org.mockito.kotlin.whenever
+import java.io.File
 import java.io.IOException
 import java.util.Date
 import java.util.concurrent.TimeUnit
-import kotlin.time.Duration.Companion.milliseconds
-import com.ruuvi.station.network.data.response.SensorSettings as CloudSensorSettings
-import org.mockito.kotlin.any as anyMockito
-import org.mockito.kotlin.verify as verifyMockito
 
 class NetworkDataSyncInteractorTest {
-    private val preferencesRepository = mockk<PreferencesRepository>(relaxed = true)
+    private val preferencesRepository = mock<PreferencesRepository>()
     // Avoid creating relaxed DBFlow model mocks for absent tags.
     private val tagRepository = mock<TagRepository>()
-    private val networkInteractor = mockk<RuuviNetworkInteractor>(relaxed = true)
-    private val imageInteractor = mockk<ImageInteractor>(relaxed = true)
-    private val sensorSettingsRepository = mockk<SensorSettingsRepository>(relaxed = true)
-    private val sensorHistoryRepository = mockk<SensorHistoryRepository>(relaxed = true)
-    private val requestExecutor = mockk<NetworkRequestExecutor>(relaxed = true)
-    private val applicationSettings = mockk<NetworkApplicationSettings>(relaxed = true)
-    private val alertsSyncInteractor = mockk<NetworkAlertsSyncInteractor>(relaxed = true)
-    private val firebaseInteractor = mockk<FirebaseInteractor>(relaxed = true)
-    private val shareListInteractor = mockk<NetworkShareListInteractor>(relaxed = true)
-    private val subscriptionSyncInteractor = mockk<SubscriptionInfoSyncInteractor>(relaxed = true)
+    private val networkInteractor = mock<RuuviNetworkInteractor>()
+    private val imageInteractor = mock<ImageInteractor>()
+    private val sensorSettingsRepository = mock<SensorSettingsRepository>()
+    private val sensorHistoryRepository = mock<SensorHistoryRepository>()
+    private val requestExecutor = mock<NetworkRequestExecutor>()
+    private val applicationSettings = mock<NetworkApplicationSettings>()
+    private val alertsSyncInteractor = mock<NetworkAlertsSyncInteractor>()
+    private val firebaseInteractor = mock<FirebaseInteractor>()
+    private val shareListInteractor = mock<NetworkShareListInteractor>()
+    private val subscriptionSyncInteractor = mock<SubscriptionInfoSyncInteractor>()
+    private val decodeMeasurement = mock<(String, String, Int) -> FoundRuuviTag>()
+    // Like the Android stub of Uri.fromFile, fails unless a test replaces it.
+    private var fileUriFor: (File) -> String = { throw IllegalStateException("Uri.fromFile is not available in unit tests") }
     private val interactor = NetworkDataSyncInteractor(
         preferencesRepository = preferencesRepository,
         tagRepository = tagRepository,
@@ -91,26 +92,29 @@ class NetworkDataSyncInteractorTest {
         networkRequestExecutor = requestExecutor,
         networkApplicationSettings = applicationSettings,
         networkAlertsSyncInteractor = alertsSyncInteractor,
-        calibrationInteractor = mockk<CalibrationInteractor>(relaxed = true),
+        calibrationInteractor = mock<CalibrationInteractor>(),
         firebaseInteractor = firebaseInteractor,
-        tagSettingsInteractor = mockk<TagSettingsInteractor>(relaxed = true),
-        pushRegisterInteractor = mockk<PushRegisterInteractor>(relaxed = true),
+        tagSettingsInteractor = mock<TagSettingsInteractor>(),
+        pushRegisterInteractor = mock<PushRegisterInteractor>(),
         networkShareListInteractor = shareListInteractor,
         subscriptionInfoSyncInteractor = subscriptionSyncInteractor,
+        decodeMeasurement = decodeMeasurement,
+        fileUri = { fileUriFor(it) },
     )
 
     @Before
     fun setUp() {
-        every { networkInteractor.signedIn } returns true
-        every { networkInteractor.getEmail() } returns SYNC_USER_EMAIL
-        every { sensorSettingsRepository.getSensorSettings() } returns emptyList()
-        coEvery { networkInteractor.getSensorDenseLastData(any()) } returns denseResponse()
-        coEvery { networkInteractor.getSensorData(any()) } returns null
-        mockkObject(BluetoothLibrary)
-        every { BluetoothLibrary.decode(any(), any(), any()) } answers {
+        whenever(networkInteractor.signedIn).thenReturn(true)
+        whenever(networkInteractor.getEmail()).thenReturn(SYNC_USER_EMAIL)
+        whenever(sensorSettingsRepository.getSensorSettings()).thenReturn(emptyList())
+        whenever { networkInteractor.getSensorDenseLastData(any()) }.thenReturn(denseResponse())
+        whenever { networkInteractor.getSensorData(any()) }.thenReturn(null)
+        whenever(imageInteractor.getFilename(any(), any())).thenReturn(CLOUD_IMAGE_FILENAME)
+        whenever { imageInteractor.downloadImage(any(), any()) }.thenReturn(File(CLOUD_IMAGE_FILENAME))
+        whenever(decodeMeasurement.invoke(any(), any(), any())) doAnswer { invocation ->
             FoundRuuviTag(
-                id = firstArg(),
-                rssi = thirdArg(),
+                id = invocation.getArgument(0),
+                rssi = invocation.getArgument(2),
                 temperature = 20.5,
                 humidity = 45.0,
                 pressure = 101_325.0,
@@ -119,89 +123,94 @@ class NetworkDataSyncInteractorTest {
         }
     }
 
-    @After
-    fun tearDown() {
-        unmockkObject(BluetoothLibrary)
-    }
-
     @Test
-    fun `signed out sync does not start work or mark sync in progress`() = runBlocking {
-        every { networkInteractor.signedIn } returns false
+    fun `signed out sync does not start work or mark sync in progress`() = runBlocking<Unit> {
+        whenever(networkInteractor.signedIn).thenReturn(false)
 
         val job = interactor.syncNetworkData()
 
         assertTrue(job.isCompleted)
         assertFalse(interactor.syncInProgressFlow.value)
         assertNull(interactor.lastResult)
-        coVerify(exactly = 0) { requestExecutor.executeScheduledRequests() }
-        coVerify(exactly = 0) { networkInteractor.getSensorDenseLastData(any()) }
+        verifyBlocking(requestExecutor, never()) { executeScheduledRequests() }
+        verifyBlocking(networkInteractor, never()) { getSensorDenseLastData(anyOrNull()) }
     }
 
     @Test
-    fun `missing or empty email prevents sync even with a signed in session`() = runBlocking {
+    fun `missing or empty email prevents sync even with a signed in session`() = runBlocking<Unit> {
         listOf(null, "").forEach { email ->
-            every { networkInteractor.getEmail() } returns email
+            whenever(networkInteractor.getEmail()).thenReturn(email)
 
             assertTrue(interactor.syncNetworkData().isCompleted)
             assertFalse(interactor.syncInProgressFlow.value)
         }
 
-        coVerify(exactly = 0) { requestExecutor.executeScheduledRequests() }
-        coVerify(exactly = 0) { networkInteractor.getSensorDenseLastData(any()) }
+        verifyBlocking(requestExecutor, never()) { executeScheduledRequests() }
+        verifyBlocking(networkInteractor, never()) { getSensorDenseLastData(anyOrNull()) }
     }
 
     @Test
-    fun `successful sync executes the pipeline and records completion`() = runBlocking {
+    fun `successful sync executes the pipeline and records completion`() = runBlocking<Unit> {
         val response = denseResponse()
-        coEvery { networkInteractor.getSensorDenseLastData(any()) } returns response
+        whenever { networkInteractor.getSensorDenseLastData(any()) }.thenReturn(response)
         val before = System.currentTimeMillis()
 
         syncAndJoin()
 
-        coVerifyOrder {
-            requestExecutor.executeScheduledRequests()
-            subscriptionSyncInteractor.syncSubscriptionInfo()
-            requestExecutor.anySettingsRequests()
-            applicationSettings.updateSettingsFromNetwork()
-            networkInteractor.getSensorDenseLastData(
-                SensorDenseRequest(
-                    sensor = null,
-                    measurements = true,
-                    alerts = true,
-                    settings = true,
-                    sharedToOthers = true,
-                    sharedToMe = true,
-                ),
-            )
-            firebaseInteractor.logSync(SYNC_USER_EMAIL, requireNotNull(response.data))
-            alertsSyncInteractor.updateAlertsFromNetwork(response)
-            shareListInteractor.updateSharingInfo(response)
-            requestExecutor.executeScheduledRequests()
+        inOrder(
+            requestExecutor,
+            subscriptionSyncInteractor,
+            applicationSettings,
+            networkInteractor,
+            firebaseInteractor,
+            alertsSyncInteractor,
+            shareListInteractor,
+        ) {
+            verifyBlocking(requestExecutor) { executeScheduledRequests() }
+            verifyBlocking(subscriptionSyncInteractor) { syncSubscriptionInfo() }
+            verifyBlocking(requestExecutor) { anySettingsRequests() }
+            verifyBlocking(applicationSettings) { updateSettingsFromNetwork() }
+            verifyBlocking(networkInteractor) {
+                getSensorDenseLastData(
+                    SensorDenseRequest(
+                        sensor = null,
+                        measurements = true,
+                        alerts = true,
+                        settings = true,
+                        sharedToOthers = true,
+                        sharedToMe = true,
+                    ),
+                )
+            }
+            verifyBlocking(firebaseInteractor) { logSync(SYNC_USER_EMAIL, requireNotNull(response.data)) }
+            verifyBlocking(alertsSyncInteractor) { updateAlertsFromNetwork(response) }
+            verifyBlocking(shareListInteractor) { updateSharingInfo(response) }
+            verifyBlocking(requestExecutor) { executeScheduledRequests() }
         }
-        coVerify(exactly = 2) { requestExecutor.executeScheduledRequests() }
-        val timestamp = slot<Long>()
-        verify(exactly = 1) { preferencesRepository.setLastSyncDate(capture(timestamp)) }
-        assertTrue(timestamp.captured in before..System.currentTimeMillis())
+        verifyBlocking(requestExecutor, times(2)) { executeScheduledRequests() }
+        val timestamp = argumentCaptor<Long>()
+        verify(preferencesRepository, times(1)).setLastSyncDate(timestamp.capture())
+        assertTrue(timestamp.lastValue in before..System.currentTimeMillis())
         assertSame(NetworkSyncEvent.Success, interactor.lastResult)
         assertFalse(interactor.syncInProgressFlow.value)
     }
 
     @Test
-    fun `pending settings uploads prevent cloud settings from overwriting local changes`() = runBlocking {
-        every { requestExecutor.anySettingsRequests() } returns true
+    fun `pending settings uploads prevent cloud settings from overwriting local changes`() = runBlocking<Unit> {
+        whenever(requestExecutor.anySettingsRequests()).thenReturn(true)
 
         syncAndJoin()
 
-        coVerify(exactly = 0) { applicationSettings.updateSettingsFromNetwork() }
-        coVerify(exactly = 1) { networkInteractor.getSensorDenseLastData(any()) }
+        verifyBlocking(applicationSettings, never()) { updateSettingsFromNetwork() }
+        verifyBlocking(networkInteractor, times(1)) { getSensorDenseLastData(any()) }
         assertSame(NetworkSyncEvent.Success, interactor.lastResult)
     }
 
     @Test
-    fun `concurrent sync call reuses the running job`() = runBlocking {
+    fun `concurrent sync call reuses the running job`() = runBlocking<Unit> {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        coEvery { networkInteractor.getSensorDenseLastData(any()) } coAnswers {
+        whenever { networkInteractor.getSensorDenseLastData(any()) } doSuspendableAnswer {
             started.complete(Unit)
             release.await()
             denseResponse()
@@ -212,7 +221,7 @@ class NetworkDataSyncInteractorTest {
 
             assertTrue(interactor.syncInProgressFlow.value)
             assertSame(job, interactor.syncNetworkData())
-            coVerify(exactly = 1) { networkInteractor.getSensorDenseLastData(any()) }
+            verifyBlocking(networkInteractor, times(1)) { getSensorDenseLastData(any()) }
 
             release.complete(Unit)
             withTimeout(TIMEOUT.milliseconds) { job.join() }
@@ -223,51 +232,51 @@ class NetworkDataSyncInteractorTest {
     }
 
     @Test
-    fun `null sensor response fails without deleting local sensors or advancing sync date`() = runBlocking {
-        coEvery { networkInteractor.getSensorDenseLastData(any()) } returns null
+    fun `null sensor response fails without deleting local sensors or advancing sync date`() = runBlocking<Unit> {
+        whenever { networkInteractor.getSensorDenseLastData(any()) }.thenReturn(null)
 
         syncAndJoin(expectSuccess = false)
 
         assertFailedSync("Unknown error")
-        verifyMockito(tagRepository, never()).deleteSensorAndRelatives(anyMockito())
-        verify(exactly = 0) { alertsSyncInteractor.updateAlertsFromNetwork(any()) }
-        verify(exactly = 0) { shareListInteractor.updateSharingInfo(any()) }
+        verify(tagRepository, never()).deleteSensorAndRelatives(any())
+        verify(alertsSyncInteractor, never()).updateAlertsFromNetwork(anyOrNull())
+        verify(shareListInteractor, never()).updateSharingInfo(anyOrNull())
     }
 
     @Test
-    fun `error response is rejected even if it contains sensor data`() = runBlocking {
-        coEvery { networkInteractor.getSensorDenseLastData(any()) } returns denseResponse(denseSensor()).copy(
+    fun `error response is rejected even if it contains sensor data`() = runBlocking<Unit> {
+        whenever { networkInteractor.getSensorDenseLastData(any()) }.thenReturn(denseResponse(denseSensor()).copy(
             result = RuuviNetworkResponse.errorResult,
             error = "Server unavailable",
-        )
+        ))
 
         syncAndJoin(expectSuccess = false)
 
         assertFailedSync("Server unavailable")
-        verify(exactly = 0) { sensorSettingsRepository.getSensorSettingsOrCreate(any()) }
-        verifyMockito(tagRepository, never()).deleteSensorAndRelatives(anyMockito())
+        verify(sensorSettingsRepository, never()).getSensorSettingsOrCreate(anyOrNull())
+        verify(tagRepository, never()).deleteSensorAndRelatives(any())
     }
 
     @Test
-    fun `successful response without data is treated as a failed sync`() = runBlocking {
-        coEvery { networkInteractor.getSensorDenseLastData(any()) } returns denseResponse().copy(
+    fun `successful response without data is treated as a failed sync`() = runBlocking<Unit> {
+        whenever { networkInteractor.getSensorDenseLastData(any()) }.thenReturn(denseResponse().copy(
             data = null,
             error = "Missing sensor data",
-        )
+        ))
 
         syncAndJoin(expectSuccess = false)
 
         assertFailedSync("Missing sensor data")
-        verify(exactly = 0) { sensorSettingsRepository.getSensorSettings() }
+        verify(sensorSettingsRepository, never()).getSensorSettings()
     }
 
     @Test
-    fun `unauthorized response emits a sign in event and clears progress`() = runBlocking {
-        coEvery { networkInteractor.getSensorDenseLastData(any()) } returns denseResponse().copy(
+    fun `unauthorized response emits a sign in event and clears progress`() = runBlocking<Unit> {
+        whenever { networkInteractor.getSensorDenseLastData(any()) }.thenReturn(denseResponse().copy(
             result = RuuviNetworkResponse.errorResult,
             error = "Session expired",
             code = NetworkResponseLocalizer.ER_UNAUTHORIZED,
-        )
+        ))
         val event = async(context = Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             withTimeout(TIMEOUT.milliseconds) { interactor.syncEvents.first { it is NetworkSyncEvent.Unauthorised } }
         }
@@ -279,31 +288,31 @@ class NetworkDataSyncInteractorTest {
     }
 
     @Test
-    fun `exception during queued requests clears progress and preserves the sync date`() = runBlocking {
-        coEvery { requestExecutor.executeScheduledRequests() } throws IOException("Offline")
+    fun `exception during queued requests clears progress and preserves the sync date`() = runBlocking<Unit> {
+        whenever { requestExecutor.executeScheduledRequests() }.thenAnswer { throw IOException("Offline") }
 
         syncAndJoin(expectSuccess = false)
 
         assertFailedSync("Offline")
-        coVerify(exactly = 0) { networkInteractor.getSensorDenseLastData(any()) }
+        verifyBlocking(networkInteractor, never()) { getSensorDenseLastData(anyOrNull()) }
     }
 
     @Test
-    fun `sensor request exception clears progress without applying partial sync data`() = runBlocking {
-        coEvery { networkInteractor.getSensorDenseLastData(any()) } throws IOException("Connection lost")
+    fun `sensor request exception clears progress without applying partial sync data`() = runBlocking<Unit> {
+        whenever { networkInteractor.getSensorDenseLastData(any()) }.thenAnswer { throw IOException("Connection lost") }
 
         syncAndJoin(expectSuccess = false)
 
         assertFailedSync("Connection lost")
-        verify(exactly = 0) { sensorSettingsRepository.getSensorSettingsOrCreate(any()) }
-        verify(exactly = 0) { alertsSyncInteractor.updateAlertsFromNetwork(any()) }
-        verify(exactly = 0) { shareListInteractor.updateSharingInfo(any()) }
-        coVerify(exactly = 1) { requestExecutor.executeScheduledRequests() }
+        verify(sensorSettingsRepository, never()).getSensorSettingsOrCreate(anyOrNull())
+        verify(alertsSyncInteractor, never()).updateAlertsFromNetwork(anyOrNull())
+        verify(shareListInteractor, never()).updateSharingInfo(anyOrNull())
+        verifyBlocking(requestExecutor, times(1)) { executeScheduledRequests() }
     }
 
     @Test
-    fun `a failed sync can be retried successfully`() = runBlocking {
-        coEvery { networkInteractor.getSensorDenseLastData(any()) } returnsMany listOf(null, denseResponse())
+    fun `a failed sync can be retried successfully`() = runBlocking<Unit> {
+        whenever { networkInteractor.getSensorDenseLastData(any()) }.thenReturn(null, denseResponse())
 
         syncAndJoin(expectSuccess = false)
         assertFailedSync("Unknown error")
@@ -311,14 +320,14 @@ class NetworkDataSyncInteractorTest {
 
         assertSame(NetworkSyncEvent.Success, interactor.lastResult)
         assertFalse(interactor.syncInProgressFlow.value)
-        coVerify(exactly = 2) { networkInteractor.getSensorDenseLastData(any()) }
-        verify(exactly = 1) { preferencesRepository.setLastSyncDate(any()) }
+        verifyBlocking(networkInteractor, times(2)) { getSensorDenseLastData(any()) }
+        verify(preferencesRepository, times(1)).setLastSyncDate(any())
     }
 
     @Test
-    fun `stopping sync cancels in flight work and queued requests`() = runBlocking {
+    fun `stopping sync cancels in flight work and queued requests`() = runBlocking<Unit> {
         val started = CompletableDeferred<Unit>()
-        coEvery { networkInteractor.getSensorDenseLastData(any()) } coAnswers {
+        whenever { networkInteractor.getSensorDenseLastData(any()) } doSuspendableAnswer {
             started.complete(Unit)
             awaitCancellation()
         }
@@ -335,29 +344,29 @@ class NetworkDataSyncInteractorTest {
 
             assertTrue(job.isCancelled)
             assertFalse(interactor.syncInProgressFlow.value)
-            coVerify(exactly = 1) { requestExecutor.cancelAndJoinExecutingRequests(any()) }
-            verify(exactly = 0) { preferencesRepository.setLastSyncDate(any()) }
+            verifyBlocking(requestExecutor, times(1)) { cancelAndJoinExecutingRequests(any()) }
+            verify(preferencesRepository, never()).setLastSyncDate(anyOrNull())
         } finally {
             job.cancelAndJoin()
         }
     }
 
     @Test
-    fun `only cloud sensors absent from the response are removed`() = runBlocking {
+    fun `only cloud sensors absent from the response are removed`() = runBlocking<Unit> {
         val retained = stubSensor(denseSensor())
         val removed = SensorSettings(id = "removed-cloud-sensor", networkSensor = true)
         val bluetoothOnly = SensorSettings(id = "bluetooth-only", networkSensor = false)
-        every { sensorSettingsRepository.getSensorSettings() } returns listOf(retained, removed, bluetoothOnly)
+        whenever(sensorSettingsRepository.getSensorSettings()).thenReturn(listOf(retained, removed, bluetoothOnly))
 
         syncAndJoin()
 
-        verifyMockito(tagRepository).deleteSensorAndRelatives(removed.id)
-        verifyMockito(tagRepository).deleteSensorAndRelatives(anyMockito())
+        verify(tagRepository).deleteSensorAndRelatives(removed.id)
+        verify(tagRepository).deleteSensorAndRelatives(any())
         assertSame(NetworkSyncEvent.Success, interactor.lastResult)
     }
 
     @Test
-    fun `ownership is refreshed even when owned local metadata is newer`() = runBlocking {
+    fun `ownership is refreshed even when owned local metadata is newer`() = runBlocking<Unit> {
         val local = localSettings().copy(
             owner = "previous@example.com",
             networkSensor = false,
@@ -376,11 +385,11 @@ class NetworkDataSyncInteractorTest {
         assertEquals(true, saved.canShare)
         assertEquals("free", saved.subscriptionName)
         assertEquals("New local name", saved.name)
-        verify(exactly = 1) { networkInteractor.updateSensorToCloud(SYNC_SENSOR_ID) }
+        verify(networkInteractor, times(1)).updateSensorToCloud(SYNC_SENSOR_ID)
     }
 
     @Test
-    fun `newer cloud metadata replaces local name and calibration without uploading`() = runBlocking {
+    fun `newer cloud metadata replaces local name and calibration without uploading`() = runBlocking<Unit> {
         val sensor = denseSensor().copy(
             name = "Updated cloud name",
             lastUpdated = 200L,
@@ -397,11 +406,11 @@ class NetworkDataSyncInteractorTest {
         assertEquals(sensor.offsetTemperature, requireNotNull(saved.temperatureOffset), 0.0)
         assertEquals(sensor.offsetHumidity, requireNotNull(saved.humidityOffset), 0.0)
         assertEquals(sensor.offsetPressure, requireNotNull(saved.pressureOffset), 0.0)
-        verify(exactly = 0) { networkInteractor.updateSensorToCloud(any()) }
+        verify(networkInteractor, never()).updateSensorToCloud(anyOrNull())
     }
 
     @Test
-    fun `shared sensor does not upload newer local metadata as its owner`() = runBlocking {
+    fun `shared sensor does not upload newer local metadata as its owner`() = runBlocking<Unit> {
         stubSensor(
             denseSensor().copy(owner = "someone-else@example.com"),
             localSettings().copy(lastUpdated = 300L),
@@ -409,12 +418,12 @@ class NetworkDataSyncInteractorTest {
 
         syncAndJoin()
 
-        verify(exactly = 0) { networkInteractor.updateSensorToCloud(any()) }
+        verify(networkInteractor, never()).updateSensorToCloud(anyOrNull())
         assertSame(NetworkSyncEvent.Success, interactor.lastResult)
     }
 
     @Test
-    fun `newer local sensor settings are uploaded with their own timestamps`() = runBlocking {
+    fun `newer local sensor settings are uploaded with their own timestamps`() = runBlocking<Unit> {
         stubSensor(
             denseSensor().copy(settings = cloudSensorSettings(timestamp = 100L)),
             localSettings().copy(
@@ -429,28 +438,28 @@ class NetworkDataSyncInteractorTest {
 
         syncAndJoin()
 
-        verify { networkInteractor.updateSensorSetting(SYNC_SENSOR_ID, SensorSettings_displayOrder, "temperature,humidity", 200L) }
-        verify { networkInteractor.updateSensorSetting(SYNC_SENSOR_ID, SensorSettings_defaultDisplayOrder, "false", 300L) }
-        verify { networkInteractor.updateSensorSetting(SYNC_SENSOR_ID, SensorSettings_description, "", 400L) }
-        verify(exactly = 0) { sensorSettingsRepository.newDisplayOrder(any(), any(), any()) }
-        verify(exactly = 0) { sensorSettingsRepository.updateUseDefaultSensorOrder(any(), any(), any()) }
-        verify(exactly = 0) { sensorSettingsRepository.newDescription(any(), any(), any()) }
+        verify(networkInteractor).updateSensorSetting(SYNC_SENSOR_ID, SensorSettings_displayOrder, "temperature,humidity", 200L)
+        verify(networkInteractor).updateSensorSetting(SYNC_SENSOR_ID, SensorSettings_defaultDisplayOrder, "false", 300L)
+        verify(networkInteractor).updateSensorSetting(SYNC_SENSOR_ID, SensorSettings_description, "", 400L)
+        verify(sensorSettingsRepository, never()).newDisplayOrder(anyOrNull(), anyOrNull(), anyOrNull())
+        verify(sensorSettingsRepository, never()).updateUseDefaultSensorOrder(anyOrNull(), anyOrNull(), anyOrNull())
+        verify(sensorSettingsRepository, never()).newDescription(anyOrNull(), anyOrNull(), anyOrNull())
     }
 
     @Test
-    fun `newer cloud sensor settings are applied with their original timestamps`() = runBlocking {
+    fun `newer cloud sensor settings are applied with their original timestamps`() = runBlocking<Unit> {
         stubSensor(denseSensor().copy(settings = cloudSensorSettings(timestamp = 200L)))
 
         syncAndJoin()
 
-        verify { sensorSettingsRepository.newDisplayOrder(SYNC_SENSOR_ID, "humidity,temperature", 200L) }
-        verify { sensorSettingsRepository.updateUseDefaultSensorOrder(SYNC_SENSOR_ID, false, 200L) }
-        verify { sensorSettingsRepository.newDescription(SYNC_SENSOR_ID, "Cloud description", 200L) }
-        verify(exactly = 0) { networkInteractor.updateSensorSetting(any(), any(), any(), any()) }
+        verify(sensorSettingsRepository).newDisplayOrder(SYNC_SENSOR_ID, "humidity,temperature", 200L)
+        verify(sensorSettingsRepository).updateUseDefaultSensorOrder(SYNC_SENSOR_ID, false, 200L)
+        verify(sensorSettingsRepository).newDescription(SYNC_SENSOR_ID, "Cloud description", 200L)
+        verify(networkInteractor, never()).updateSensorSetting(anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull())
     }
 
     @Test
-    fun `only newest measurement activates the sensor and free plan history`() = runBlocking {
+    fun `only newest measurement activates the sensor and free plan history`() = runBlocking<Unit> {
         stubSensor(denseSensor().copy(measurements = listOf(
             measurement(2L),
             measurement(3L, rssi = -40),
@@ -460,18 +469,18 @@ class NetworkDataSyncInteractorTest {
         syncAndJoin()
 
         val reading = argumentCaptor<TagSensorReading>()
-        verifyMockito(tagRepository).activateSensor(reading.capture())
+        verify(tagRepository).activateSensor(reading.capture())
         assertEquals(SYNC_SENSOR_ID, reading.firstValue.ruuviTagId)
         assertEquals(Date(3_000L), reading.firstValue.createdAt)
         assertEquals(-40, reading.firstValue.rssi)
         assertEquals(20.5, requireNotNull(reading.firstValue.temperature), 0.0)
-        verify(exactly = 1) { sensorHistoryRepository.insertPoint(reading.firstValue) }
-        verify(exactly = 1) { sensorSettingsRepository.updateNetworkLastSync(SYNC_SENSOR_ID, Date(3_000L)) }
-        coVerify(exactly = 0) { networkInteractor.getSensorData(any()) }
+        verify(sensorHistoryRepository, times(1)).insertPoint(reading.firstValue)
+        verify(sensorSettingsRepository, times(1)).updateNetworkLastSync(SYNC_SENSOR_ID, Date(3_000L))
+        verifyBlocking(networkInteractor, never()) { getSensorData(anyOrNull()) }
     }
 
     @Test
-    fun `already synced latest measurement is not inserted into history again`() = runBlocking {
+    fun `already synced latest measurement is not inserted into history again`() = runBlocking<Unit> {
         stubSensor(
             denseSensor().copy(measurements = listOf(measurement(3L))),
             localSettings().copy(networkLastSync = Date(3_000L)),
@@ -479,12 +488,12 @@ class NetworkDataSyncInteractorTest {
 
         syncAndJoin()
 
-        verifyMockito(tagRepository).activateSensor(anyMockito())
-        verify(exactly = 0) { sensorHistoryRepository.insertPoint(any()) }
+        verify(tagRepository).activateSensor(any())
+        verify(sensorHistoryRepository, never()).insertPoint(anyOrNull())
     }
 
     @Test
-    fun `subscribed sensor fetches history instead of separately inserting the latest point`() = runBlocking {
+    fun `subscribed sensor fetches history instead of separately inserting the latest point`() = runBlocking<Unit> {
         val sensor = denseSensor()
         stubSensor(sensor.copy(
             subscription = sensor.subscription.copy(maxHistoryDays = 7),
@@ -493,40 +502,40 @@ class NetworkDataSyncInteractorTest {
 
         syncAndJoin()
 
-        verifyMockito(tagRepository).activateSensor(anyMockito())
-        verify(exactly = 0) { sensorHistoryRepository.insertPoint(any()) }
-        coVerify(exactly = 1) { networkInteractor.getSensorData(match { it.sensor == SYNC_SENSOR_ID }) }
+        verify(tagRepository).activateSensor(any())
+        verify(sensorHistoryRepository, never()).insertPoint(anyOrNull())
+        verifyBlocking(networkInteractor, times(1)) { getSensorData(argThat<GetSensorDataRequest> { this.sensor == SYNC_SENSOR_ID }) }
     }
 
     @Test
-    fun `history download exception fails the overall sync without advancing checkpoints`() = runBlocking {
+    fun `history download exception fails the overall sync without advancing checkpoints`() = runBlocking<Unit> {
         val sensor = denseSensor()
         stubSensor(sensor.copy(subscription = sensor.subscription.copy(maxHistoryDays = 7)))
-        coEvery { networkInteractor.getSensorData(any()) } throws IOException("History unavailable")
+        whenever { networkInteractor.getSensorData(any()) }.thenAnswer { throw IOException("History unavailable") }
 
         syncAndJoin(expectSuccess = false)
 
         assertFailedSync("History unavailable")
         verifyNoHistoryWrites()
-        verify(exactly = 0) { alertsSyncInteractor.updateAlertsFromNetwork(any()) }
-        verify(exactly = 0) { shareListInteractor.updateSharingInfo(any()) }
-        coVerify(exactly = 1) { requestExecutor.executeScheduledRequests() }
+        verify(alertsSyncInteractor, never()).updateAlertsFromNetwork(anyOrNull())
+        verify(shareListInteractor, never()).updateSharingInfo(anyOrNull())
+        verifyBlocking(requestExecutor, times(1)) { executeScheduledRequests() }
     }
 
     @Test
-    fun `queued image upload prevents cloud image download`() = runBlocking {
+    fun `queued image upload prevents cloud image download`() = runBlocking<Unit> {
         stubSensor(denseSensor().copy(picture = "https://example.com/cloud-image.jpg"))
-        every { requestExecutor.gotAnyImagesInSync(SYNC_SENSOR_ID) } returns true
+        whenever(requestExecutor.gotAnyImagesInSync(SYNC_SENSOR_ID)).thenReturn(true)
 
         syncAndJoin()
 
-        coVerify(exactly = 0) { imageInteractor.downloadImage(any(), any()) }
-        verify(exactly = 0) { sensorSettingsRepository.setDefaultSensorBackground(any(), any()) }
+        verifyBlocking(imageInteractor, never()) { downloadImage(anyOrNull(), anyOrNull()) }
+        verify(sensorSettingsRepository, never()).setDefaultSensorBackground(anyOrNull(), anyOrNull())
         assertSame(NetworkSyncEvent.Success, interactor.lastResult)
     }
 
     @Test
-    fun `first sync of a newer local sensor uploads metadata and applies the cloud image`() = runBlocking {
+    fun `first sync of a newer local sensor uploads metadata and applies the cloud image`() = runBlocking<Unit> {
         val local = localSettings().copy(
             owner = null,
             networkSensor = false,
@@ -536,20 +545,14 @@ class NetworkDataSyncInteractorTest {
         val sensor = denseSensor().copy(picture = CLOUD_PICTURE)
         val saved = stubSensor(sensor, local)
         // Run the real repository mutation against the stubbed settings row.
-        every {
-            sensorSettingsRepository.updateSensorBackground(any(), any(), any(), any(), any(), any())
-        } answers { callOriginal() }
-        mockkStatic(Uri::class)
-        try {
-            every { Uri.fromFile(any()) } returns mockk { every { this@mockk.toString() } returns CLOUD_FILE_URI }
+        doCallRealMethod().whenever(sensorSettingsRepository)
+            .updateSensorBackground(any(), anyOrNull(), anyOrNull(), anyOrNull(), any(), anyOrNull())
+        fileUriFor = { CLOUD_FILE_URI }
 
-            syncAndJoin()
-        } finally {
-            unmockkStatic(Uri::class)
-        }
+        syncAndJoin()
 
-        verify(exactly = 1) { networkInteractor.updateSensorToCloud(SYNC_SENSOR_ID) }
-        coVerify(exactly = 1) { imageInteractor.downloadImage(any(), CLOUD_PICTURE) }
+        verify(networkInteractor, times(1)).updateSensorToCloud(SYNC_SENSOR_ID)
+        verifyBlocking(imageInteractor, times(1)) { downloadImage(any(), eq(CLOUD_PICTURE)) }
         assertEquals("Local default name", saved.name)
         assertEquals(CLOUD_PICTURE, saved.imageUrl)
         assertEquals(CLOUD_FILE_URI, saved.userBackground)
@@ -557,93 +560,90 @@ class NetworkDataSyncInteractorTest {
         assertEquals(sensor.lastUpdated, saved.backgroundTimestamp)
         // The older cloud image timestamp must not roll back the pending local metadata.
         assertEquals(300L, saved.lastUpdated)
-        verify(exactly = 0) { sensorSettingsRepository.setDefaultSensorBackground(any(), any()) }
+        verify(sensorSettingsRepository, never()).setDefaultSensorBackground(anyOrNull(), anyOrNull())
     }
 
     @Test
-    fun `newer local metadata with an unchanged cloud image does not download it again`() = runBlocking {
+    fun `newer local metadata with an unchanged cloud image does not download it again`() = runBlocking<Unit> {
         val local = localSettings().copy(lastUpdated = 300L, imageUrl = CLOUD_PICTURE)
         stubSensor(denseSensor().copy(picture = CLOUD_PICTURE), local)
 
         syncAndJoin()
 
-        verify(exactly = 1) { networkInteractor.updateSensorToCloud(SYNC_SENSOR_ID) }
-        coVerify(exactly = 0) { imageInteractor.downloadImage(any(), any()) }
-        verify(exactly = 0) { sensorSettingsRepository.setDefaultSensorBackground(any(), any()) }
+        verify(networkInteractor, times(1)).updateSensorToCloud(SYNC_SENSOR_ID)
+        verifyBlocking(imageInteractor, never()) { downloadImage(anyOrNull(), anyOrNull()) }
+        verify(sensorSettingsRepository, never()).setDefaultSensorBackground(anyOrNull(), anyOrNull())
     }
 
     @Test
-    fun `newer cloud metadata and a new cloud image are both applied`() = runBlocking {
+    fun `newer cloud metadata and a new cloud image are both applied`() = runBlocking<Unit> {
         val sensor = denseSensor().copy(name = "Cloud name", lastUpdated = 200L, picture = CLOUD_PICTURE)
         val saved = stubSensor(sensor)
 
         syncAndJoin()
 
-        verify(exactly = 0) { networkInteractor.updateSensorToCloud(any()) }
+        verify(networkInteractor, never()).updateSensorToCloud(anyOrNull())
         assertEquals("Cloud name", saved.name)
         assertEquals(CLOUD_PICTURE, saved.imageUrl)
-        coVerify(exactly = 1) { imageInteractor.downloadImage(any(), CLOUD_PICTURE) }
+        verifyBlocking(imageInteractor, times(1)) { downloadImage(any(), eq(CLOUD_PICTURE)) }
     }
 
     @Test
-    fun `image upload finishing during history sync keeps the newer local background`() = runBlocking {
+    fun `image upload finishing during history sync keeps the newer local background`() = runBlocking<Unit> {
         val sensor = denseSensor().copy(
             picture = CLOUD_PICTURE,
             subscription = denseSensor().subscription.copy(maxHistoryDays = 7),
         )
         val saved = stubSensor(sensor)
-        every { requestExecutor.gotAnyImagesInSync(SYNC_SENSOR_ID) } returns false
-        coEvery { networkInteractor.getSensorData(any()) } answers {
+        whenever(requestExecutor.gotAnyImagesInSync(SYNC_SENSOR_ID)).thenReturn(false)
+        whenever { networkInteractor.getSensorData(any()) } doAnswer {
             simulateCompletedUpload(saved)
             null
         }
 
         syncAndJoin()
 
-        coVerify(exactly = 1) { networkInteractor.getSensorData(any()) }
-        coVerify(exactly = 0) { imageInteractor.downloadImage(any(), any()) }
-        verify(exactly = 0) {
-            sensorSettingsRepository.updateSensorBackground(any(), any(), any(), any(), any(), any())
-        }
-        verify(exactly = 0) { sensorSettingsRepository.setDefaultSensorBackground(any(), any()) }
+        verifyBlocking(networkInteractor, times(1)) { getSensorData(any()) }
+        verifyBlocking(imageInteractor, never()) { downloadImage(anyOrNull(), anyOrNull()) }
+        verify(sensorSettingsRepository, never())
+            .updateSensorBackground(anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull())
+        verify(sensorSettingsRepository, never()).setDefaultSensorBackground(anyOrNull(), anyOrNull())
         assertEquals(UPLOADED_FILE_URI, saved.userBackground)
         assertEquals(UPLOADED_GUID, saved.networkBackground)
         assertEquals(UPLOADED_TIMESTAMP, saved.backgroundTimestamp)
     }
 
     @Test
-    fun `image upload finishing during history sync is not reset by an empty cloud picture`() = runBlocking {
+    fun `image upload finishing during history sync is not reset by an empty cloud picture`() = runBlocking<Unit> {
         val sensor = denseSensor().copy(subscription = denseSensor().subscription.copy(maxHistoryDays = 7))
         val saved = stubSensor(sensor, localSettings().copy(imageUrl = "https://example.com/old.jpg"))
-        coEvery { networkInteractor.getSensorData(any()) } answers {
+        whenever { networkInteractor.getSensorData(any()) } doAnswer {
             simulateCompletedUpload(saved)
             null
         }
 
         syncAndJoin()
 
-        verify(exactly = 0) {
-            sensorSettingsRepository.updateSensorBackground(any(), any(), any(), any(), any(), any())
-        }
-        verify(exactly = 0) { sensorSettingsRepository.setDefaultSensorBackground(any(), any()) }
+        verify(sensorSettingsRepository, never())
+            .updateSensorBackground(anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull())
+        verify(sensorSettingsRepository, never()).setDefaultSensorBackground(anyOrNull(), anyOrNull())
         assertEquals(UPLOADED_FILE_URI, saved.userBackground)
         assertEquals(UPLOADED_GUID, saved.networkBackground)
     }
 
     @Test
-    fun `image upload finishing during cloud image download keeps the newer local background`() = runBlocking {
+    fun `image upload finishing during cloud image download keeps the newer local background`() = runBlocking<Unit> {
         val saved = stubSensor(denseSensor().copy(picture = CLOUD_PICTURE))
-        coEvery { imageInteractor.downloadImage(any(), CLOUD_PICTURE) } answers {
+        whenever { imageInteractor.downloadImage(any(), eq(CLOUD_PICTURE)) } doAnswer {
             simulateCompletedUpload(saved)
-            mockk(relaxed = true)
+            mock()
         }
 
         syncAndJoin()
 
-        coVerify(exactly = 1) { imageInteractor.downloadImage(any(), CLOUD_PICTURE) }
-        verify(exactly = 0) {
-            sensorSettingsRepository.updateSensorBackground(any(), any(), any(), any(), any(), any())
-        }
+        verifyBlocking(imageInteractor, times(1)) { downloadImage(any(), eq(CLOUD_PICTURE)) }
+        verify(sensorSettingsRepository, never())
+            .updateSensorBackground(anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull())
         assertEquals(UPLOADED_FILE_URI, saved.userBackground)
     }
 
@@ -655,7 +655,7 @@ class NetworkDataSyncInteractorTest {
     }
 
     @Test
-    fun `empty cloud picture preserves a local user background`() = runBlocking {
+    fun `empty cloud picture preserves a local user background`() = runBlocking<Unit> {
         stubSensor(
             denseSensor(),
             localSettings().copy(userBackground = "file:///local-photo.jpg", imageUrl = "https://example.com/old.jpg"),
@@ -663,175 +663,163 @@ class NetworkDataSyncInteractorTest {
 
         syncAndJoin()
 
-        verify {
-            sensorSettingsRepository.updateSensorBackground(
-                sensorId = SYNC_SENSOR_ID,
-                userBackground = "file:///local-photo.jpg",
-                defaultBackground = 0,
-                networkBackground = null,
-                timestamp = 100L,
-                imageUrl = "",
+        verify(sensorSettingsRepository).updateSensorBackground(
+            sensorId = SYNC_SENSOR_ID,
+            userBackground = "file:///local-photo.jpg",
+            defaultBackground = 0,
+            networkBackground = null,
+            timestamp = 100L,
+            imageUrl = "",
             )
-        }
-        verify(exactly = 0) { sensorSettingsRepository.setDefaultSensorBackground(any(), any()) }
+        verify(sensorSettingsRepository, never()).setDefaultSensorBackground(anyOrNull(), anyOrNull())
     }
 
     @Test
-    fun `image download failure restores a default and does not abort sync`() = runBlocking {
+    fun `image download failure restores a default and does not abort sync`() = runBlocking<Unit> {
         stubSensor(denseSensor().copy(picture = "https://example.com/cloud-image.jpg"))
-        coEvery { imageInteractor.downloadImage(any(), any()) } throws IOException("Image unavailable")
+        whenever { imageInteractor.downloadImage(any(), any()) }.thenAnswer { throw IOException("Image unavailable") }
 
         syncAndJoin()
 
-        coVerify(exactly = 1) { imageInteractor.downloadImage(any(), "https://example.com/cloud-image.jpg") }
-        verify(exactly = 1) { sensorSettingsRepository.setDefaultSensorBackground(SYNC_SENSOR_ID, 0) }
+        verifyBlocking(imageInteractor, times(1)) { downloadImage(any(), eq("https://example.com/cloud-image.jpg")) }
+        verify(sensorSettingsRepository, times(1)).setDefaultSensorBackground(SYNC_SENSOR_ID, 0)
         assertSame(NetworkSyncEvent.Success, interactor.lastResult)
     }
 
     @Test
-    fun `history is not requested without local sensor settings`() = runBlocking {
-        every { sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID) } returns null
+    fun `history is not requested without local sensor settings`() = runBlocking<Unit> {
+        whenever(sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID)).thenReturn(null)
 
         interactor.syncSensorDataForPeriod(SYNC_SENSOR_ID, 24)
 
-        coVerify(exactly = 0) { networkInteractor.getSensorData(any()) }
+        verifyBlocking(networkInteractor, never()) { getSensorData(anyOrNull()) }
         verifyNoHistoryWrites()
     }
 
     @Test
-    fun `recent history sync skips downloading the last minute again`() = runBlocking {
-        every { sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID) } returns localSettings().copy(
+    fun `recent history sync skips downloading the last minute again`() = runBlocking<Unit> {
+        whenever(sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID)).thenReturn(localSettings().copy(
             networkHistoryLastSync = Date(),
-        )
+        ))
 
         interactor.syncSensorDataForPeriod(SYNC_SENSOR_ID, 24)
 
-        coVerify(exactly = 0) { networkInteractor.getSensorData(any()) }
+        verifyBlocking(networkInteractor, never()) { getSensorData(anyOrNull()) }
         verifyNoHistoryWrites()
     }
 
     @Test
-    fun `history request resumes one second after a newer local watermark`() = runBlocking {
+    fun `history request resumes one second after a newer local watermark`() = runBlocking<Unit> {
         val lastSync = Date(System.currentTimeMillis() - TimeUnit.HOURS.toMillis(2))
-        every { sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID) } returns localSettings().copy(
+        whenever(sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID)).thenReturn(localSettings().copy(
             networkHistoryLastSync = lastSync,
-        )
+        ))
 
         interactor.syncSensorDataForPeriod(SYNC_SENSOR_ID, 24)
 
-        coVerify(exactly = 1) {
-            networkInteractor.getSensorData(GetSensorDataRequest(
-                sensor = SYNC_SENSOR_ID,
-                since = Date(lastSync.time + 1_000L),
-                sort = SortMode.ASCENDING,
-                limit = 5_000,
-                mode = SensorDataMode.MIXED,
-            ))
-        }
+        verifyBlocking(networkInteractor, times(1)) { getSensorData(GetSensorDataRequest(
+            sensor = SYNC_SENSOR_ID,
+            since = Date(lastSync.time + 1_000L),
+            sort = SortMode.ASCENDING,
+            limit = 5_000,
+            mode = SensorDataMode.MIXED,
+            )) }
         verifyNoHistoryWrites()
     }
 
     @Test
-    fun `old watermark does not extend the requested history window`() = runBlocking {
-        every { sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID) } returns localSettings().copy(
+    fun `old watermark does not extend the requested history window`() = runBlocking<Unit> {
+        whenever(sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID)).thenReturn(localSettings().copy(
             networkHistoryLastSync = Date(0L),
-        )
+        ))
         val before = System.currentTimeMillis()
 
         interactor.syncSensorDataForPeriod(SYNC_SENSOR_ID, 24)
 
-        val request = slot<GetSensorDataRequest>()
-        coVerify(exactly = 1) { networkInteractor.getSensorData(capture(request)) }
+        val request = argumentCaptor<GetSensorDataRequest>()
+        verifyBlocking(networkInteractor, times(1)) { getSensorData(request.capture()) }
         val day = TimeUnit.HOURS.toMillis(24)
-        assertTrue(requireNotNull(request.captured.since).time in (before - day)..(System.currentTimeMillis() - day))
-        assertEquals(SortMode.ASCENDING, request.captured.sort)
-        assertEquals(SensorDataMode.MIXED, request.captured.mode)
-        assertEquals(5_000, request.captured.limit)
-        assertNull(request.captured.until)
+        assertTrue(requireNotNull(request.lastValue.since).time in (before - day)..(System.currentTimeMillis() - day))
+        assertEquals(SortMode.ASCENDING, request.lastValue.sort)
+        assertEquals(SensorDataMode.MIXED, request.lastValue.mode)
+        assertEquals(5_000, request.lastValue.limit)
+        assertNull(request.lastValue.until)
     }
 
     @Test
-    fun `history pages advance from the maximum timestamp and persist a single batch`() = runBlocking {
-        every { sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID) } returns localSettings()
-        coEvery { networkInteractor.getSensorData(any()) } returnsMany listOf(
-            historyResponse(measurement(30L), measurement(10L)),
+    fun `history pages advance from the maximum timestamp and persist a single batch`() = runBlocking<Unit> {
+        whenever(sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID)).thenReturn(localSettings())
+        whenever { networkInteractor.getSensorData(any()) }.thenReturn(historyResponse(measurement(30L), measurement(10L)),
             historyResponse(measurement(40L)),
-            historyResponse(),
-        )
+            historyResponse())
 
         interactor.syncSensorDataForPeriod(SYNC_SENSOR_ID, 24)
 
-        val requests = mutableListOf<GetSensorDataRequest>()
-        coVerify(exactly = 2) { networkInteractor.getSensorData(capture(requests)) }
-        assertEquals(Date(31_000L), requests[1].since)
-        val readings = slot<List<TagSensorReading>>()
-        verify(exactly = 1) { sensorHistoryRepository.bulkInsert(SYNC_SENSOR_ID, capture(readings)) }
-        assertEquals(listOf(30_000L, 10_000L, 40_000L), readings.captured.map { it.createdAt.time })
-        assertTrue(readings.captured.all { it.ruuviTagId == SYNC_SENSOR_ID && it.rssi == -60 })
-        verify(exactly = 1) { sensorSettingsRepository.updateNetworkHistoryLastSync(SYNC_SENSOR_ID, Date(40_000L)) }
+        val requests = argumentCaptor<GetSensorDataRequest>()
+        verifyBlocking(networkInteractor, times(2)) { getSensorData(requests.capture()) }
+        assertEquals(Date(31_000L), requests.secondValue.since)
+        val readings = argumentCaptor<List<TagSensorReading>>()
+        verify(sensorHistoryRepository, times(1)).bulkInsert(eq(SYNC_SENSOR_ID), readings.capture())
+        assertEquals(listOf(30_000L, 10_000L, 40_000L), readings.lastValue.map { it.createdAt.time })
+        assertTrue(readings.lastValue.all { it.ruuviTagId == SYNC_SENSOR_ID && it.rssi == -60 })
+        verify(sensorSettingsRepository, times(1)).updateNetworkHistoryLastSync(SYNC_SENSOR_ID, Date(40_000L))
     }
 
     @Test
-    fun `history pagination stops once the newest point is within the last minute`() = runBlocking {
-        every { sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID) } returns localSettings()
+    fun `history pagination stops once the newest point is within the last minute`() = runBlocking<Unit> {
+        whenever(sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID)).thenReturn(localSettings())
         val now = System.currentTimeMillis() / 1000
-        coEvery { networkInteractor.getSensorData(any()) } returnsMany listOf(
-            historyResponse(measurement(now - 10), measurement(now - 5)),
-            historyResponse(),
-        )
+        whenever { networkInteractor.getSensorData(any()) }.thenReturn(historyResponse(measurement(now - 10), measurement(now - 5)),
+            historyResponse())
 
         interactor.syncSensorDataForPeriod(SYNC_SENSOR_ID, 24)
 
-        coVerify(exactly = 1) { networkInteractor.getSensorData(any()) }
-        verify(exactly = 1) { sensorHistoryRepository.bulkInsert(SYNC_SENSOR_ID, match { it.size == 2 }) }
-        verify { sensorSettingsRepository.updateNetworkHistoryLastSync(SYNC_SENSOR_ID, Date((now - 5) * 1000)) }
+        verifyBlocking(networkInteractor, times(1)) { getSensorData(any()) }
+        verify(sensorHistoryRepository, times(1)).bulkInsert(eq(SYNC_SENSOR_ID), argThat { size == 2 })
+        verify(sensorSettingsRepository).updateNetworkHistoryLastSync(SYNC_SENSOR_ID, Date((now - 5) * 1000))
     }
 
     @Test
-    fun `empty history page does not advance the watermark`() = runBlocking {
-        every { sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID) } returns localSettings()
-        coEvery { networkInteractor.getSensorData(any()) } returns historyResponse()
+    fun `empty history page does not advance the watermark`() = runBlocking<Unit> {
+        whenever(sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID)).thenReturn(localSettings())
+        whenever { networkInteractor.getSensorData(any()) }.thenReturn(historyResponse())
 
         interactor.syncSensorDataForPeriod(SYNC_SENSOR_ID, 24)
 
-        coVerify(exactly = 1) { networkInteractor.getSensorData(any()) }
+        verifyBlocking(networkInteractor, times(1)) { getSensorData(any()) }
         verifyNoHistoryWrites()
     }
 
     @Test
-    fun `malformed and legacy air measurements are excluded from history and its watermark`() = runBlocking {
-        every { sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID) } returns localSettings()
-        every { BluetoothLibrary.decode(SYNC_SENSOR_ID, "invalid", any()) } throws IllegalArgumentException("Invalid data")
-        every { BluetoothLibrary.decode(SYNC_SENSOR_ID, "legacy-6", any()) } returns FoundRuuviTag(dataFormat = 0x06)
-        every { BluetoothLibrary.decode(SYNC_SENSOR_ID, "legacy-f0", any()) } returns FoundRuuviTag(dataFormat = 0xF0)
-        coEvery { networkInteractor.getSensorData(any()) } returnsMany listOf(
-            historyResponse(
+    fun `malformed and legacy air measurements are excluded from history and its watermark`() = runBlocking<Unit> {
+        whenever(sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID)).thenReturn(localSettings())
+        whenever(decodeMeasurement.invoke(eq(SYNC_SENSOR_ID), eq("invalid"), any())).thenThrow(IllegalArgumentException("Invalid data"))
+        whenever(decodeMeasurement.invoke(eq(SYNC_SENSOR_ID), eq("legacy-6"), any())).thenReturn(FoundRuuviTag(dataFormat = 0x06))
+        whenever(decodeMeasurement.invoke(eq(SYNC_SENSOR_ID), eq("legacy-f0"), any())).thenReturn(FoundRuuviTag(dataFormat = 0xF0))
+        whenever { networkInteractor.getSensorData(any()) }.thenReturn(historyResponse(
                 measurement(10L),
                 measurement(20L, data = ""),
                 measurement(30L, data = "invalid"),
                 measurement(40L, data = "legacy-6"),
                 measurement(50L, data = "legacy-f0"),
             ),
-            historyResponse(),
-        )
+            historyResponse())
 
         interactor.syncSensorDataForPeriod(SYNC_SENSOR_ID, 24)
 
-        val readings = slot<List<TagSensorReading>>()
-        verify(exactly = 1) { sensorHistoryRepository.bulkInsert(SYNC_SENSOR_ID, capture(readings)) }
-        assertEquals(listOf(Date(10_000L)), readings.captured.map { it.createdAt })
-        verify(exactly = 1) { sensorSettingsRepository.updateNetworkHistoryLastSync(SYNC_SENSOR_ID, Date(10_000L)) }
-        verify(exactly = 0) { BluetoothLibrary.decode(any(), "", any()) }
+        val readings = argumentCaptor<List<TagSensorReading>>()
+        verify(sensorHistoryRepository, times(1)).bulkInsert(eq(SYNC_SENSOR_ID), readings.capture())
+        assertEquals(listOf(Date(10_000L)), readings.lastValue.map { it.createdAt })
+        verify(sensorSettingsRepository, times(1)).updateNetworkHistoryLastSync(SYNC_SENSOR_ID, Date(10_000L))
+        verify(decodeMeasurement, never()).invoke(anyOrNull(), eq(""), anyOrNull())
     }
 
     @Test
-    fun `undecodable history does not create an empty batch or update its watermark`() = runBlocking {
-        every { sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID) } returns localSettings()
-        every { BluetoothLibrary.decode(SYNC_SENSOR_ID, "invalid", any()) } throws IllegalArgumentException("Invalid data")
-        coEvery { networkInteractor.getSensorData(any()) } returnsMany listOf(
-            historyResponse(measurement(10L, data = "invalid")),
-            historyResponse(),
-        )
+    fun `undecodable history does not create an empty batch or update its watermark`() = runBlocking<Unit> {
+        whenever(sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID)).thenReturn(localSettings())
+        whenever(decodeMeasurement.invoke(eq(SYNC_SENSOR_ID), eq("invalid"), any())).thenThrow(IllegalArgumentException("Invalid data"))
+        whenever { networkInteractor.getSensorData(any()) }.thenReturn(historyResponse(measurement(10L, data = "invalid")),
+            historyResponse())
 
         interactor.syncSensorDataForPeriod(SYNC_SENSOR_ID, 24)
 
@@ -839,23 +827,21 @@ class NetworkDataSyncInteractorTest {
     }
 
     @Test
-    fun `getSince preserves the requested sensor date and page size`() = runBlocking {
+    fun `getSince preserves the requested sensor date and page size`() = runBlocking<Unit> {
         val since = Date(123_000L)
         val response = historyResponse()
-        coEvery { networkInteractor.getSensorData(any()) } returns response
+        whenever { networkInteractor.getSensorData(any()) }.thenReturn(response)
 
         val result = interactor.getSince(SYNC_SENSOR_ID, since, 250)
 
         assertSame(response, result)
-        coVerify(exactly = 1) {
-            networkInteractor.getSensorData(GetSensorDataRequest(
-                sensor = SYNC_SENSOR_ID,
-                since = since,
-                sort = SortMode.ASCENDING,
-                limit = 250,
-                mode = SensorDataMode.MIXED,
-            ))
-        }
+        verifyBlocking(networkInteractor, times(1)) { getSensorData(GetSensorDataRequest(
+            sensor = SYNC_SENSOR_ID,
+            since = since,
+            sort = SortMode.ASCENDING,
+            limit = 250,
+            mode = SensorDataMode.MIXED,
+            )) }
     }
 
     private suspend fun syncAndJoin(expectSuccess: Boolean = true) {
@@ -878,20 +864,21 @@ class NetworkDataSyncInteractorTest {
     private fun assertFailedSync(message: String) {
         assertEquals(message, (interactor.lastResult as? NetworkSyncEvent.Error)?.message)
         assertFalse(interactor.syncInProgressFlow.value)
-        verify(exactly = 0) { preferencesRepository.setLastSyncDate(any()) }
+        verify(preferencesRepository, never()).setLastSyncDate(anyOrNull())
     }
 
     private fun verifyNoHistoryWrites() {
-        verify(exactly = 0) { sensorHistoryRepository.bulkInsert(any(), any()) }
-        verify(exactly = 0) { sensorSettingsRepository.updateNetworkHistoryLastSync(any(), any()) }
+        verify(sensorHistoryRepository, never()).bulkInsert(anyOrNull(), anyOrNull())
+        verify(sensorSettingsRepository, never()).updateNetworkHistoryLastSync(anyOrNull(), anyOrNull())
     }
 
     private fun stubSensor(sensor: SensorsDenseInfo, local: SensorSettings = localSettings()): SensorSettings {
-        val saved = spyk(local)
-        every { saved.update() } returns true
-        every { sensorSettingsRepository.getSensorSettingsOrCreate(sensor.sensor) } returns saved
-        every { sensorSettingsRepository.getSensorSettings(sensor.sensor) } returns saved
-        coEvery { networkInteractor.getSensorDenseLastData(any()) } returns denseResponse(sensor)
+        val saved = spy(local)
+        // doReturn: stubbing a spy with whenever would run the real database update.
+        doReturn(true).whenever(saved).update()
+        whenever(sensorSettingsRepository.getSensorSettingsOrCreate(sensor.sensor)).thenReturn(saved)
+        whenever(sensorSettingsRepository.getSensorSettings(sensor.sensor)).thenReturn(saved)
+        whenever { networkInteractor.getSensorDenseLastData(any()) }.thenReturn(denseResponse(sensor))
         return saved
     }
 
@@ -941,6 +928,7 @@ class NetworkDataSyncInteractorTest {
         private const val TIMEOUT = 5_000L
         private const val CLOUD_PICTURE = "https://example.com/images/cloud-guid.jpg"
         private const val CLOUD_FILE_URI = "file:///cloud-guid.jpg"
+        private const val CLOUD_IMAGE_FILENAME = "cloud-image.jpg"
         private const val UPLOADED_FILE_URI = "file:///uploaded-photo.jpg"
         private const val UPLOADED_GUID = "uploaded-guid"
         private const val UPLOADED_TIMESTAMP = 500L

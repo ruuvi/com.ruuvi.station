@@ -7,22 +7,24 @@ import com.ruuvi.station.database.domain.AlarmRepository
 import com.ruuvi.station.firebase.data.AlertMessage
 import com.ruuvi.station.units.domain.UnitsConverter
 import com.ruuvi.station.units.model.UnitType.TemperatureUnit
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 class PushAlertInteractorTest {
-    private val notificationInteractor = mockk<AlertNotificationInteractor>()
-    private val unitsConverter = mockk<UnitsConverter>()
-    private val alarmRepository = mockk<AlarmRepository>()
+    private val notificationInteractor = mock<AlertNotificationInteractor>()
+    private val unitsConverter = mock<UnitsConverter>()
+    private val alarmRepository = mock<AlarmRepository>()
     private val interactor = PushAlertInteractor(
         alertNotificationInteractor = notificationInteractor,
         unitsConverter = unitsConverter,
         alarmRepository = alarmRepository,
     )
-    private val context = mockk<Context>()
+    private val context = mock<Context>()
 
     @Test
     fun `dew point notification preserves a Fahrenheit threshold from the push payload`() {
@@ -31,16 +33,16 @@ class PushAlertInteractorTest {
             thresholdValue = 50.0,
             alertUnit = TemperatureUnit.Fahrenheit.unitCode,
         )
-        every { unitsConverter.getDisplayValue(50f) } returns "50"
-        every { unitsConverter.getTemperatureUnitString(TemperatureUnit.Fahrenheit) } returns "°F"
-        every {
-            context.getString(R.string.alert_notification_dew_point_high_threshold, "50 °F")
-        } returns "Dew point is above 50 °F"
+        whenever(unitsConverter.getDisplayValue(50f)).thenReturn("50")
+        whenever(unitsConverter.getTemperatureUnitString(TemperatureUnit.Fahrenheit)).thenReturn("°F")
+        whenever(
+            context.getString(R.string.alert_notification_dew_point_high_threshold, "50 °F"),
+        ).thenReturn("Dew point is above 50 °F")
 
         val result = interactor.getDewPointMessage(message, context)
 
         assertEquals("Dew point is above 50 °F", result)
-        verify(exactly = 0) { unitsConverter.getTemperatureValue(any()) }
+        verify(unitsConverter, never()).getTemperatureValue(anyOrNull(), anyOrNull())
     }
 
     private fun alertMessage(

@@ -7,21 +7,23 @@ import android.os.Looper
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
-import androidx.core.view.children
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.children
 import com.ruuvi.station.R
 import com.ruuvi.station.about.model.AppStats
 import com.ruuvi.station.util.ui.UiTestApplication
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -32,14 +34,14 @@ import org.robolectric.annotation.Config
 @Config(application = UiTestApplication::class, sdk = [24, 25, 35], qualifiers = "en-rUS-notnight-mdpi")
 class AboutActivityUiTest {
     private val stats = MutableStateFlow<AppStats?>(AppStats(2, 5, 100))
-    private val viewModel = mockk<AboutActivityViewModel>(relaxed = true)
+    private val viewModel = mock<AboutActivityViewModel>()
     private var oldMode = AppCompatDelegate.MODE_NIGHT_UNSPECIFIED
 
     @Before fun setUp() {
         oldMode = AppCompatDelegate.getDefaultNightMode()
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
-        every { viewModel.appStats } returns stats
-        every { viewModel.isDeveloperSettingsEnabled() } returns false
+        whenever(viewModel.appStats).thenReturn(stats)
+        whenever(viewModel.isDeveloperSettingsEnabled()).thenReturn(false)
         (RuntimeEnvironment.getApplication() as UiTestApplication).aboutViewModel = viewModel
     }
 
@@ -94,18 +96,18 @@ class AboutActivityUiTest {
             shadowOf(Looper.getMainLooper()).idle()
             assertFalse(activity.binding.content.debugInfo.text.contains(activity.getString(R.string.help_added_tags, 2)))
             repeat(20) { activity.binding.content.debugInfo.performClick() }
-            verify(exactly = 1) { viewModel.enableDeveloperSettings() }
+            verify(viewModel, times(1)).enableDeveloperSettings()
         }
     }
 
     @Test
     fun `already enabled developer settings remain enabled and back finishes the page`() {
-        every { viewModel.isDeveloperSettingsEnabled() } returns true
+        whenever(viewModel.isDeveloperSettingsEnabled()).thenReturn(true)
         withActivity { activity ->
             repeat(20) { activity.binding.content.debugInfo.performClick() }
-            verify(exactly = 0) { viewModel.enableDeveloperSettings() }
-            val item = mockk<android.view.MenuItem>()
-            every { item.itemId } returns android.R.id.home
+            verify(viewModel, never()).enableDeveloperSettings()
+            val item = mock<android.view.MenuItem>()
+            whenever(item.itemId).thenReturn(android.R.id.home)
             assertTrue(activity.onOptionsItemSelected(item))
             assertTrue(activity.isFinishing)
         }

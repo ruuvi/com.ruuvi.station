@@ -1,8 +1,8 @@
 package com.ruuvi.station.tagdetails.ui
 
 import androidx.lifecycle.viewModelScope
-import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.app.preferences.GlobalSettings
+import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.bluetooth.domain.BluetoothGattInteractor
 import com.ruuvi.station.bluetooth.model.GattSyncStatus
 import com.ruuvi.station.bluetooth.model.SyncProgress
@@ -22,10 +22,6 @@ import com.ruuvi.station.tagdetails.domain.TagDetailsInteractor
 import com.ruuvi.station.units.domain.UnitsConverter
 import com.ruuvi.station.units.model.UnitType.TemperatureUnit
 import com.ruuvi.station.vico.model.SegmentType
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.slot
-import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -51,6 +47,16 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import java.util.Date
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -59,13 +65,13 @@ import java.util.concurrent.TimeUnit
 class SensorCardViewModelTest {
     private val mainDispatcher = StandardTestDispatcher()
     private val createdViewModels = mutableListOf<SensorCardViewModel>()
-    private val tagInteractor = mockk<TagInteractor>(relaxed = true)
-    private val tagDetailsInteractor = mockk<TagDetailsInteractor>()
-    private val networkDataSyncInteractor = mockk<NetworkDataSyncInteractor>()
-    private val appSettingsInteractor = mockk<AppSettingsInteractor>(relaxed = true)
-    private val preferencesRepository = mockk<PreferencesRepository>(relaxed = true)
-    private val gattInteractor = mockk<BluetoothGattInteractor>(relaxed = true)
-    private val unitsConverter = mockk<UnitsConverter>(relaxed = true)
+    private val tagInteractor = mock<TagInteractor>()
+    private val tagDetailsInteractor = mock<TagDetailsInteractor>()
+    private val networkDataSyncInteractor = mock<NetworkDataSyncInteractor>()
+    private val appSettingsInteractor = mock<AppSettingsInteractor>()
+    private val preferencesRepository = mock<PreferencesRepository>()
+    private val gattInteractor = mock<BluetoothGattInteractor>()
+    private val unitsConverter = mock<UnitsConverter>()
     private val syncStatus = MutableStateFlow<GattSyncStatus?>(null)
     private var lastAutomaticGattSyncAttempt = 0L
     private val viewModel by lazy { createViewModel() }
@@ -79,37 +85,35 @@ class SensorCardViewModelTest {
             appSettingsInteractor = appSettingsInteractor,
             preferencesRepository = preferencesRepository,
             gattInteractor = gattInteractor,
-            sensorHistoryRepository = mockk<SensorHistoryRepository>(relaxed = true),
-            csvExporter = mockk<CsvExporter>(relaxed = true),
-            xlsxExporter = mockk<XlsxExporter>(relaxed = true),
-            nfcResultInteractor = mockk<NfcResultInteractor>(relaxed = true),
-            alarmRepository = mockk<AlarmRepository>(relaxed = true),
+            sensorHistoryRepository = mock<SensorHistoryRepository>(),
+            csvExporter = mock<CsvExporter>(),
+            xlsxExporter = mock<XlsxExporter>(),
+            nfcResultInteractor = mock<NfcResultInteractor>(),
+            alarmRepository = mock<AlarmRepository>(),
             unitsConverter = unitsConverter,
         ).also(createdViewModels::add)
 
     @Before
     fun setUp() {
         Dispatchers.setMain(mainDispatcher)
-        val automaticAttempt = slot<Long>()
+        val automaticAttempt = argumentCaptor<Long>()
 
         lastAutomaticGattSyncAttempt = 0L
-        every { networkDataSyncInteractor.syncInProgressFlow } returns MutableStateFlow(false)
-        every { tagInteractor.getCachedTags() } returns emptyList()
-        every { gattInteractor.syncStatusFlow } returns syncStatus
-        every { gattInteractor.getSyncStatusFlow(AIR_SENSOR.id) } returns syncStatus
-        every { gattInteractor.readLogs(any(), any(), any()) } returns true
-        every { preferencesRepository.getLastAutomaticGattSyncAttempt(any()) } answers {
+        whenever(networkDataSyncInteractor.syncInProgressFlow).thenReturn(MutableStateFlow(false))
+        whenever(tagInteractor.getCachedTags()).thenReturn(emptyList())
+        whenever(gattInteractor.syncStatusFlow).thenReturn(syncStatus)
+        whenever(gattInteractor.getSyncStatusFlow(AIR_SENSOR.id)).thenReturn(syncStatus)
+        whenever(gattInteractor.readLogs(any(), any(), any())).thenReturn(true)
+        whenever(preferencesRepository.getLastAutomaticGattSyncAttempt(any())) doAnswer {
             lastAutomaticGattSyncAttempt
         }
-        every {
-            preferencesRepository.setLastAutomaticGattSyncAttempt(any(), capture(automaticAttempt))
-        } answers {
-            lastAutomaticGattSyncAttempt = automaticAttempt.captured
+        whenever(preferencesRepository.setLastAutomaticGattSyncAttempt(any(), automaticAttempt.capture())) doAnswer {
+            lastAutomaticGattSyncAttempt = automaticAttempt.lastValue
         }
-        every { preferencesRepository.clearLastAutomaticGattSyncAttempt(any()) } answers {
+        whenever(preferencesRepository.clearLastAutomaticGattSyncAttempt(any())) doAnswer {
             lastAutomaticGattSyncAttempt = 0L
         }
-        every { tagDetailsInteractor.getTagById(AIR_SENSOR.id) } returns AIR_SENSOR
+        whenever(tagDetailsInteractor.getTagById(AIR_SENSOR.id)).thenReturn(AIR_SENSOR)
     }
 
     @After
@@ -125,14 +129,14 @@ class SensorCardViewModelTest {
             val sensors = List(sensorCount) { index ->
                 ruuviTagPreview.copy(id = "sensor-$index")
             }
-            every { tagInteractor.getCachedTags() } returns sensors
+            whenever(tagInteractor.getCachedTags()).thenReturn(sensors)
             val selectedId = sensors.last().id
 
             val model = createViewModel(selectedId)
 
             assertEquals(sensors, model.sensorsFlow.value)
             assertEquals(selectedId, model.selectedSensor.value)
-            verify(exactly = 0) { tagInteractor.getTags() }
+            verify(tagInteractor, never()).getTags()
         }
     }
 
@@ -142,32 +146,32 @@ class SensorCardViewModelTest {
 
         assertTrue(model.sensorsFlow.value.isEmpty())
         assertEquals(AIR_SENSOR.id, model.selectedSensor.value)
-        verify(exactly = 0) { tagInteractor.getTags() }
+        verify(tagInteractor, never()).getTags()
     }
 
     @Test
     fun `opening without a sensor id waits for the fresh list before selecting a page`() {
-        every { tagInteractor.getCachedTags() } returns listOf(AIR_SENSOR)
+        whenever(tagInteractor.getCachedTags()).thenReturn(listOf(AIR_SENSOR))
 
         val model = createViewModel()
 
         assertTrue(model.sensorsFlow.value.isEmpty())
         assertNull(model.selectedSensor.value)
-        verify(exactly = 0) { tagInteractor.getTags() }
+        verify(tagInteractor, never()).getTags()
     }
 
     @Test
     fun `snapshot without the requested sensor waits for fresh data`() = runTest {
-        every { tagInteractor.getCachedTags() } returns listOf(
+        whenever(tagInteractor.getCachedTags()).thenReturn(listOf(
             ruuviTagPreview.copy(id = "another-sensor"),
-        )
-        every { tagInteractor.getTags() } returns listOf(AIR_SENSOR)
+        ))
+        whenever(tagInteractor.getTags()).thenReturn(listOf(AIR_SENSOR))
 
         val model = createViewModel(AIR_SENSOR.id)
 
         assertTrue(model.sensorsFlow.value.isEmpty())
         assertEquals(AIR_SENSOR.id, model.selectedSensor.value)
-        verify(exactly = 0) { tagInteractor.getTags() }
+        verify(tagInteractor, never()).getTags()
         assertEquals(listOf(AIR_SENSOR), model.sensorsFlow.first { it.isNotEmpty() })
         assertEquals(AIR_SENSOR.id, model.selectedSensor.value)
     }
@@ -177,8 +181,8 @@ class SensorCardViewModelTest {
         val callingThread = Thread.currentThread()
         val cachedSensors = listOf(AIR_SENSOR)
         val refreshedSensors = listOf(AIR_SENSOR.copy(displayName = "Updated sensor"))
-        every { tagInteractor.getCachedTags() } returns cachedSensors
-        every { tagInteractor.getTags() } answers {
+        whenever(tagInteractor.getCachedTags()).thenReturn(cachedSensors)
+        whenever(tagInteractor.getTags()) doAnswer {
             assertFalse(Thread.currentThread() == callingThread)
             refreshedSensors
         }
@@ -186,9 +190,9 @@ class SensorCardViewModelTest {
         val model = createViewModel(AIR_SENSOR.id)
 
         assertEquals(cachedSensors, model.sensorsFlow.value)
-        verify(exactly = 0) { tagInteractor.getTags() }
+        verify(tagInteractor, never()).getTags()
         assertEquals(refreshedSensors, model.sensorsFlow.first { it != cachedSensors })
-        verify(exactly = 1) { tagInteractor.getTags() }
+        verify(tagInteractor, times(1)).getTags()
     }
 
     @Test
@@ -204,8 +208,8 @@ class SensorCardViewModelTest {
         ) + cachedSensors
         val nextRefreshStarted = CountDownLatch(1)
         val allowNextRefresh = CountDownLatch(1)
-        every { tagInteractor.getCachedTags() } returns cachedSensors
-        every { tagInteractor.getTags() } returns refreshedSensors andThenAnswer {
+        whenever(tagInteractor.getCachedTags()).thenReturn(cachedSensors)
+        whenever(tagInteractor.getTags()).thenReturn(refreshedSensors).thenAnswer {
             nextRefreshStarted.countDown()
             check(allowNextRefresh.await(5, TimeUnit.SECONDS)) {
                 "Timed out waiting to release the next sensor refresh"
@@ -240,7 +244,7 @@ class SensorCardViewModelTest {
             assertEquals(refreshedSensors, recreatedSensorLists.first())
             assertEquals(addedSensor.id, recreatedSensorLists.first()[0].id)
             assertEquals(addedSensor.id, model.selectedSensor.value)
-            verify(exactly = 1) { tagInteractor.getCachedTags() }
+            verify(tagInteractor, times(1)).getCachedTags()
 
             allowNextRefresh.countDown()
             assertEquals(nextRefreshedSensors, model.sensorsFlow.first { it == nextRefreshedSensors })
@@ -253,18 +257,16 @@ class SensorCardViewModelTest {
 
     @Test
     fun `selected Air sensor starts GATT history sync when no recent sync or attempt`() {
-        val attemptTime = slot<Long>()
+        val attemptTime = argumentCaptor<Long>()
 
         viewModel.autoSyncGattHistory(AIR_SENSOR, selected = true)
 
-        verify { gattInteractor.readLogs(AIR_SENSOR.id, OLD_LAST_SYNC, manualSync = false) }
-        verify {
-            preferencesRepository.setLastAutomaticGattSyncAttempt(
-                AIR_SENSOR.id,
-                capture(attemptTime)
+        verify(gattInteractor).readLogs(AIR_SENSOR.id, OLD_LAST_SYNC, manualSync = false)
+        verify(preferencesRepository).setLastAutomaticGattSyncAttempt(
+            eq(AIR_SENSOR.id),
+            attemptTime.capture()
             )
-        }
-        assertTrue(attemptTime.captured <= System.currentTimeMillis())
+        assertTrue(attemptTime.lastValue <= System.currentTimeMillis())
     }
 
     @Test
@@ -272,7 +274,7 @@ class SensorCardViewModelTest {
         viewModel.autoSyncGattHistory(AIR_SENSOR, selected = true)
         viewModel.autoSyncGattHistory(AIR_SENSOR, selected = true)
 
-        verify(exactly = 1) { gattInteractor.readLogs(AIR_SENSOR.id, any(), manualSync = false) }
+        verify(gattInteractor, times(1)).readLogs(eq(AIR_SENSOR.id), any(), manualSync = eq(false))
     }
 
     @Test
@@ -281,7 +283,7 @@ class SensorCardViewModelTest {
 
         viewModel.autoSyncGattHistory(AIR_SENSOR, selected = true)
 
-        verify(exactly = 0) { gattInteractor.readLogs(AIR_SENSOR.id, any(), any()) }
+        verify(gattInteractor, never()).readLogs(eq(AIR_SENSOR.id), anyOrNull(), anyOrNull())
     }
 
     @Test
@@ -290,18 +292,16 @@ class SensorCardViewModelTest {
 
         viewModel.autoSyncGattHistory(AIR_SENSOR, selected = true)
 
-        verify(exactly = 1) { gattInteractor.readLogs(AIR_SENSOR.id, any(), manualSync = false) }
+        verify(gattInteractor, times(1)).readLogs(eq(AIR_SENSOR.id), any(), manualSync = eq(false))
     }
 
     @Test
     fun `rejected automatic GATT sync does not persist an attempt`() {
-        every { gattInteractor.readLogs(AIR_SENSOR.id, any(), manualSync = false) } returns false
+        whenever(gattInteractor.readLogs(eq(AIR_SENSOR.id), any(), manualSync = eq(false))).thenReturn(false)
 
         viewModel.autoSyncGattHistory(AIR_SENSOR, selected = true)
 
-        verify(exactly = 0) {
-            preferencesRepository.setLastAutomaticGattSyncAttempt(AIR_SENSOR.id, any())
-        }
+        verify(preferencesRepository, never()).setLastAutomaticGattSyncAttempt(eq(AIR_SENSOR.id), anyOrNull())
     }
 
     @Test
@@ -311,22 +311,22 @@ class SensorCardViewModelTest {
 
         viewModel.autoSyncGattHistory(recentSyncSensor, selected = true)
 
-        verify(exactly = 0) { gattInteractor.readLogs(any(), any(), any()) }
+        verify(gattInteractor, never()).readLogs(anyOrNull(), anyOrNull(), anyOrNull())
     }
 
     @Test
     fun `selected Air sensor skips GATT history sync if already downloading`() {
-        every { gattInteractor.isSyncInProgress(AIR_SENSOR.id) } returns true
+        whenever(gattInteractor.isSyncInProgress(AIR_SENSOR.id)).thenReturn(true)
 
         viewModel.autoSyncGattHistory(AIR_SENSOR, selected = true)
 
-        verify(exactly = 0) { gattInteractor.readLogs(any(), any(), any()) }
+        verify(gattInteractor, never()).readLogs(anyOrNull(), anyOrNull(), anyOrNull())
     }
 
     @Test
     fun `GATT sync progress for another sensor does not hide this sensor active download`() {
         syncStatus.value = GattSyncStatus("other-sensor", SyncProgress.READING_DATA)
-        every { gattInteractor.isSyncInProgress(AIR_SENSOR.id) } returns true
+        whenever(gattInteractor.isSyncInProgress(AIR_SENSOR.id)).thenReturn(true)
 
         assertTrue(viewModel.isGattSyncInProgress(AIR_SENSOR.id))
     }
@@ -335,68 +335,66 @@ class SensorCardViewModelTest {
     fun `unselected Air sensor does not start GATT history sync`() {
         viewModel.autoSyncGattHistory(AIR_SENSOR, selected = false)
 
-        verify(exactly = 0) { gattInteractor.readLogs(any(), any(), any()) }
+        verify(gattInteractor, never()).readLogs(anyOrNull(), anyOrNull(), anyOrNull())
     }
 
     @Test
     fun `selected non-Air sensor does not start GATT history sync`() {
         viewModel.autoSyncGattHistory(ruuviTagPreview, selected = true)
 
-        verify(exactly = 0) { gattInteractor.readLogs(any(), any(), any()) }
+        verify(gattInteractor, never()).readLogs(anyOrNull(), anyOrNull(), anyOrNull())
     }
 
     @Test
     fun `selected cloud Air sensor does not start GATT history sync`() {
         viewModel.autoSyncGattHistory(CLOUD_AIR_SENSOR, selected = true)
 
-        verify(exactly = 0) { gattInteractor.readLogs(any(), any(), any()) }
+        verify(gattInteractor, never()).readLogs(anyOrNull(), anyOrNull(), anyOrNull())
     }
 
     @Test
     fun `manual GATT sync starts from the sensor last sync time`() {
         viewModel.syncGatt(AIR_SENSOR.id)
 
-        verify { gattInteractor.readLogs(AIR_SENSOR.id, OLD_LAST_SYNC, manualSync = true) }
-        verify(exactly = 0) {
-            preferencesRepository.setLastAutomaticGattSyncAttempt(AIR_SENSOR.id, any())
-        }
+        verify(gattInteractor).readLogs(AIR_SENSOR.id, OLD_LAST_SYNC, manualSync = true)
+        verify(preferencesRepository, never()).setLastAutomaticGattSyncAttempt(eq(AIR_SENSOR.id), anyOrNull())
     }
 
     @Test
     fun `manual GATT sync skips an active download`() {
-        every { gattInteractor.isSyncInProgress(AIR_SENSOR.id) } returns true
+        whenever(gattInteractor.isSyncInProgress(AIR_SENSOR.id)).thenReturn(true)
 
         viewModel.syncGatt(AIR_SENSOR.id)
 
-        verify(exactly = 0) { gattInteractor.readLogs(AIR_SENSOR.id, any(), any()) }
+        verify(gattInteractor, never()).readLogs(eq(AIR_SENSOR.id), anyOrNull(), anyOrNull())
     }
 
     @Test
     fun `GATT sync limits old sensor history to configured history length`() {
         val oldSensor = AIR_SENSOR.copy(id = "11:22:33:44:55:66", lastSync = Date(0))
-        val syncFrom = slot<Date>()
-        every { tagDetailsInteractor.getTagById(oldSensor.id) } returns oldSensor
+        val syncFrom = argumentCaptor<Date>()
+        whenever(tagDetailsInteractor.getTagById(oldSensor.id)).thenReturn(oldSensor)
         val earliestAllowed = System.currentTimeMillis() -
             1000L * 60 * 60 * 24 * GlobalSettings.historyLengthDays
 
         viewModel.syncGatt(oldSensor.id)
 
-        verify { gattInteractor.readLogs(oldSensor.id, capture(syncFrom), manualSync = true) }
-        assertTrue(syncFrom.captured.time >= earliestAllowed)
-        assertTrue(syncFrom.captured.time <= System.currentTimeMillis())
+        verify(gattInteractor).readLogs(eq(oldSensor.id), syncFrom.capture(), manualSync = eq(true))
+        assertTrue(syncFrom.lastValue.time >= earliestAllowed)
+        assertTrue(syncFrom.lastValue.time <= System.currentTimeMillis())
     }
 
     @Test
     fun `GATT sync does not start when sensor is unavailable`() {
-        every { tagDetailsInteractor.getTagById("missing-sensor") } returns null
+        whenever(tagDetailsInteractor.getTagById("missing-sensor")).thenReturn(null)
 
         viewModel.syncGatt("missing-sensor")
 
-        verify(exactly = 0) { gattInteractor.readLogs("missing-sensor", any(), any()) }
+        verify(gattInteractor, never()).readLogs(eq("missing-sensor"), anyOrNull(), anyOrNull())
     }
 
     @Test
-    fun `automatic GATT failure is marked as non-manual`() = runBlocking {
+    fun `automatic GATT failure is marked as non-manual`() = runBlocking<Unit> {
         viewModel.autoSyncGattHistory(AIR_SENSOR, selected = true)
         syncStatus.value = GattSyncStatus(AIR_SENSOR.id, SyncProgress.ERROR)
 
@@ -406,7 +404,7 @@ class SensorCardViewModelTest {
     }
 
     @Test
-    fun `manual GATT failure is marked as manual`() = runBlocking {
+    fun `manual GATT failure is marked as manual`() = runBlocking<Unit> {
         viewModel.syncGatt(AIR_SENSOR.id)
         syncStatus.value = GattSyncStatus(
             AIR_SENSOR.id,
@@ -421,7 +419,7 @@ class SensorCardViewModelTest {
     }
 
     @Test
-    fun `GATT events use each session manual type`() = runBlocking {
+    fun `GATT events use each session manual type`() = runBlocking<Unit> {
         syncStatus.value = GattSyncStatus(
             AIR_SENSOR.id,
             SyncProgress.ERROR,
@@ -438,7 +436,7 @@ class SensorCardViewModelTest {
     }
 
     @Test
-    fun `manual GATT events preserve progress for every sync state`() = runBlocking {
+    fun `manual GATT events preserve progress for every sync state`() = runBlocking<Unit> {
         viewModel.syncGatt(AIR_SENSOR.id)
 
         SyncProgress.entries.forEach { progress ->
@@ -459,16 +457,13 @@ class SensorCardViewModelTest {
 
     @Test
     fun `decreasing maximum chart size persists increased size`() {
-        every { preferencesRepository.getChartSizeLevel() } returns
-            PreferencesRepository.CHART_SIZE_LEVEL_MAX
+        whenever(preferencesRepository.getChartSizeLevel()).thenReturn(PreferencesRepository.CHART_SIZE_LEVEL_MAX)
 
         viewModel.decreaseChartSize()
 
-        verify {
-            preferencesRepository.setChartSizeLevel(
-                PreferencesRepository.CHART_SIZE_LEVEL_INCREASED
+        verify(preferencesRepository).setChartSizeLevel(
+            PreferencesRepository.CHART_SIZE_LEVEL_INCREASED
             )
-        }
         assertEquals(
             PreferencesRepository.CHART_SIZE_LEVEL_INCREASED,
             viewModel.chartSizeLevel.value
@@ -477,16 +472,13 @@ class SensorCardViewModelTest {
 
     @Test
     fun `decreasing increased chart size persists normal size`() {
-        every { preferencesRepository.getChartSizeLevel() } returns
-            PreferencesRepository.CHART_SIZE_LEVEL_INCREASED
+        whenever(preferencesRepository.getChartSizeLevel()).thenReturn(PreferencesRepository.CHART_SIZE_LEVEL_INCREASED)
 
         viewModel.decreaseChartSize()
 
-        verify {
-            preferencesRepository.setChartSizeLevel(
-                PreferencesRepository.CHART_SIZE_LEVEL_NORMAL
+        verify(preferencesRepository).setChartSizeLevel(
+            PreferencesRepository.CHART_SIZE_LEVEL_NORMAL
             )
-        }
         assertEquals(
             PreferencesRepository.CHART_SIZE_LEVEL_NORMAL,
             viewModel.chartSizeLevel.value
@@ -495,16 +487,13 @@ class SensorCardViewModelTest {
 
     @Test
     fun `decreasing normal chart size remains normal`() {
-        every { preferencesRepository.getChartSizeLevel() } returns
-            PreferencesRepository.CHART_SIZE_LEVEL_NORMAL
+        whenever(preferencesRepository.getChartSizeLevel()).thenReturn(PreferencesRepository.CHART_SIZE_LEVEL_NORMAL)
 
         viewModel.decreaseChartSize()
 
-        verify {
-            preferencesRepository.setChartSizeLevel(
-                PreferencesRepository.CHART_SIZE_LEVEL_NORMAL
+        verify(preferencesRepository).setChartSizeLevel(
+            PreferencesRepository.CHART_SIZE_LEVEL_NORMAL
             )
-        }
         assertEquals(
             PreferencesRepository.CHART_SIZE_LEVEL_NORMAL,
             viewModel.chartSizeLevel.value
@@ -512,7 +501,7 @@ class SensorCardViewModelTest {
     }
 
     @Test
-    fun `chart data creates solid dotted and final single segments around time gaps`() = runBlocking {
+    fun `chart data creates solid dotted and final single segments around time gaps`() = runBlocking<Unit> {
         val start = Date(1_000_000L)
         val readings = listOf(
             TagSensorReading(createdAt = start, temperature = 1.0),
@@ -520,10 +509,10 @@ class SensorCardViewModelTest {
             TagSensorReading(createdAt = Date(start.time + 20 * 60 * 1000L)),
             TagSensorReading(createdAt = Date(start.time + 2 * 60 * 60 * 1000L), temperature = 3.0),
         )
-        every { tagDetailsInteractor.getTagReadings(AIR_SENSOR.id, 24) } returns readings
-        every {
-            unitsConverter.getTemperatureValue(any(), TemperatureUnit.Celsius)
-        } answers { firstArg<Double>() }
+        whenever(tagDetailsInteractor.getTagReadings(AIR_SENSOR.id, 24)).thenReturn(readings)
+        whenever(unitsConverter.getTemperatureValue(any(), eq(TemperatureUnit.Celsius))) doAnswer { invocation ->
+            invocation.getArgument<Double>(0)
+        }
 
         val chartData = viewModel.getChartData(
             sensorId = AIR_SENSOR.id,
@@ -542,10 +531,10 @@ class SensorCardViewModelTest {
     }
 
     @Test
-    fun `chart data skips readings without the selected measurement`() = runBlocking {
-        every { tagDetailsInteractor.getTagReadings(AIR_SENSOR.id, 24) } returns listOf(
+    fun `chart data skips readings without the selected measurement`() = runBlocking<Unit> {
+        whenever(tagDetailsInteractor.getTagReadings(AIR_SENSOR.id, 24)).thenReturn(listOf(
             TagSensorReading(createdAt = Date(1_000_000L)),
-        )
+        ))
 
         val chartData = viewModel.getChartData(
             sensorId = AIR_SENSOR.id,

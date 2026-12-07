@@ -23,7 +23,9 @@ class NetworkRequestExecutor (
     private val networkRepository: RuuviNetworkRepository,
     private val networkRequestRepository: NetworkRequestRepository,
     private val sensorSettingsRepository: SensorSettingsRepository,
-    private val jobManager: NetworkJobManager
+    private val jobManager: NetworkJobManager,
+    // Passed in so tests can replace the static lookup: it runs on Dispatchers.IO.
+    private val crashlytics: () -> FirebaseCrashlytics = FirebaseCrashlytics::getInstance,
 ){
     private fun getToken() = tokenRepository.getTokenInfo()
 
@@ -259,7 +261,7 @@ class NetworkRequestExecutor (
             Gson().fromJson(jsonString, T::class.java)
         } catch (e: Exception) {
             Timber.e(e)
-            with (FirebaseCrashlytics.getInstance()){
+            with (crashlytics()){
                 log("parseJson = $jsonString")
                 recordException(e)
             }

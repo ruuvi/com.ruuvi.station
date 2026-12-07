@@ -7,21 +7,30 @@ import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.core.os.ConfigurationCompat
 import androidx.core.os.LocaleListCompat
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.Answers.RETURNS_MOCKS
+import org.mockito.MockedStatic
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.mockStatic
+import org.mockito.kotlin.whenever
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 class DateTest {
+    private val staticMocks = mutableListOf<MockedStatic<*>>()
+
+    @After
+    fun tearDown() {
+        staticMocks.asReversed().forEach { it.close() }
+    }
+
     @Test
     fun `returns epoch seconds and identifies the start of the day`() {
         val midnight = dateAt(hour = 0)
@@ -41,7 +50,8 @@ class DateTest {
 
     @Test
     fun `describes recent timestamps using elapsed time`() {
-        val context = mockk<Context>(relaxed = true)
+        // Unstubbed calls return empty values (such as "" for strings), like a relaxed MockK mock.
+        val context = mock<Context>(defaultAnswer = RETURNS_MOCKS)
         val date = Date(System.currentTimeMillis() - (3_723 * 1_000))
 
         date.describingTimeSince(context)
@@ -52,17 +62,11 @@ class DateTest {
         val context = contextWithLocale(englishFinnishLocale())
         val future = Date(System.currentTimeMillis() + 3_723 * 1_000)
 
-        mockkStatic(DateFormat::class)
-        every { DateFormat.getTimeFormat(context) } returns SimpleDateFormat("HH:mm")
+        staticMock<DateFormat>().whenever { DateFormat.getTimeFormat(context) }.thenReturn(SimpleDateFormat("HH:mm"))
 
-        try {
-            val expected = "${SimpleDateFormat("d.M.yyyy").format(future)} " +
-                    SimpleDateFormat("HH:mm").format(future)
-            assertEquals(expected, future.describingTimeSince(context))
-        } finally {
-            unmockkStatic(DateFormat::class)
-            unmockkStatic(ConfigurationCompat::class)
-        }
+        val expected = "${SimpleDateFormat("d.M.yyyy").format(future)} " +
+                SimpleDateFormat("HH:mm").format(future)
+        assertEquals(expected, future.describingTimeSince(context))
     }
 
     @Test
@@ -70,15 +74,9 @@ class DateTest {
         val context = contextWithLocale(englishFinnishLocale())
         val date = Date(System.currentTimeMillis() - hours24 - 1_000)
 
-        mockkStatic(DateFormat::class)
-        every { DateFormat.getTimeFormat(context) } returns SimpleDateFormat("HH:mm")
+        staticMock<DateFormat>().whenever { DateFormat.getTimeFormat(context) }.thenReturn(SimpleDateFormat("HH:mm"))
 
-        try {
-            date.describingTimeSince(context)
-        } finally {
-            unmockkStatic(DateFormat::class)
-            unmockkStatic(ConfigurationCompat::class)
-        }
+        date.describingTimeSince(context)
     }
 
     @Test
@@ -89,19 +87,11 @@ class DateTest {
                 DateUtils.FORMAT_NO_YEAR or
                 DateUtils.FORMAT_NUMERIC_DATE
 
-        mockkStatic(DateFormat::class)
-        mockkStatic(DateUtils::class)
-        every { DateFormat.getDateFormat(context) } returns SimpleDateFormat("'fallback-date'")
-        every { DateUtils.formatDateTime(context, date.time, noYearFlags) } returns "fallback-date"
+        staticMock<DateFormat>().whenever { DateFormat.getDateFormat(context) }.thenReturn(SimpleDateFormat("'fallback-date'"))
+        staticMock<DateUtils>().whenever { DateUtils.formatDateTime(context, date.time, noYearFlags) }.thenReturn("fallback-date")
 
-        try {
-            assertEquals("fallback-date", date.localizedDate(context))
-            assertEquals("fallback-date", date.localizedDate(context, includeYear = false))
-        } finally {
-            unmockkStatic(DateUtils::class)
-            unmockkStatic(DateFormat::class)
-            unmockkStatic(ConfigurationCompat::class)
-        }
+        assertEquals("fallback-date", date.localizedDate(context))
+        assertEquals("fallback-date", date.localizedDate(context, includeYear = false))
     }
 
     @Test
@@ -109,23 +99,17 @@ class DateTest {
         val context = contextWithLocale(englishFinnishLocale())
         val date = dateAt(hour = 12)
 
-        mockkStatic(DateFormat::class)
-        every { DateFormat.getTimeFormat(context) } returns SimpleDateFormat("'12:00'")
+        staticMock<DateFormat>().whenever { DateFormat.getTimeFormat(context) }.thenReturn(SimpleDateFormat("'12:00'"))
 
-        try {
-            assertEquals("12:00", date.localizedTime(context))
-            assertEquals("3.2.2024 12:00", date.localizedDateTime(context))
-        } finally {
-            unmockkStatic(DateFormat::class)
-            unmockkStatic(ConfigurationCompat::class)
-        }
+        assertEquals("12:00", date.localizedTime(context))
+        assertEquals("3.2.2024 12:00", date.localizedDateTime(context))
     }
 
     @Test
     fun `uses compatibility locale list when formatting English Finnish dates`() {
-        val context = mockk<Context>()
-        val resources = mockk<Resources>()
-        val configuration = mockk<Configuration>()
+        val context = mock<Context>()
+        val resources = mock<Resources>()
+        val configuration = mock<Configuration>()
         val locale = Locale.Builder()
             .setLanguage("en")
             .setRegion("FI")
@@ -135,23 +119,19 @@ class DateTest {
             set(Calendar.MILLISECOND, 0)
         }.time
 
-        every { context.resources } returns resources
-        every { resources.configuration } returns configuration
-        mockkStatic(ConfigurationCompat::class)
-        every { ConfigurationCompat.getLocales(configuration) } returns LocaleListCompat.create(locale)
+        whenever(context.resources).thenReturn(resources)
+        whenever(resources.configuration).thenReturn(configuration)
+        staticMock<ConfigurationCompat>().whenever { ConfigurationCompat.getLocales(configuration) }
+            .thenReturn(LocaleListCompat.create(locale))
 
-        try {
-            assertEquals("3.2.2024", date.localizedDate(context))
-        } finally {
-            unmockkStatic(ConfigurationCompat::class)
-        }
+        assertEquals("3.2.2024", date.localizedDate(context))
     }
 
     @Test
     fun `falls back to the default locale when the compatibility locale list is empty`() {
-        val context = mockk<Context>()
-        val resources = mockk<Resources>()
-        val configuration = mockk<Configuration>()
+        val context = mock<Context>()
+        val resources = mock<Resources>()
+        val configuration = mock<Configuration>()
         val locale = Locale.Builder()
             .setLanguage("en")
             .setRegion("FI")
@@ -162,17 +142,16 @@ class DateTest {
         }.time
         val previousDefaultLocale = Locale.getDefault()
 
-        every { context.resources } returns resources
-        every { resources.configuration } returns configuration
-        mockkStatic(ConfigurationCompat::class)
-        every { ConfigurationCompat.getLocales(configuration) } returns LocaleListCompat.getEmptyLocaleList()
+        whenever(context.resources).thenReturn(resources)
+        whenever(resources.configuration).thenReturn(configuration)
+        staticMock<ConfigurationCompat>().whenever { ConfigurationCompat.getLocales(configuration) }
+            .thenReturn(LocaleListCompat.getEmptyLocaleList())
         Locale.setDefault(locale)
 
         try {
             assertEquals("3.2.2024", date.localizedDate(context))
         } finally {
             Locale.setDefault(previousDefaultLocale)
-            unmockkStatic(ConfigurationCompat::class)
         }
     }
 
@@ -195,17 +174,19 @@ class DateTest {
     }
 
     private fun contextWithLocale(locale: Locale): Context {
-        val context = mockk<Context>()
-        val resources = mockk<Resources>()
-        val configuration = mockk<Configuration>()
+        val context = mock<Context>()
+        val resources = mock<Resources>()
+        val configuration = mock<Configuration>()
 
-        every { context.resources } returns resources
-        every { resources.configuration } returns configuration
-        mockkStatic(ConfigurationCompat::class)
-        every { ConfigurationCompat.getLocales(configuration) } returns LocaleListCompat.create(locale)
+        whenever(context.resources).thenReturn(resources)
+        whenever(resources.configuration).thenReturn(configuration)
+        staticMock<ConfigurationCompat>().whenever { ConfigurationCompat.getLocales(configuration) }
+            .thenReturn(LocaleListCompat.create(locale))
 
         return context
     }
+
+    private inline fun <reified T> staticMock(): MockedStatic<T> = mockStatic<T>().also { staticMocks += it }
 
     private fun englishFinnishLocale(): Locale = Locale.Builder()
         .setLanguage("en")

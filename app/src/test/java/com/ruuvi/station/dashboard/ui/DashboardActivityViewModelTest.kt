@@ -10,12 +10,6 @@ import com.ruuvi.station.network.domain.RuuviNetworkInteractor
 import com.ruuvi.station.tag.domain.TagInteractor
 import com.ruuvi.station.tag.domain.ruuviTagPreview
 import com.ruuvi.station.tag.domain.sensorMeasurementsPreview
-import io.mockk.coEvery
-import io.mockk.coVerify
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.slot
-import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,49 +26,58 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyBlocking
+import org.mockito.kotlin.whenever
 import java.io.IOException
 import java.util.Date
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DashboardActivityViewModelTest {
-    private val tagInteractor = mockk<TagInteractor>(relaxed = true)
-    private val preferencesRepository = mockk<PreferencesRepository>(relaxed = true)
+    private val tagInteractor = mock<TagInteractor>()
+    private val preferencesRepository = mock<PreferencesRepository>()
     private val dispatcher = StandardTestDispatcher()
-    private val networkInteractor = mockk<RuuviNetworkInteractor>(relaxed = true)
-    private val marketingConsentInteractor = mockk<MarketingConsentInteractor>(relaxed = true)
+    private val networkInteractor = mock<RuuviNetworkInteractor>()
+    private val marketingConsentInteractor = mock<MarketingConsentInteractor>()
     private var sensors = listOf(sensor())
     private var timeoutSeconds = 60L
 
     private val viewModel by lazy {
         DashboardActivityViewModel(
             tagInteractor = tagInteractor,
-            networkDataSyncInteractor = mockk(relaxed = true),
-            networkInteractor = mockk(relaxed = true),
+            networkDataSyncInteractor = mock(),
+            networkInteractor = mock(),
             preferencesRepository = preferencesRepository,
-            permissionLogicInteractor = mockk(relaxed = true),
-            networkApplicationSettings = mockk(relaxed = true),
-            networkSignInInteractor = mockk(relaxed = true),
-            nfcResultInteractor = mockk(relaxed = true),
-            sortingInteractor = mockk(relaxed = true),
-            runtimeBehavior = mockk(relaxed = true),
-            bluetoothInteractor = mockk(relaxed = true),
-            marketingConsentInteractor = mockk(relaxed = true),
-            imageInteractor = mockk(relaxed = true)
+            permissionLogicInteractor = mock(),
+            networkApplicationSettings = mock(),
+            networkSignInInteractor = mock(),
+            nfcResultInteractor = mock(),
+            sortingInteractor = mock(),
+            runtimeBehavior = mock(),
+            bluetoothInteractor = mock(),
+            marketingConsentInteractor = mock(),
+            imageInteractor = mock()
         )
     }
 
     @Before
     fun setUp() {
-        every { tagInteractor.getTags() } answers { sensors }
-        every { preferencesRepository.getDashboardCardTimeoutSeconds() } answers { timeoutSeconds }
-        every { preferencesRepository.getDashboardType() } returns DashboardType.IMAGE_VIEW
-        every { preferencesRepository.getDashboardTapAction() } returns DashboardTapAction.getByCode("")
+        whenever(tagInteractor.getTags()) doAnswer { sensors }
+        whenever(preferencesRepository.getDashboardCardTimeoutSeconds()) doAnswer { timeoutSeconds }
+        whenever(preferencesRepository.getDashboardType()).thenReturn(DashboardType.IMAGE_VIEW)
+        whenever(preferencesRepository.getDashboardTapAction()).thenReturn(DashboardTapAction.getByCode(""))
         Dispatchers.setMain(dispatcher)
-        every { networkInteractor.signedIn } returns true
-        every { marketingConsentInteractor.isEnabled() } returns true
-        coEvery {
-            marketingConsentInteractor.refresh()
-        } returns MarketingConsentResponseBody(consent = false, status = "unsubscribed")
+        whenever(networkInteractor.signedIn).thenReturn(true)
+        whenever(marketingConsentInteractor.isEnabled()).thenReturn(true)
+        whenever { marketingConsentInteractor.refresh() }.thenReturn(MarketingConsentResponseBody(consent = false, status = "unsubscribed"))
     }
 
     @After
@@ -89,7 +92,7 @@ class DashboardActivityViewModelTest {
 
         viewModel.refreshSensorFreshness(UPDATED_AT + 60_000)
         assertEquals(setOf("sensor"), viewModel.staleSensorIds.value)
-        verify(exactly = 1) { tagInteractor.getTags() }
+        verify(tagInteractor, times(1)).getTags()
     }
 
     @Test
@@ -160,7 +163,7 @@ class DashboardActivityViewModelTest {
     }
 
     @Test
-    fun `new measurement restores freshness even when sensor values are unchanged`() = runBlocking {
+    fun `new measurement restores freshness even when sensor values are unchanged`() = runBlocking<Unit> {
         assertEquals(setOf("sensor"), viewModel.staleSensorIds.value)
         sensors = listOf(sensor(updatedAt = System.currentTimeMillis()))
 
@@ -180,7 +183,7 @@ class DashboardActivityViewModelTest {
     }
 
     @Test
-    fun `resuming scrolling restores freshness from a pending measurement`() = runBlocking {
+    fun `resuming scrolling restores freshness from a pending measurement`() = runBlocking<Unit> {
         assertEquals(setOf("sensor"), viewModel.staleSensorIds.value)
         viewModel.setSensorListScrolling(true)
         sensors = listOf(sensor(updatedAt = System.currentTimeMillis()))
@@ -193,7 +196,7 @@ class DashboardActivityViewModelTest {
     }
 
     @Test
-    fun `removed sensors no longer appear in stale sensor state`() = runBlocking {
+    fun `removed sensors no longer appear in stale sensor state`() = runBlocking<Unit> {
         assertEquals(setOf("sensor"), viewModel.staleSensorIds.value)
         sensors = emptyList()
 
@@ -206,26 +209,22 @@ class DashboardActivityViewModelTest {
     @Test
     fun `declining marketing consent hides the prompt and starts the cooldown`() = runTest(dispatcher) {
         val viewModel = marketingViewModel()
-        val lastShown = slot<Long>()
+        val lastShown = argumentCaptor<Long>()
         awaitPrompt(viewModel)
 
         viewModel.respondToMarketingConsentPrompt(false)
 
         assertEquals(MarketingConsentPrompt.Hidden, viewModel.marketingConsentPrompt.value)
-        verify(exactly = 1) {
-            preferencesRepository.setMarketingConsentPromptLastShown(capture(lastShown))
-        }
-        assertTrue(lastShown.captured <= System.currentTimeMillis())
-        coVerify(exactly = 0) { marketingConsentInteractor.update(any()) }
+        verify(preferencesRepository, times(1)).setMarketingConsentPromptLastShown(lastShown.capture())
+        assertTrue(lastShown.lastValue <= System.currentTimeMillis())
+        verifyBlocking(marketingConsentInteractor, never()) { update(anyOrNull()) }
     }
 
     @Test
     fun `successful marketing consent saves the cooldown after the request succeeds`() = runTest(dispatcher) {
         val viewModel = marketingViewModel()
-        val lastShown = slot<Long>()
-        coEvery {
-            marketingConsentInteractor.update(true)
-        } returns MarketingConsentResponseBody(consent = true, status = "subscribed")
+        val lastShown = argumentCaptor<Long>()
+        whenever { marketingConsentInteractor.update(true) }.thenReturn(MarketingConsentResponseBody(consent = true, status = "subscribed"))
         awaitPrompt(viewModel)
 
         viewModel.respondToMarketingConsentPrompt(true)
@@ -234,47 +233,42 @@ class DashboardActivityViewModelTest {
         advanceUntilIdle()
 
         assertEquals(MarketingConsentPrompt.Saved, viewModel.marketingConsentPrompt.value)
-        verify(exactly = 1) {
-            preferencesRepository.setMarketingConsentPromptLastShown(capture(lastShown))
-        }
-        assertTrue(lastShown.captured <= System.currentTimeMillis())
+        verify(preferencesRepository, times(1)).setMarketingConsentPromptLastShown(lastShown.capture())
+        assertTrue(lastShown.lastValue <= System.currentTimeMillis())
     }
 
     @Test
     fun `null marketing consent response keeps prompt retryable without a cooldown`() = runTest(dispatcher) {
         val viewModel = marketingViewModel()
-        coEvery { marketingConsentInteractor.update(true) } returns null
+        whenever { marketingConsentInteractor.update(true) }.thenReturn(null)
         awaitPrompt(viewModel)
 
         viewModel.respondToMarketingConsentPrompt(true)
         advanceUntilIdle()
 
         assertEquals(MarketingConsentPrompt.Error, viewModel.marketingConsentPrompt.value)
-        verify(exactly = 0) { preferencesRepository.setMarketingConsentPromptLastShown(any()) }
+        verify(preferencesRepository, never()).setMarketingConsentPromptLastShown(anyOrNull())
     }
 
     @Test
     fun `marketing consent request exception keeps prompt retryable without a cooldown`() = runTest(dispatcher) {
         val viewModel = marketingViewModel()
-        coEvery { marketingConsentInteractor.update(true) } throws IOException("Offline")
+        // Mockito rejects checked exceptions a method does not declare, so throw it from an answer.
+        whenever { marketingConsentInteractor.update(true) }.thenAnswer { throw IOException("Offline") }
         awaitPrompt(viewModel)
 
         viewModel.respondToMarketingConsentPrompt(true)
         advanceUntilIdle()
 
         assertEquals(MarketingConsentPrompt.Error, viewModel.marketingConsentPrompt.value)
-        verify(exactly = 0) { preferencesRepository.setMarketingConsentPromptLastShown(any()) }
+        verify(preferencesRepository, never()).setMarketingConsentPromptLastShown(anyOrNull())
     }
 
     @Test
     fun `marketing consent can be retried after a failed request`() = runTest(dispatcher) {
         val viewModel = marketingViewModel()
-        coEvery {
-            marketingConsentInteractor.update(true)
-        } returnsMany listOf(
-            null,
-            MarketingConsentResponseBody(consent = true, status = "subscribed"),
-        )
+        whenever { marketingConsentInteractor.update(true) }.thenReturn(null,
+            MarketingConsentResponseBody(consent = true, status = "subscribed"))
         awaitPrompt(viewModel)
 
         viewModel.respondToMarketingConsentPrompt(true)
@@ -283,8 +277,8 @@ class DashboardActivityViewModelTest {
         advanceUntilIdle()
 
         assertEquals(MarketingConsentPrompt.Saved, viewModel.marketingConsentPrompt.value)
-        coVerify(exactly = 2) { marketingConsentInteractor.update(true) }
-        verify(exactly = 1) { preferencesRepository.setMarketingConsentPromptLastShown(any()) }
+        verifyBlocking(marketingConsentInteractor, times(2)) { update(true) }
+        verify(preferencesRepository, times(1)).setMarketingConsentPromptLastShown(any())
     }
 
     @Test
@@ -292,9 +286,7 @@ class DashboardActivityViewModelTest {
         val viewModel = marketingViewModel()
         val requestStarted = CompletableDeferred<Unit>()
         val requestResult = CompletableDeferred<MarketingConsentResponseBody>()
-        coEvery {
-            marketingConsentInteractor.update(true)
-        } coAnswers {
+        whenever { marketingConsentInteractor.update(true) } doSuspendableAnswer {
             requestStarted.complete(Unit)
             requestResult.await()
         }
@@ -306,7 +298,7 @@ class DashboardActivityViewModelTest {
         viewModel.respondToMarketingConsentPrompt(true)
 
         assertEquals(MarketingConsentPrompt.Saving, viewModel.marketingConsentPrompt.value)
-        coVerify(exactly = 1) { marketingConsentInteractor.update(true) }
+        verifyBlocking(marketingConsentInteractor, times(1)) { update(true) }
 
         requestResult.complete(
             MarketingConsentResponseBody(consent = true, status = "subscribed"),
@@ -318,25 +310,21 @@ class DashboardActivityViewModelTest {
 
     @Test
     fun `marketing consent prompt stays hidden when consent is already granted`() = runTest(dispatcher) {
-        coEvery {
-            marketingConsentInteractor.refresh()
-        } returns MarketingConsentResponseBody(consent = true, status = "subscribed")
+        whenever { marketingConsentInteractor.refresh() }.thenReturn(MarketingConsentResponseBody(consent = true, status = "subscribed"))
 
         val viewModel = marketingViewModel()
         advanceUntilIdle()
 
         assertEquals(MarketingConsentPrompt.Hidden, viewModel.marketingConsentPrompt.value)
-        coVerify(exactly = 0) { marketingConsentInteractor.update(any()) }
+        verifyBlocking(marketingConsentInteractor, never()) { update(anyOrNull()) }
     }
 
     @Test
     fun `marketing consent prompt is shown for an address not found in the subscription list`() = runTest(dispatcher) {
-        coEvery {
-            marketingConsentInteractor.refresh()
-        } returns MarketingConsentResponseBody(
+        whenever { marketingConsentInteractor.refresh() }.thenReturn(MarketingConsentResponseBody(
             consent = false,
             status = MarketingConsentStatus.NOT_FOUND.value,
-        )
+        ))
 
         val viewModel = marketingViewModel()
 
@@ -351,9 +339,8 @@ class DashboardActivityViewModelTest {
         )
 
         ineligibleStatuses.forEach { status ->
-            coEvery {
-                marketingConsentInteractor.refresh()
-            } returns MarketingConsentResponseBody(consent = false, status = status.value)
+            whenever { marketingConsentInteractor.refresh() }
+                .thenReturn(MarketingConsentResponseBody(consent = false, status = status.value))
 
             val viewModel = marketingViewModel()
             advanceUntilIdle()
@@ -368,15 +355,13 @@ class DashboardActivityViewModelTest {
 
     @Test
     fun `marketing consent prompt stays hidden during the cooldown`() = runTest(dispatcher) {
-        every {
-            preferencesRepository.getMarketingConsentPromptLastShown()
-        } returns System.currentTimeMillis()
+        whenever(preferencesRepository.getMarketingConsentPromptLastShown()).thenReturn(System.currentTimeMillis())
 
         val viewModel = marketingViewModel()
         advanceUntilIdle()
 
         assertEquals(MarketingConsentPrompt.Hidden, viewModel.marketingConsentPrompt.value)
-        coVerify(exactly = 0) { marketingConsentInteractor.update(any()) }
+        verifyBlocking(marketingConsentInteractor, never()) { update(anyOrNull()) }
     }
 
     private suspend fun TestScope.awaitPrompt(viewModel: DashboardActivityViewModel) {
@@ -385,19 +370,19 @@ class DashboardActivityViewModelTest {
     }
 
     private fun marketingViewModel() = DashboardActivityViewModel(
-        tagInteractor = mockk(relaxed = true),
-        networkDataSyncInteractor = mockk(relaxed = true),
+        tagInteractor = mock(),
+        networkDataSyncInteractor = mock(),
         networkInteractor = networkInteractor,
         preferencesRepository = preferencesRepository,
-        permissionLogicInteractor = mockk(relaxed = true),
-        networkApplicationSettings = mockk(relaxed = true),
-        networkSignInInteractor = mockk(relaxed = true),
-        nfcResultInteractor = mockk(relaxed = true),
-        sortingInteractor = mockk(relaxed = true),
-        runtimeBehavior = mockk(relaxed = true),
-        bluetoothInteractor = mockk(relaxed = true),
+        permissionLogicInteractor = mock(),
+        networkApplicationSettings = mock(),
+        networkSignInInteractor = mock(),
+        nfcResultInteractor = mock(),
+        sortingInteractor = mock(),
+        runtimeBehavior = mock(),
+        bluetoothInteractor = mock(),
         marketingConsentInteractor = marketingConsentInteractor,
-        imageInteractor = mockk(relaxed = true),
+        imageInteractor = mock(),
     )
 
     private fun sensor(id: String = "sensor", updatedAt: Long = UPDATED_AT) =
