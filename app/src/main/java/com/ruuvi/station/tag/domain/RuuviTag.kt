@@ -2,6 +2,7 @@ package com.ruuvi.station.tag.domain
 
 import com.ruuvi.station.R
 import com.ruuvi.station.alarm.domain.AlarmSensorStatus
+import com.ruuvi.station.alarm.domain.AlarmType
 import com.ruuvi.station.tag.domain.RuuviTag.Companion.dataFormatIsAir
 import com.ruuvi.station.units.domain.aqi.AQI
 import com.ruuvi.station.units.model.Accuracy
@@ -9,6 +10,7 @@ import com.ruuvi.station.units.model.EnvironmentValue
 import com.ruuvi.station.units.model.UnitType
 import com.ruuvi.station.util.MacAddressUtils
 import java.util.Date
+import java.util.concurrent.TimeUnit
 
 data class RuuviTag(
     val id: String,
@@ -105,6 +107,18 @@ fun RuuviTag.isMeasurementStale(
 ): Boolean = latestMeasurement?.updatedAt?.let { updatedAt ->
     (currentTimeMillis - updatedAt.time) / 1_000 >= timeoutSeconds
 } ?: false
+
+/** True when a cloud sensor's offline alert is triggered: its last updated time shows in the alert colour. */
+internal fun RuuviTag.isCloudOfflineAlertTriggered(): Boolean =
+    networkLastSync != null && alarmSensorStatus.triggered(AlarmType.OFFLINE)
+
+/** True when the offline alert is triggered and the last cloud update is at least an hour old: the gateway icon shows a warning. */
+internal fun RuuviTag.shouldShowCloudOfflineWarningIcon(currentTimeMillis: Long): Boolean =
+    isCloudOfflineAlertTriggered() && networkLastSync?.let { lastSync ->
+        currentTimeMillis - lastSync.time >= CLOUD_OFFLINE_WARNING_ICON_DELAY_MILLIS
+    } == true
+
+private val CLOUD_OFFLINE_WARNING_ICON_DELAY_MILLIS = TimeUnit.HOURS.toMillis(1)
 
 fun RuuviTag.canUseCloudAlerts(): Boolean {
     return !this.subscriptionName.isNullOrEmpty() && this.subscriptionName != "Free" && this.subscriptionName != "Basic"
