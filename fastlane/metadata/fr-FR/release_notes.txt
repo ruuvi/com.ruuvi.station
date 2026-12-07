@@ -1,7 +1,7 @@
-* Widgets avec taille du texte mieux adaptée et affichage de la qualité de l’air.
-* Au lancement, l’historique des Ruuvi Air proches se synchronise par Bluetooth.
-* Menu revu pour les mesures, l’historique, les alertes et les réglages.
-* Alertes plus claires et icône d’alerte pour les relevés périmés.
-* Blocage des retours à un firmware RuuviTag incompatible avec les sondes de température externes.
-* Erreurs plus claires si le code de connexion est refusé.
-* Autres améliorations et corrections.
+* Correction d’un problème de lenteur au chargement de l’historique des mesures.
+* L’application signale si l’heure de l’appareil est incorrecte.
+* Les fonds personnalisés des capteurs sont synchronisés dès le premier échange avec le cloud.
+* Le texte agrandi est plus lisible sur le tableau de bord.
+* Sur le tableau de bord, glisser les cartes pour les réorganiser ou les parcourir est plus fluide.
+* Meilleure qualité des fonds.
+* Mises à jour de sécurité et autres corrections mineures.
