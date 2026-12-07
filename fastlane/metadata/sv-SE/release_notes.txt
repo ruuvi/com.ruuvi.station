@@ -1,7 +1,7 @@
-* Widgetar med bättre anpassad textstorlek och visning av luftkvalitet.
-* Mäthistorik från Ruuvi Air i närheten synkas nu via Bluetooth när appen öppnas.
-* Uppdaterad meny för mätvärden, historik, larm och sensorinställningar.
-* Tydligare larmindikatorer och en varningsikon för inaktuella mätvärden.
-* RuuviTag-nedgraderingar som kan slå ut stödet för externa temperatursensorer blockeras.
-* Tydligare felmeddelanden när en inloggningskod avvisas.
-* Övriga förbättringar och buggfixar.
+* Åtgärdat ett problem med långsam inläsning av mäthistoriken.
+* Appen varnar om enhetens klocka går fel.
+* Egna sensorbakgrunder synkas vid den första molnsynkningen.
+* Större text är lättare att läsa i översikten.
+* Lättare att dra sensorkort för att ordna om och bläddra bland dem i översikten.
+* Bättre kvalitet på bakgrundsbilder.
+* Säkerhetsuppdateringar och andra mindre buggfixar.

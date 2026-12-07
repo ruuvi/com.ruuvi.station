@@ -1,7 +1,7 @@
-* Widgets now adapt text size better and show air quality.
-* Nearby Ruuvi Air sensors now sync measurement history over Bluetooth when you open the app.
-* Redesigned menu for measurements, history, alerts and sensor settings.
-* Clearer alert indicators and a warning icon for out-of-date readings.
-* RuuviTag firmware downgrades that could disable external temperature sensors are blocked.
-* Clearer errors when a sign-in code is rejected.
-* Other improvements and bug fixes.
+* Fixed an issue that slowed down measurement history loading.
+* The app warns you if your device’s clock is incorrect.
+* Custom sensor backgrounds sync on the first cloud sync.
+* Larger text is easier to read on the dashboard.
+* Easier to drag sensor cards to reorder and browse them on the dashboard.
+* Improved background image quality.
+* Security updates and other minor bug fixes.

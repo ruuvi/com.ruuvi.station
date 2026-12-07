@@ -1,7 +1,7 @@
-* Widgets mit flexiblerer Schriftgröße und Luftqualitätsanzeige.
-* Beim App-Start wird der Messverlauf naher Ruuvi Air-Sensoren per Bluetooth synchronisiert.
-* Überarbeitetes Menü für Messwerte, Verlauf, Alarme und Sensoreinstellungen.
-* Klarere Alarmanzeigen und ein Warnsymbol bei veralteten Messwerten.
-* Schutz vor RuuviTag-Downgrades, die externe Temperatursensoren deaktivieren könnten.
-* Klarere Fehlermeldungen bei abgelehnten Anmeldecodes.
-* Weitere Verbesserungen und Fehlerbehebungen.
+* Ein Problem mit dem langsamen Laden des Messverlaufs wurde behoben.
+* Die App warnt, wenn die Uhrzeit des Geräts falsch ist.
+* Eigene Sensorhintergründe werden beim ersten Cloud-Abgleich synchronisiert.
+* Größere Schrift ist im Dashboard besser lesbar.
+* Sensorkarten lassen sich im Dashboard leichter durch Ziehen neu anordnen und durchblättern.
+* Bessere Qualität der Hintergrundbilder.
+* Sicherheitsupdates und weitere kleinere Fehlerbehebungen.

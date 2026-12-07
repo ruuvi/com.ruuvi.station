@@ -1,7 +1,7 @@
-* Lepiej dopasowany rozmiar tekstu i wskaźnik jakości powietrza w widżetach.
-* Przy starcie aplikacja synchronizuje historię pobliskich Ruuvi Air przez Bluetooth.
-* Odświeżone menu pomiarów, historii, alertów i ustawień czujnika.
-* Czytelniejsze alerty i ikona ostrzegająca o nieaktualnych pomiarach.
-* Blokada powrotu do wersji oprogramowania RuuviTag bez obsługi zewnętrznych czujników temperatury.
-* Czytelniejsze komunikaty o odrzuceniu kodu logowania.
-* Inne usprawnienia i poprawki błędów.
+* Naprawiono problem z wolnym wczytywaniem historii pomiarów.
+* Aplikacja ostrzega, gdy zegar urządzenia wskazuje nieprawidłową godzinę.
+* Własne tła czujników są dostępne już po pierwszej synchronizacji z chmurą.
+* Większy tekst jest czytelniejszy na panelu.
+* Na panelu łatwiej zmieniać kolejność kart czujników i przeglądać je przez przeciąganie.
+* Lepsza jakość obrazów tła.
+* Aktualizacje zabezpieczeń i inne drobne poprawki błędów.

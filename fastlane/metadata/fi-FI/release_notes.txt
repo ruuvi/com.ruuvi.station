@@ -1,7 +1,7 @@
-* Paremmin mukautuva kirjasinkoko ja ilmanlaadun näyttö widgeteissä.
-* Lähellä olevien Ruuvi Air -anturien mittaushistoria synkronoituu nyt Bluetooth-yhteydellä, kun avaat sovelluksen.
-* Uudistunut valikko mittauksille, historialle, hälytyksille ja anturiasetuksille.
-* Selkeämmät hälytysmerkinnät ja varoituskuvake vanhentuneille mittauksille.
-* Estetty paluu RuuviTag-laiteohjelmistoon, joka mahdollistaisi ulkoisen lämpötila-anturin tuen poistamisen.
-* Selkeämmät virheilmoitukset kirjautumiskoodin hylkäykselle.
-* Muita parannuksia ja bugikorjauksia.
+* Korjattu mittaushistorian latausnopeuteen liittynyt ongelma.
+* Sovellus varoittaa, jos laitteen kello on väärässä ajassa.
+* Anturien omat taustakuvat synkronoituvat heti ensimmäisessä pilvisynkronoinnissa.
+* Suurempi teksti näkyy paremmin koontinäytössä.
+* Parannettu anturikorttien koontinäytön järjestelyä ja selaamista raahaamalla.
+* Parannettu taustakuvien laatua.
+* Tietoturvapäivityksiä ja muita pienempiä bugikorjauksia.
