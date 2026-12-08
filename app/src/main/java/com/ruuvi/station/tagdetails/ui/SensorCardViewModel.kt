@@ -109,83 +109,98 @@ class SensorCardViewModel(
     val scrollToChartEvent = _scrollToChartEvent.receiveAsFlow()
 
 
+    /** Emits the local history at once, then again after cloud history is downloaded for it. */
     fun getChartData(sensorId: String, unitType: UnitType, hours: Int): Flow<ChartData> =
         flow<ChartData> {
-            val history = tagDetailsInteractor.getTagReadings(sensorId, hours)
-            val segments = mutableListOf<Segment>()
-            var solidValues = mutableListOf<Double>()
-            var solidTimestamps = mutableListOf<Long>()
+            emit(buildChartData(sensorId, unitType, hours))
+            if (networkDataSyncInteractor.syncSensorHistory(sensorId)) {
+                emit(buildChartData(sensorId, unitType, hours))
+            }
+        }.flowOn(Dispatchers.IO)
 
-            var firstPoint = true
-            var previousTimestamp: Long? = null
-            var previousValue: Double? = null
+    /**
+     * Downloads the cloud history of a graph being opened. Between downloads the background sync
+     * adds each latest measurement to history, which keeps an open graph current.
+     */
+    suspend fun syncCloudHistory(sensorId: String) {
+        networkDataSyncInteractor.syncSensorHistory(sensorId)
+    }
+    private fun buildChartData(sensorId: String, unitType: UnitType, hours: Int): ChartData {
+        val history = tagDetailsInteractor.getTagReadings(sensorId, hours)
+        val segments = mutableListOf<Segment>()
+        var solidValues = mutableListOf<Double>()
+        var solidTimestamps = mutableListOf<Long>()
 
-            var minValue = Double.MAX_VALUE
-            var maxValue = Double.MIN_VALUE
+        var firstPoint = true
+        var previousTimestamp: Long? = null
+        var previousValue: Double? = null
 
-            for (item in history) {
-                val entryValue = getUnitValue(item, unitType)
+        var minValue = Double.MAX_VALUE
+        var maxValue = Double.MIN_VALUE
 
-                if (entryValue == null) {
-                    continue
-                }
+        for (item in history) {
+            val entryValue = getUnitValue(item, unitType)
 
-                minValue = minValue.fastCoerceAtMost(entryValue)
-                maxValue = maxValue.fastCoerceAtLeast(entryValue)
+            if (entryValue == null) {
+                continue
+            }
 
-                val timestamp = item.createdAt.time
+            minValue = minValue.fastCoerceAtMost(entryValue)
+            maxValue = maxValue.fastCoerceAtLeast(entryValue)
 
-                if (firstPoint) {
-                    solidValues += entryValue
-                    solidTimestamps += timestamp
-                    firstPoint = false
-                } else {
+            val timestamp = item.createdAt.time
 
-                    if (timestamp - (previousTimestamp ?: timestamp) > 60 * 60 * 1000) {
-                        if (solidValues.size > 0) {
-                            val segmentType = if (solidValues.size == 1) SegmentType.Single else SegmentType.Solid
-                            segments.add(
-                                Segment(
-                                    timestamps = solidTimestamps.toList(),
-                                    values = solidValues.toList(),
-                                    segmentType = segmentType
-                                )
-                            )
-                        }
-                        solidTimestamps = mutableListOf()
-                        solidValues = mutableListOf()
+            if (firstPoint) {
+                solidValues += entryValue
+                solidTimestamps += timestamp
+                firstPoint = false
+            } else {
 
+                if (timestamp - (previousTimestamp ?: timestamp) > 60 * 60 * 1000) {
+                    if (solidValues.size > 0) {
+                        val segmentType = if (solidValues.size == 1) SegmentType.Single else SegmentType.Solid
                         segments.add(
                             Segment(
-                                timestamps = listOf(previousTimestamp ?: timestamp, timestamp),
-                                values = listOf(previousValue ?: entryValue, entryValue),
-                                segmentType = SegmentType.Dotted
+                                timestamps = solidTimestamps.toList(),
+                                values = solidValues.toList(),
+                                segmentType = segmentType
                             )
                         )
                     }
-                    solidValues += entryValue
-                    solidTimestamps += timestamp
+                    solidTimestamps = mutableListOf()
+                    solidValues = mutableListOf()
 
+                    segments.add(
+                        Segment(
+                            timestamps = listOf(previousTimestamp ?: timestamp, timestamp),
+                            values = listOf(previousValue ?: entryValue, entryValue),
+                            segmentType = SegmentType.Dotted
+                        )
+                    )
                 }
+                solidValues += entryValue
+                solidTimestamps += timestamp
 
-                previousTimestamp = timestamp
-                previousValue = entryValue
-            }
-            if (solidValues.size > 0) {
-                val segmentType = if (solidValues.size == 1) SegmentType.Single else SegmentType.Solid
-                segments.add(Segment (
-                    timestamps = solidTimestamps.toList(),
-                    values = solidValues.toList(),
-                    segmentType = segmentType
-                ))
             }
 
-            emit(ChartData(
-                segments = segments,
-                minValue = minValue,
-                maxValue = maxValue
+            previousTimestamp = timestamp
+            previousValue = entryValue
+        }
+        if (solidValues.size > 0) {
+            val segmentType = if (solidValues.size == 1) SegmentType.Single else SegmentType.Solid
+            segments.add(Segment (
+                timestamps = solidTimestamps.toList(),
+                values = solidValues.toList(),
+                segmentType = segmentType
             ))
-        }.flowOn(Dispatchers.IO)
+        }
+
+        return ChartData(
+            segments = segments,
+            minValue = minValue,
+            maxValue = maxValue
+        )
+    }
 
 
     fun getUnitValue(item: TagSensorReading, unitType: UnitType): Double? {
@@ -231,7 +246,10 @@ class SensorCardViewModel(
 
 
                 if (history.isEmpty() || ruuviTag == null) {
-                    emit(mutableListOf<ChartContainer>())
+                    // Keeps the loading animation up while the first cloud download runs.
+                    if (!networkDataSyncInteractor.isHistorySyncInProgress(sensorId)) {
+                        emit(mutableListOf<ChartContainer>())
+                    }
                     delay(1000)
                     continue
                 }
@@ -589,8 +607,7 @@ class SensorCardViewModel(
     }
 
     companion object {
-        private const val AUTO_SYNC_COOLDOWN_MS = 5 * 60 * 1000L
-    }
+        private const val AUTO_SYNC_COOLDOWN_MS = 5 * 60 * 1000L    }
 
 }
 

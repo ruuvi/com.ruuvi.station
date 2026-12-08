@@ -37,6 +37,7 @@ import timber.log.Timber
 import java.io.File
 import java.net.URI
 import java.util.*
+import java.util.concurrent.ConcurrentHashMap
 import androidx.core.net.toUri
 
 class NetworkDataSyncInteractor (
@@ -62,7 +63,11 @@ class NetworkDataSyncInteractor (
 ) {
     @Volatile
     private var syncJob: Job = Job().also { it.complete() }
-    private val tagJobs = mutableListOf<Job>()
+
+    // Sensors whose plan includes cloud history, from the latest sync; null until a sync succeeds.
+    @Volatile
+    private var cloudHistorySensorIds: Set<String>? = null
+    private val historySyncJobs = ConcurrentHashMap<String, Job>()
 
     @Volatile
     private var autoRefreshJob: Job? = null
@@ -175,11 +180,17 @@ class NetworkDataSyncInteractor (
                 firebaseInteractor.logSync(userEmail, sensorsInfo.data)
                 val benchUpdate2 = Date()
                 Timber.d("benchmark-updateTags-finish - ${benchUpdate2.time - benchUpdate1.time} ms")
-                Timber.d("benchmark-syncForPeriod-start")
-                val benchSync1 = Date()
-                syncForPeriod(sensorsInfo.data, GlobalSettings.historyLengthHours)
-                val benchSync2 = Date()
-                Timber.d("benchmark-syncForPeriod-finish - ${benchSync2.time - benchSync1.time} ms")
+                // History is downloaded per sensor when its graph opens: see syncSensorHistory.
+                // As on iOS, only for sensors that have a latest measurement.
+                cloudHistorySensorIds = sensorsInfo.data.sensors
+                    .filter { it.subscription.maxHistoryDays > 0 && it.measurements.isNotEmpty() }
+                    .map { it.sensor }
+                    .toSet()
+                if (networkInteractor.signedIn) {
+                    sendSyncEvent(NetworkSyncEvent.Success)
+                    lastResult = NetworkSyncEvent.Success
+                    preferencesRepository.setLastSyncDate(Date().time)
+                }
                 updateBackgrounds(sensorForBackgroundUpdate)
                 networkAlertsSyncInteractor.updateAlertsFromNetwork(sensorsInfo)
                 networkShareListInteractor.updateSharingInfo(sensorsInfo)
@@ -198,34 +209,37 @@ class NetworkDataSyncInteractor (
         return syncJob
     }
 
-    private suspend fun syncForPeriod(userInfoData: SensorsDenseResponseBody, hours: Int) {
-        if (!networkInteractor.signedIn) {
-            return
-        }
+    /**
+     * Downloads the cloud history of one sensor, from where the local history ends, up to
+     * [GlobalSettings.historyLengthDays] back. Called when the sensor's graph opens, as on iOS, so
+     * history is not downloaded for sensors nobody looks at. A call while a download for the same
+     * sensor runs waits for that download instead of starting another.
+     *
+     * @return true if the sensor has cloud history, so the caller should read local history again.
+     */
+    suspend fun syncSensorHistory(sensorId: String): Boolean {
+        if (!networkInteractor.signedIn) return false
+        // A graph opened right after a cold start, from a notification for example, comes before
+        // the first sync, which tells which sensors have cloud history. Starts it, or joins it.
+        if (cloudHistorySensorIds == null) syncNetworkData().join()
+        if (cloudHistorySensorIds?.contains(sensorId) != true) return false
 
-        withContext(IO) {
-            for (tagInfo in userInfoData.sensors) {
-
-                if (tagInfo.subscription.maxHistoryDays > 0) {
-                    val job = launch {
-                        Timber.d("benchmark-syncSensorDataForPeriod-${tagInfo.sensor}-start")
-                        val benchUpdate1 = Date()
-                        syncSensorDataForPeriod(tagInfo.sensor, hours)
-                        val benchUpdate2 = Date()
-                        Timber.d("benchmark-syncSensorDataForPeriod-${tagInfo.sensor}-finish - ${benchUpdate2.time - benchUpdate1.time} ms")
-                    }
-                    tagJobs.add(job)
-                }
+        val job = historySyncJobs.compute(sensorId) { _, running ->
+            running?.takeIf { it.isActive } ?: CoroutineScope(IO + historySyncExceptionHandler).launch {
+                Timber.d("benchmark-syncSensorHistory-$sensorId-start")
+                val start = Date()
+                syncSensorDataForPeriod(sensorId, GlobalSettings.historyLengthHours)
+                Timber.d("benchmark-syncSensorHistory-$sensorId-finish - ${Date().time - start.time} ms")
             }
-            for (job in tagJobs) {
-                job.join()
-            }
-            tagJobs.clear()
         }
+        job?.join()
+        return true
+    }
 
-        sendSyncEvent(NetworkSyncEvent.Success)
-        lastResult = NetworkSyncEvent.Success
-        preferencesRepository.setLastSyncDate(Date().time)
+    fun isHistorySyncInProgress(sensorId: String): Boolean =
+        historySyncJobs[sensorId]?.isActive == true
+    private val historySyncExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Timber.e(throwable, "Sensor history sync exception")
     }
 
     suspend fun syncSensorDataForPeriod(sensorId: String, period: Int) {
@@ -361,10 +375,12 @@ class NetworkDataSyncInteractor (
 
             val latestData = sensor.measurements.maxByOrNull { it.timestamp }
             if (latestData != null) {
+                // Every sensor's latest measurement goes to history, as on iOS: it keeps an open
+                // graph current between history downloads. bulkInsert skips these points later.
                 updateLatestMeasurement(
                     sensorSettings = sensorSettings,
                     measurement = latestData,
-                    saveToHistory = sensor.subscription.maxHistoryDays == 0
+                    saveToHistory = true
                 )
             }
         }
@@ -657,9 +673,11 @@ class NetworkDataSyncInteractor (
             if (syncJob.isActive) {
                 syncJob.cancelAndJoin()
             }
-            for (job in tagJobs) {
+            cloudHistorySensorIds = null
+            for (job in historySyncJobs.values) {
                 job.cancelAndJoin()
             }
+            historySyncJobs.clear()
             networkRequestExecutor.cancelAndJoinExecutingRequests(duringRequestCancellation)
         }
     }

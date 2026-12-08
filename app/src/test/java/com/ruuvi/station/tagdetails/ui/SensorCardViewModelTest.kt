@@ -29,6 +29,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -40,6 +41,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -100,6 +103,7 @@ class SensorCardViewModelTest {
 
         lastAutomaticGattSyncAttempt = 0L
         whenever(networkDataSyncInteractor.syncInProgressFlow).thenReturn(MutableStateFlow(false))
+        whenever { networkDataSyncInteractor.syncSensorHistory(any()) }.thenReturn(false)
         whenever(tagInteractor.getCachedTags()).thenReturn(emptyList())
         whenever(gattInteractor.syncStatusFlow).thenReturn(syncStatus)
         whenever(gattInteractor.getSyncStatusFlow(AIR_SENSOR.id)).thenReturn(syncStatus)
@@ -543,6 +547,84 @@ class SensorCardViewModelTest {
         ).first()
 
         assertTrue(chartData.segments.isEmpty())
+    }
+
+    @Test
+    fun `chart data is shown again once the cloud history is downloaded`() = runBlocking<Unit> {
+        val olderReading = TagSensorReading(createdAt = Date(1_000_000L), temperature = 1.0)
+        val localReading = TagSensorReading(createdAt = Date(8_200_000L), temperature = 2.0)
+        val recentReading = TagSensorReading(createdAt = Date(8_800_000L), temperature = 3.0)
+        whenever(tagDetailsInteractor.getTagReadings(AIR_SENSOR.id, 48)).thenReturn(
+            listOf(localReading),
+            listOf(olderReading, localReading, recentReading),
+        )
+        whenever(unitsConverter.getTemperatureValue(any(), eq(TemperatureUnit.Celsius))) doAnswer { invocation ->
+            invocation.getArgument<Double>(0)
+        }
+        whenever(networkDataSyncInteractor.syncSensorHistory(AIR_SENSOR.id)).thenReturn(true)
+
+        val emissions = viewModel.getChartData(AIR_SENSOR.id, TemperatureUnit.Celsius, 48).toList()
+
+        assertEquals(2, emissions.size)
+        assertEquals(listOf(2.0), emissions[0].segments.single().values)
+        val segments = emissions[1].segments
+        assertEquals(listOf(SegmentType.Single, SegmentType.Dotted, SegmentType.Solid), segments.map { it.segmentType })
+        assertEquals(listOf(listOf(1.0), listOf(1.0, 2.0), listOf(2.0, 3.0)), segments.map { it.values })
+    }
+
+    @Test
+    fun `chart data of a sensor without cloud history is shown once`() = runBlocking<Unit> {
+        whenever(tagDetailsInteractor.getTagReadings(AIR_SENSOR.id, 48)).thenReturn(emptyList())
+        whenever(networkDataSyncInteractor.syncSensorHistory(AIR_SENSOR.id)).thenReturn(false)
+
+        val emissions = viewModel.getChartData(AIR_SENSOR.id, TemperatureUnit.Celsius, 48).toList()
+
+        assertEquals(1, emissions.size)
+        verify(tagDetailsInteractor, times(1)).getTagReadings(AIR_SENSOR.id, 48)
+    }
+
+    @Test
+    fun `graph shows stored history at once while cloud history downloads`() = runBlocking<Unit> {
+        whenever(tagDetailsInteractor.getTagReadings(AIR_SENSOR.id)).thenReturn(listOf(
+            TagSensorReading(createdAt = Date(1_000_000L), temperature = 1.0),
+        ))
+        whenever(tagDetailsInteractor.getTagById(AIR_SENSOR.id))
+            .thenReturn(AIR_SENSOR.copy(displayOrder = listOf(TemperatureUnit.Celsius)))
+        whenever(networkDataSyncInteractor.isHistorySyncInProgress(AIR_SENSOR.id)).thenReturn(true)
+
+        val charts = withTimeout(2_000L) { viewModel.historyUpdater(AIR_SENSOR.id).first() }
+
+        assertEquals(listOf(TemperatureUnit.Celsius), charts.map { it.unitType })
+    }
+
+    @Test
+    fun `graph without stored history keeps loading while cloud history downloads`() = runBlocking<Unit> {
+        whenever(tagDetailsInteractor.getTagReadings(AIR_SENSOR.id)).thenReturn(emptyList())
+        whenever(networkDataSyncInteractor.isHistorySyncInProgress(AIR_SENSOR.id)).thenReturn(true)
+
+        val charts = withTimeoutOrNull(1_500L) { viewModel.historyUpdater(AIR_SENSOR.id).first() }
+
+        // No emission keeps the chart's loading animation up.
+        assertNull(charts)
+    }
+
+    @Test
+    fun `graph without stored history shows empty once no download runs`() = runBlocking<Unit> {
+        whenever(tagDetailsInteractor.getTagReadings(AIR_SENSOR.id)).thenReturn(emptyList())
+        whenever(networkDataSyncInteractor.isHistorySyncInProgress(AIR_SENSOR.id)).thenReturn(false)
+
+        val charts = withTimeout(2_000L) { viewModel.historyUpdater(AIR_SENSOR.id).first() }
+
+        assertTrue(charts.isEmpty())
+    }
+
+    @Test
+    fun `syncCloudHistory delegates to networkDataSyncInteractor`() = runBlocking<Unit> {
+        whenever(networkDataSyncInteractor.syncSensorHistory(AIR_SENSOR.id)).thenReturn(true)
+
+        viewModel.syncCloudHistory(AIR_SENSOR.id)
+
+        verify(networkDataSyncInteractor, times(1)).syncSensorHistory(AIR_SENSOR.id)
     }
 
     private companion object {
