@@ -202,10 +202,14 @@ class NetworkDataSyncInteractor (
             return
         }
 
+        // Longer history is loaded by the active graph and retained in its page
+        // cache. Account refresh only needs latest readings and metadata; fetching
+        // ten days for every sensor here duplicates that work and holds sync open.
+        val historyOnDemand = progressiveHistory?.enabled() == true
         withContext(IO) {
             for (tagInfo in userInfoData.sensors) {
 
-                if (tagInfo.subscription.maxHistoryDays > 0) {
+                if (!historyOnDemand && tagInfo.subscription.maxHistoryDays > 0) {
                     val job = launch {
                         Timber.d("benchmark-syncSensorDataForPeriod-${tagInfo.sensor}-start")
                         val benchUpdate1 = Date()

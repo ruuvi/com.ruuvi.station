@@ -11,6 +11,7 @@ import com.ruuvi.station.database.tables.SensorSettings
 import com.ruuvi.station.database.tables.TagSensorReading
 import com.ruuvi.station.firebase.domain.FirebaseInteractor
 import com.ruuvi.station.firebase.domain.PushRegisterInteractor
+import com.ruuvi.station.history.ProgressiveHistoryRepository
 import com.ruuvi.station.image.ImageInteractor
 import com.ruuvi.station.network.data.NetworkSyncEvent
 import com.ruuvi.station.network.data.request.GetSensorDataRequest
@@ -81,6 +82,7 @@ class NetworkDataSyncInteractorTest {
     private val firebaseInteractor = mockk<FirebaseInteractor>(relaxed = true)
     private val shareListInteractor = mockk<NetworkShareListInteractor>(relaxed = true)
     private val subscriptionSyncInteractor = mockk<SubscriptionInfoSyncInteractor>(relaxed = true)
+    private val progressiveHistory = mockk<ProgressiveHistoryRepository>(relaxed = true)
     private val interactor = NetworkDataSyncInteractor(
         preferencesRepository = preferencesRepository,
         tagRepository = tagRepository,
@@ -97,10 +99,12 @@ class NetworkDataSyncInteractorTest {
         pushRegisterInteractor = mockk<PushRegisterInteractor>(relaxed = true),
         networkShareListInteractor = shareListInteractor,
         subscriptionInfoSyncInteractor = subscriptionSyncInteractor,
+        progressiveHistory = progressiveHistory,
     )
 
     @Before
     fun setUp() {
+        every { progressiveHistory.enabled() } returns false
         every { networkInteractor.signedIn } returns true
         every { networkInteractor.getEmail() } returns SYNC_USER_EMAIL
         every { sensorSettingsRepository.getSensorSettings() } returns emptyList()
@@ -496,6 +500,67 @@ class NetworkDataSyncInteractorTest {
         verifyMockito(tagRepository).activateSensor(anyMockito())
         verify(exactly = 0) { sensorHistoryRepository.insertPoint(any()) }
         coVerify(exactly = 1) { networkInteractor.getSensorData(match { it.sensor == SYNC_SENSOR_ID }) }
+    }
+
+    @Test
+    fun `longer history account refresh keeps latest data and settings without downloading any sensor history`() = runBlocking {
+        every { progressiveHistory.enabled() } returns true
+        val sensors = listOf(SYNC_SENSOR_ID, "FA:00:00:00:00:02").map { id ->
+            denseSensor().let { it.copy(sensor = id, subscription = it.subscription.copy(maxHistoryDays = 1096),
+                measurements = listOf(measurement(3L))) }
+        }
+        sensors.forEach { stubSensor(it, localSettings().copy(id = it.sensor)) }
+        val response = denseResponse(*sensors.toTypedArray())
+        coEvery { networkInteractor.getSensorDenseLastData(any()) } returns response
+
+        // Both the fresh-login sync and later account refreshes use this path.
+        repeat(2) { syncAndJoin() }
+
+        coVerify(exactly = 0) { networkInteractor.getSensorData(any()) }
+        verifyNoHistoryWrites()
+        verify(exactly = 0) { sensorHistoryRepository.insertPoint(any()) }
+        sensors.forEach { sensor ->
+            verifyMockito(tagRepository, org.mockito.kotlin.times(2)).activateSensor(
+                org.mockito.kotlin.argThat { ruuviTagId == sensor.sensor && createdAt == Date(3_000L) })
+            verify(exactly = 2) { sensorSettingsRepository.updateNetworkLastSync(sensor.sensor, Date(3_000L)) }
+        }
+        coVerify(exactly = 2) { subscriptionSyncInteractor.syncSubscriptionInfo() }
+        coVerify(exactly = 2) { applicationSettings.updateSettingsFromNetwork() }
+        verify(exactly = 2) { alertsSyncInteractor.updateAlertsFromNetwork(response) }
+        verify(exactly = 2) { shareListInteractor.updateSharingInfo(response) }
+        verify(exactly = 2) { preferencesRepository.setLastSyncDate(any()) }
+    }
+
+    @Test
+    fun `disabling longer history restores background backfill without a false history checkpoint`() = runBlocking {
+        every { progressiveHistory.enabled() } returns true
+        val sensor = denseSensor()
+        stubSensor(sensor.copy(subscription = sensor.subscription.copy(maxHistoryDays = 1096)))
+        syncAndJoin()
+        coVerify(exactly = 0) { networkInteractor.getSensorData(any()) }
+        verifyNoHistoryWrites()
+
+        every { progressiveHistory.enabled() } returns false
+        val before = System.currentTimeMillis()
+        syncAndJoin()
+
+        val request = slot<GetSensorDataRequest>()
+        coVerify(exactly = 1) { networkInteractor.getSensorData(capture(request)) }
+        val tenDays = TimeUnit.DAYS.toMillis(10)
+        assertTrue(requireNotNull(request.captured.since).time in (before-tenDays)..(System.currentTimeMillis()-tenDays))
+        assertEquals(SensorDataMode.MIXED, request.captured.mode)
+    }
+
+    @Test
+    fun `longer history keeps free plan latest readings locally without cloud backfill`() = runBlocking {
+        every { progressiveHistory.enabled() } returns true
+        stubSensor(denseSensor().copy(measurements = listOf(measurement(3L))))
+
+        syncAndJoin()
+
+        verify(exactly = 1) { sensorHistoryRepository.insertPoint(match { it.createdAt == Date(3_000L) }) }
+        coVerify(exactly = 0) { networkInteractor.getSensorData(any()) }
+        verifyNoHistoryWrites()
     }
 
     @Test

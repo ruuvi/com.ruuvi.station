@@ -19,6 +19,14 @@ Local sensors show at most ten days, including when switching from a cloud senso
 with a longer saved selection. Ten days replaces All as the default; explicit saved
 selections remain intact. Free accounts retain their existing local Bluetooth history.
 
+With **Enable longer history** on, sign-in and periodic account refresh fetch latest
+readings and account/sensor metadata without downloading ten days for every sensor.
+Opening the selected graph starts its history loader, which reuses saved pages and
+requests only missing/new ranges. Export can also fetch missing history on demand.
+Account sync completes independently of graph downloads and does not advance the
+legacy history watermark for data it did not fetch. Turning the flag off restores
+the existing ten-day background sync; Free-plan local collection is unchanged.
+
 SQL records and persisted raw/prepared pages follow the sensor owner's retention:
 ten days for local sensors and Free local history, and the server-provided allowance
 for cloud sensors. Unknown cloud allowances skip deletion until known. This policy
