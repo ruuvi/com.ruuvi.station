@@ -47,6 +47,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argThat
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doCallRealMethod
 import org.mockito.kotlin.doReturn
@@ -474,9 +475,25 @@ class NetworkDataSyncInteractorTest {
         assertEquals(Date(3_000L), reading.firstValue.createdAt)
         assertEquals(-40, reading.firstValue.rssi)
         assertEquals(20.5, requireNotNull(reading.firstValue.temperature), 0.0)
-        verify(sensorHistoryRepository, times(1)).insertPoint(reading.firstValue)
+        verify(sensorHistoryRepository, times(1)).bulkInsert(SYNC_SENSOR_ID, listOf(reading.firstValue))
         verify(sensorSettingsRepository, times(1)).updateNetworkLastSync(SYNC_SENSOR_ID, Date(3_000L))
         verifyBlocking(networkInteractor, never()) { getSensorData(anyOrNull()) }
+    }
+
+    @Test
+    fun `legacy air latest measurement updates the latest value but not history`() = runBlocking<Unit> {
+        val sensor = denseSensor()
+        stubSensor(sensor.copy(
+            subscription = sensor.subscription.copy(maxHistoryDays = 7),
+            measurements = listOf(measurement(3L, data = "legacy-6")),
+        ))
+        whenever(decodeMeasurement.invoke(eq(SYNC_SENSOR_ID), eq("legacy-6"), any())).thenReturn(FoundRuuviTag(dataFormat = 0x06))
+
+        syncAndJoin()
+
+        verify(tagRepository).activateSensor(any())
+        verify(sensorSettingsRepository, times(1)).updateNetworkLastSync(SYNC_SENSOR_ID, Date(3_000L))
+        verify(sensorHistoryRepository, never()).bulkInsert(anyOrNull(), anyOrNull())
     }
 
     @Test
@@ -489,7 +506,7 @@ class NetworkDataSyncInteractorTest {
         syncAndJoin()
 
         verify(tagRepository).activateSensor(any())
-        verify(sensorHistoryRepository, never()).insertPoint(anyOrNull())
+        verify(sensorHistoryRepository, never()).bulkInsert(anyOrNull(), anyOrNull())
     }
 
     @Test
@@ -504,7 +521,7 @@ class NetworkDataSyncInteractorTest {
 
         verify(tagRepository).activateSensor(any())
         // As on iOS, its latest measurement still goes to history; the rest comes when its graph opens.
-        verify(sensorHistoryRepository, times(1)).insertPoint(any())
+        verify(sensorHistoryRepository, times(1)).bulkInsert(eq(SYNC_SENSOR_ID), argThat { size == 1 })
         verifyBlocking(networkInteractor, never()) { getSensorData(anyOrNull()) }
     }
 
@@ -524,13 +541,15 @@ class NetworkDataSyncInteractorTest {
         stubSensor(subscribedSensor())
         whenever { networkInteractor.getSensorData(any()) }.thenReturn(historyResponse(measurement(10L)), null)
         syncAndJoin()
+        // The sync stores the latest measurement; only the history download's writes count here.
+        clearInvocations(sensorHistoryRepository)
 
         assertTrue(syncHistory())
 
         verifyBlocking(networkInteractor, times(1)) {
             getSensorData(argThat<GetSensorDataRequest> { this.sensor == SYNC_SENSOR_ID })
         }
-        verify(sensorHistoryRepository, times(1)).bulkInsert(eq(SYNC_SENSOR_ID), any())
+        verify(sensorHistoryRepository, times(1)).bulkInsert(eq(SYNC_SENSOR_ID), argThat { map { it.createdAt.time } == listOf(10_000L) })
         assertFalse(interactor.isHistorySyncInProgress(SYNC_SENSOR_ID))
     }
 
@@ -593,6 +612,8 @@ class NetworkDataSyncInteractorTest {
     fun `history download failure is contained and writes nothing`() = runBlocking<Unit> {
         stubSensor(subscribedSensor())
         syncAndJoin()
+        // The sync stores the latest measurement; only the history download's writes count here.
+        clearInvocations(sensorHistoryRepository)
         whenever { networkInteractor.getSensorData(any()) }.thenAnswer { throw IOException("History unavailable") }
 
         assertTrue(syncHistory())
@@ -606,6 +627,8 @@ class NetworkDataSyncInteractorTest {
     fun `stopping sync cancels a running history download and forgets cloud sensors`() = runBlocking<Unit> {
         stubSensor(subscribedSensor())
         syncAndJoin()
+        // The sync stores the latest measurement; only the history download's writes count here.
+        clearInvocations(sensorHistoryRepository)
         val started = CompletableDeferred<Unit>()
         whenever { networkInteractor.getSensorData(any()) } doSuspendableAnswer {
             started.complete(Unit)
@@ -848,7 +871,7 @@ class NetworkDataSyncInteractorTest {
     }
 
     @Test
-    fun `history pages advance from the maximum timestamp and persist a single batch`() = runBlocking<Unit> {
+    fun `history pages advance from the maximum timestamp and are saved page by page`() = runBlocking<Unit> {
         whenever(sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID)).thenReturn(localSettings())
         whenever { networkInteractor.getSensorData(any()) }.thenReturn(historyResponse(measurement(30L), measurement(10L)),
             historyResponse(measurement(40L)),
@@ -860,10 +883,27 @@ class NetworkDataSyncInteractorTest {
         verifyBlocking(networkInteractor, times(2)) { getSensorData(requests.capture()) }
         assertEquals(Date(31_000L), requests.secondValue.since)
         val readings = argumentCaptor<List<TagSensorReading>>()
-        verify(sensorHistoryRepository, times(1)).bulkInsert(eq(SYNC_SENSOR_ID), readings.capture())
-        assertEquals(listOf(30_000L, 10_000L, 40_000L), readings.lastValue.map { it.createdAt.time })
-        assertTrue(readings.lastValue.all { it.ruuviTagId == SYNC_SENSOR_ID && it.rssi == -60 })
-        verify(sensorSettingsRepository, times(1)).updateNetworkHistoryLastSync(SYNC_SENSOR_ID, Date(40_000L))
+        verify(sensorHistoryRepository, times(2)).bulkInsert(eq(SYNC_SENSOR_ID), readings.capture())
+        assertEquals(listOf(30_000L, 10_000L), readings.firstValue.map { it.createdAt.time })
+        assertEquals(listOf(40_000L), readings.secondValue.map { it.createdAt.time })
+        assertTrue(readings.allValues.flatten().all { it.ruuviTagId == SYNC_SENSOR_ID && it.rssi == -60 })
+        val order = inOrder(sensorSettingsRepository)
+        order.verify(sensorSettingsRepository).updateNetworkHistoryLastSync(SYNC_SENSOR_ID, Date(30_000L))
+        order.verify(sensorSettingsRepository).updateNetworkHistoryLastSync(SYNC_SENSOR_ID, Date(40_000L))
+    }
+
+    @Test
+    fun `a failed history page keeps the pages saved before it`() = runBlocking<Unit> {
+        whenever(sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID)).thenReturn(localSettings())
+        whenever { networkInteractor.getSensorData(any()) }
+            .thenReturn(historyResponse(measurement(10L), measurement(20L)))
+            .thenAnswer { throw IOException("Page unavailable") }
+
+        val failure = runCatching { interactor.syncSensorDataForPeriod(SYNC_SENSOR_ID, 24) }
+
+        assertTrue(failure.exceptionOrNull() is IOException)
+        verify(sensorHistoryRepository, times(1)).bulkInsert(eq(SYNC_SENSOR_ID), argThat { size == 2 })
+        verify(sensorSettingsRepository).updateNetworkHistoryLastSync(SYNC_SENSOR_ID, Date(20_000L))
     }
 
     @Test

@@ -263,38 +263,39 @@ class NetworkDataSyncInteractor (
             // if we have data for recent minute - skipping update
             if (!since.diffGreaterThan(60*1000)) return
 
-            val benchRequest1 = Date()
+            val start = Date()
+            var pages = 0
+            var points = 0
+            var saveMillis = 0L
 
-            var result = getSince(sensorId, since, 5000)
-            val measurements = mutableListOf<SensorDataMeasurementResponse>()
+            // Each page is saved while the next one downloads, so the database work overlaps the
+            // network wait instead of following it. Saving page by page also moves the history
+            // watermark forward as it goes: a download stopped halfway resumes where it ended.
+            coroutineScope {
+                val firstSince = since
+                var nextPage: Deferred<GetSensorDataResponse?>? =
+                    async { getSince(sensorId, firstSince, HISTORY_PAGE_SIZE) }
+                while (nextPage != null) {
+                    val result = nextPage.await()
+                    nextPage = null
+                    pages++
+                    if ((result?.data?.total ?: 0) <= 0) break
+                    val data = result?.data?.measurements
+                    if (data.isNullOrEmpty()) break
 
-            var count = 1
-            while (result != null && result.data?.total ?: 0 > 0) {
-                val data = result.data?.measurements
-                result = null
-                if (data != null && data.size > 0) {
-                    measurements.addAll(data)
-                    var maxTimestamp = data.maxByOrNull { it.timestamp }?.timestamp
-                    if (maxTimestamp != null) {
-                        maxTimestamp++
-                        since = Date(maxTimestamp * 1000)
-                        if (since.diffGreaterThan(60*1000) && data.size > 1) {
-                            result = getSince(sensorId, since, 5000)
-                            count++
-                        }
+                    val maxTimestamp = data.maxOf { it.timestamp } + 1
+                    since = Date(maxTimestamp * 1000)
+                    if (since.diffGreaterThan(60 * 1000) && data.size > 1) {
+                        val pageSince = since
+                        nextPage = async { getSince(sensorId, pageSince, HISTORY_PAGE_SIZE) }
                     }
+
+                    val saveStart = Date()
+                    points += saveSensorHistory(sensorSettings, data)
+                    saveMillis += Date().time - saveStart.time
                 }
             }
-            val benchRequest2 = Date()
-            Timber.d("benchmark-getSensorData($count)-finish ${sensorId} - ${benchRequest2.time - benchRequest1.time} ms")
-
-
-            if (measurements.size > 0) {
-                val benchUpdate1 = Date()
-                saveSensorHistory( sensorSettings, measurements)
-                val benchUpdate2 = Date()
-                Timber.d("benchmark-saveSensorData-finish ${sensorId} Data points count ${measurements.size} - ${benchUpdate2.time - benchUpdate1.time} ms")
-            }
+            Timber.d("benchmark-syncSensorDataForPeriod-finish $sensorId pages $pages, points $points - ${Date().time - start.time} ms, of which saving $saveMillis ms")
         }
     }
 
@@ -376,7 +377,8 @@ class NetworkDataSyncInteractor (
             val latestData = sensor.measurements.maxByOrNull { it.timestamp }
             if (latestData != null) {
                 // Every sensor's latest measurement goes to history, as on iOS: it keeps an open
-                // graph current between history downloads. bulkInsert skips these points later.
+                // graph current between history downloads. Both paths go through bulkInsert, which
+                // stores each point once.
                 updateLatestMeasurement(
                     sensorSettings = sensorSettings,
                     measurement = latestData,
@@ -580,8 +582,12 @@ class NetworkDataSyncInteractor (
             val freshPoint = (sensorSettings.networkLastSync?.time ?: Long.MIN_VALUE) < lastPoint.createdAt.time
             tagRepository.activateSensor(lastPoint)
             sensorSettingsRepository.updateNetworkLastSync(sensorSettings.id, lastPoint.createdAt)
-            if (saveToHistory && freshPoint) {
-                sensorHistoryRepository.insertPoint(lastPoint)
+            // Legacy Air formats show as the latest value but never go to history, as in
+            // saveSensorHistory and the Bluetooth scanner.
+            if (saveToHistory && freshPoint && lastPoint.dataFormat !in legacyAirDataformats) {
+                // networkLastSync does not know what a graph's history download saved: bulkInsert
+                // skips the point if that download stored it already.
+                sensorHistoryRepository.bulkInsert(sensorSettings.id, listOf(lastPoint))
             }
         }
     }
@@ -680,5 +686,10 @@ class NetworkDataSyncInteractor (
             historySyncJobs.clear()
             networkRequestExecutor.cancelAndJoinExecutingRequests(duringRequestCancellation)
         }
+    }
+
+    companion object {
+        // Points asked for in one cloud history request, as on iOS.
+        const val HISTORY_PAGE_SIZE = 5000
     }
 }

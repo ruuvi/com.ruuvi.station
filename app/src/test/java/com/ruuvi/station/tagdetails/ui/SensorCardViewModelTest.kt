@@ -20,6 +20,7 @@ import com.ruuvi.station.tag.domain.ruuviTagPreview
 import com.ruuvi.station.tag.domain.sensorMeasurementsPreview
 import com.ruuvi.station.tagdetails.domain.TagDetailsInteractor
 import com.ruuvi.station.units.domain.UnitsConverter
+import com.ruuvi.station.units.model.UnitType
 import com.ruuvi.station.units.model.UnitType.TemperatureUnit
 import com.ruuvi.station.vico.model.SegmentType
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +60,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyBlocking
 import org.mockito.kotlin.whenever
 import java.util.Date
 import java.util.concurrent.CountDownLatch
@@ -570,6 +572,18 @@ class SensorCardViewModelTest {
         val segments = emissions[1].segments
         assertEquals(listOf(SegmentType.Single, SegmentType.Dotted, SegmentType.Solid), segments.map { it.segmentType })
         assertEquals(listOf(listOf(1.0), listOf(1.0, 2.0), listOf(2.0, 3.0)), segments.map { it.values })
+    }
+
+    @Test
+    fun `value sheets without a graph do not download cloud history`() = runBlocking<Unit> {
+        whenever(tagDetailsInteractor.getTagReadings(AIR_SENSOR.id, 48)).thenReturn(emptyList())
+
+        for (unit in listOf(UnitType.MovementUnit.MovementsCount, UnitType.MsnUnit.MsnCount)) {
+            val emissions = viewModel.getChartData(AIR_SENSOR.id, unit, 48).toList()
+            assertEquals(1, emissions.size)
+        }
+
+        verifyBlocking(networkDataSyncInteractor, never()) { syncSensorHistory(anyOrNull()) }
     }
 
     @Test

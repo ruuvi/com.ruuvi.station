@@ -167,7 +167,7 @@ fun ValueSheetContent(
             alertActive = alertActive,
         )
         Spacer(modifier = Modifier.height(RuuviStationTheme.dimensions.extended))
-        if (sheetValue.unitType != UnitType.MovementUnit.MovementsCount && sheetValue.unitType != UnitType.MsnUnit.MsnCount) {
+        if (sheetValue.unitType.showsSheetGraph()) {
             if (chartHistory != null && chartHistory.segments.isNotEmpty()) {
                 VicoChartNoInteraction(
                     chartHistory = chartHistory,
@@ -197,6 +197,10 @@ fun ValueSheetContent(
         Spacer(modifier = Modifier.height(RuuviStationTheme.dimensions.extraBig))
     }
 }
+
+/** Movement counts and measurement sequence numbers have no graph in the value sheet. */
+fun UnitType.showsSheetGraph(): Boolean =
+    this != UnitType.MovementUnit.MovementsCount && this != UnitType.MsnUnit.MsnCount
 
 fun got2DaysOfHistory(chartHistory: ChartData?): Boolean {
     val firstTimestamp = chartHistory?.segments?.firstOrNull()?.timestamps?.firstOrNull()

@@ -27,6 +27,7 @@ import com.ruuvi.station.tag.domain.RuuviTag
 import com.ruuvi.station.tag.domain.TagInteractor
 import com.ruuvi.station.tag.domain.isAir
 import com.ruuvi.station.tagdetails.domain.TagDetailsInteractor
+import com.ruuvi.station.tagdetails.ui.popup.showsSheetGraph
 import com.ruuvi.station.units.domain.UnitsConverter
 import com.ruuvi.station.units.domain.aqi.AQI
 import com.ruuvi.station.units.model.UnitType
@@ -109,11 +110,14 @@ class SensorCardViewModel(
     val scrollToChartEvent = _scrollToChartEvent.receiveAsFlow()
 
 
-    /** Emits the local history at once, then again after cloud history is downloaded for it. */
+    /**
+     * Emits the local history at once, then again after cloud history is downloaded for it. Units
+     * whose value sheet shows no graph download nothing: history is fetched only for a graph.
+     */
     fun getChartData(sensorId: String, unitType: UnitType, hours: Int): Flow<ChartData> =
         flow<ChartData> {
             emit(buildChartData(sensorId, unitType, hours))
-            if (networkDataSyncInteractor.syncSensorHistory(sensorId)) {
+            if (unitType.showsSheetGraph() && networkDataSyncInteractor.syncSensorHistory(sensorId)) {
                 emit(buildChartData(sensorId, unitType, hours))
             }
         }.flowOn(Dispatchers.IO)
