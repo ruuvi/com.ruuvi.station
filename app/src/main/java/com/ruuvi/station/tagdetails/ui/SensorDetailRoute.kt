@@ -147,6 +147,7 @@ internal fun SensorDetailRoute(
     val selectedSensorId by viewModel.selectedSensor.collectAsStateWithLifecycle()
     val viewPeriod by viewModel.chartViewPeriod.collectAsStateWithLifecycle()
     val syncInProgress by viewModel.syncInProgress.collectAsStateWithLifecycle()
+    val historySyncSensorIds by viewModel.historySyncSensorIds.collectAsStateWithLifecycle()
     val showChartStats by viewModel.showChartStats.collectAsStateWithLifecycle()
     val chartSizeLevel by viewModel.chartSizeLevel.collectAsStateWithLifecycle()
 
@@ -182,7 +183,9 @@ internal fun SensorDetailRoute(
                 destination = destination,
                 settingsRoute = settingsRoute,
                 scaffoldState = scaffoldState,
-                syncInProgress = syncInProgress,
+                // As on iOS, the spinner stays while the shown sensor's history downloads, also
+                // when cached readings already fill its graph.
+                syncInProgress = syncInProgress || effectiveSelectedSensorId in historySyncSensorIds,
                 showChartStats = showChartStats,
                 chartSizeLevel = chartSizeLevel,
                 staleTimeoutSeconds = viewModel.sensorDataTimeoutSeconds,

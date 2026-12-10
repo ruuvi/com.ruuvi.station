@@ -92,6 +92,9 @@ class SensorCardViewModel(
 
     val syncInProgress = networkDataSyncInteractor.syncInProgressFlow
 
+    /** Sensors whose graph is downloading cloud history, shown with the same header spinner. */
+    val historySyncSensorIds = networkDataSyncInteractor.historySyncSensorIds
+
     val graphDrawDots = preferencesRepository.graphDrawDots()
 
     val sensorDataTimeoutSeconds: Long
@@ -125,9 +128,21 @@ class SensorCardViewModel(
     /**
      * Downloads the cloud history of a graph being opened. Between downloads the background sync
      * adds each latest measurement to history, which keeps an open graph current.
+     *
+     * A download that fails, offline for example, is tried again after the next sync that
+     * succeeds, once per sync, until it goes through. It runs as long as the caller keeps it: the
+     * graph stops it when it closes or goes to the background. The open graph re-reads history
+     * every second, so a retry's points show up without reopening it.
      */
     suspend fun syncCloudHistory(sensorId: String) {
-        networkDataSyncInteractor.syncSensorHistory(sensorId)
+        while (true) {
+            // Read before the download: a sync that succeeds while it fails counts as a retry.
+            val syncsBefore = networkDataSyncInteractor.successfulSyncCount.value
+            networkDataSyncInteractor.syncSensorHistory(sensorId)
+            if (!networkDataSyncInteractor.isHistorySyncFailed(sensorId)) return
+            Timber.d("Cloud history of $sensorId failed, retrying after the next successful sync")
+            networkDataSyncInteractor.successfulSyncCount.first { it > syncsBefore }
+        }
     }
     private fun buildChartData(sensorId: String, unitType: UnitType, hours: Int): ChartData {
         val history = tagDetailsInteractor.getTagReadings(sensorId, hours)

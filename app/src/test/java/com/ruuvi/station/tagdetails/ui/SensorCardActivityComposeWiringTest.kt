@@ -55,6 +55,7 @@ class SensorCardActivityComposeWiringTest {
         whenever(viewModel.selectedSensor).thenReturn(MutableStateFlow(null))
         whenever(viewModel.chartViewPeriod).thenReturn(MutableStateFlow(Period.Day1))
         whenever(viewModel.syncInProgress).thenReturn(MutableStateFlow(value = false))
+        whenever(viewModel.historySyncSensorIds).thenReturn(MutableStateFlow(value = emptySet()))
         whenever(viewModel.showChartStats).thenReturn(MutableStateFlow(value = false))
         whenever(viewModel.chartSizeLevel).thenReturn(MutableStateFlow(0))
         whenever(preferences.getDashboardTapAction()).thenReturn(DashboardTapAction.SHOW_CHART)

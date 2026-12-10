@@ -33,8 +33,10 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import timber.log.Timber
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
@@ -68,6 +70,17 @@ class NetworkDataSyncInteractor (
     @Volatile
     private var cloudHistorySensorIds: Set<String>? = null
     private val historySyncJobs = ConcurrentHashMap<String, Job>()
+    private val _historySyncSensorIds = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Sensors whose cloud history is downloading: an open graph shows the header spinner for it. */
+    val historySyncSensorIds: StateFlow<Set<String>> = _historySyncSensorIds
+    // Sensors whose latest history download failed: an open graph retries it after a sync succeeds.
+    private val failedHistorySyncs: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private val _successfulSyncCount = MutableStateFlow(0L)
+
+    /** How many syncs have succeeded: a rise means the cloud can be reached again. */
+    val successfulSyncCount: StateFlow<Long> = _successfulSyncCount
 
     @Volatile
     private var autoRefreshJob: Job? = null
@@ -190,6 +203,7 @@ class NetworkDataSyncInteractor (
                     sendSyncEvent(NetworkSyncEvent.Success)
                     lastResult = NetworkSyncEvent.Success
                     preferencesRepository.setLastSyncDate(Date().time)
+                    _successfulSyncCount.update { it + 1 }
                 }
                 updateBackgrounds(sensorForBackgroundUpdate)
                 networkAlertsSyncInteractor.updateAlertsFromNetwork(sensorsInfo)
@@ -215,29 +229,88 @@ class NetworkDataSyncInteractor (
      * history is not downloaded for sensors nobody looks at. A call while a download for the same
      * sensor runs waits for that download instead of starting another.
      *
+     * Whether it failed, and is worth trying again once the cloud can be reached, is told by
+     * [isHistorySyncFailed].
+     *
      * @return true if the sensor has cloud history, so the caller should read local history again.
      */
     suspend fun syncSensorHistory(sensorId: String): Boolean {
-        if (!networkInteractor.signedIn) return false
+        if (!networkInteractor.signedIn) {
+            failedHistorySyncs.remove(sensorId)
+            return false
+        }
         // A graph opened right after a cold start, from a notification for example, comes before
         // the first sync, which tells which sensors have cloud history. Starts it, or joins it.
         if (cloudHistorySensorIds == null) syncNetworkData().join()
-        if (cloudHistorySensorIds?.contains(sensorId) != true) return false
-
-        val job = historySyncJobs.compute(sensorId) { _, running ->
-            running?.takeIf { it.isActive } ?: CoroutineScope(IO + historySyncExceptionHandler).launch {
-                Timber.d("benchmark-syncSensorHistory-$sensorId-start")
-                val start = Date()
-                syncSensorDataForPeriod(sensorId, GlobalSettings.historyLengthHours)
-                Timber.d("benchmark-syncSensorHistory-$sensorId-finish - ${Date().time - start.time} ms")
-            }
+        if (cloudHistorySensorIds == null) {
+            // That sync failed, offline for example: whether the sensor has cloud history is not
+            // known yet, so it counts as a failed download.
+            failedHistorySyncs.add(sensorId)
+            return false
         }
-        job?.join()
+        if (cloudHistorySensorIds?.contains(sensorId) != true) {
+            failedHistorySyncs.remove(sensorId)
+            return false
+        }
+
+        // The set is checked again inside compute: removeSensor drops the sensor from it before it
+        // takes the job out of the map, so a download cannot start between that and the delete.
+        val job = historySyncJobs.compute(sensorId) { _, running ->
+            running?.takeIf { it.isActive }
+                ?: if (cloudHistorySensorIds?.contains(sensorId) != true) {
+                    null
+                } else {
+                    CoroutineScope(IO + historySyncExceptionHandler).launch {
+                        Timber.d("benchmark-syncSensorHistory-$sensorId-start")
+                        val start = Date()
+                        try {
+                            syncSensorDataForPeriod(sensorId, GlobalSettings.historyLengthHours)
+                            failedHistorySyncs.remove(sensorId)
+                        } catch (e: CancellationException) {
+                            // Stopped by sign out or by removing the sensor: nothing to retry.
+                            throw e
+                        } catch (e: Exception) {
+                            Timber.e(e, "Sensor history sync failed $sensorId")
+                            failedHistorySyncs.add(sensorId)
+                        }
+                        Timber.d("benchmark-syncSensorHistory-$sensorId-finish - ${Date().time - start.time} ms")
+                    }.also { it.invokeOnCompletion { publishHistorySyncs() } }
+                }
+        } ?: return false
+        publishHistorySyncs()
+        job.join()
         return true
+    }
+
+    /**
+     * Deletes a sensor the cloud no longer lists. Its history download is stopped first, and
+     * waited for: a page arriving after the delete would otherwise add its readings back, and
+     * create the sensor's settings again through updateNetworkHistoryLastSync.
+     */
+    private suspend fun removeSensor(sensorId: String) {
+        cloudHistorySensorIds = cloudHistorySensorIds?.minus(sensorId)
+        historySyncJobs.remove(sensorId)?.cancelAndJoin()
+        publishHistorySyncs()
+        failedHistorySyncs.remove(sensorId)
+        tagRepository.deleteSensorAndRelatives(sensorId)
+    }
+
+    /**
+     * Publishes the sensors whose download has not ended, read from the jobs as they are now. It
+     * runs after every change, under a lock, so the last value published has seen them all: a job
+     * that ends before compute stores it is dropped by the call that follows compute.
+     */
+    private fun publishHistorySyncs() {
+        synchronized(_historySyncSensorIds) {
+            _historySyncSensorIds.value = historySyncJobs.filterValues { !it.isCompleted }.keys.toSet()
+        }
     }
 
     fun isHistorySyncInProgress(sensorId: String): Boolean =
         historySyncJobs[sensorId]?.isActive == true
+
+    /** True if the sensor's latest history download failed before it reached the newest point. */
+    fun isHistorySyncFailed(sensorId: String): Boolean = sensorId in failedHistorySyncs
     private val historySyncExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Timber.e(throwable, "Sensor history sync exception")
     }
@@ -279,6 +352,10 @@ class NetworkDataSyncInteractor (
                     val result = nextPage.await()
                     nextPage = null
                     pages++
+                    // Pages saved before stay: the retry resumes from the watermark they moved.
+                    if (result == null || result.isError()) {
+                        throw HistoryDownloadException("History page failed for $sensorId: ${result?.error}")
+                    }
                     if ((result?.data?.total ?: 0) <= 0) break
                     val data = result?.data?.measurements
                     if (data.isNullOrEmpty()) break
@@ -290,6 +367,9 @@ class NetworkDataSyncInteractor (
                         nextPage = async { getSince(sensorId, pageSince, HISTORY_PAGE_SIZE) }
                     }
 
+                    // Saving does not suspend, so it would not notice a cancel: a page that
+                    // arrives after the sensor was removed is dropped here.
+                    ensureActive()
                     val saveStart = Date()
                     points += saveSensorHistory(sensorSettings, data)
                     saveMillis += Date().time - saveStart.time
@@ -345,7 +425,7 @@ class NetworkDataSyncInteractor (
         }
     }
 
-    private fun updateSensors(userInfoData: SensorsDenseResponseBody): List<SensorsDenseInfo> {
+    private suspend fun updateSensors(userInfoData: SensorsDenseResponseBody): List<SensorsDenseInfo> {
         val sensorsResult = mutableListOf<SensorsDenseInfo>()
         userInfoData.sensors.forEach { sensor ->
             val sensorSettings = sensorSettingsRepository.getSensorSettingsOrCreate(sensor.sensor)
@@ -390,7 +470,7 @@ class NetworkDataSyncInteractor (
         val sensors = sensorSettingsRepository.getSensorSettings()
         for (sensor in sensors) {
             if (sensor.networkSensor && userInfoData.sensors.none { it.sensor == sensor.id }) {
-                tagRepository.deleteSensorAndRelatives(sensor.id)
+                removeSensor(sensor.id)
             }
         }
         return sensorsResult
@@ -684,9 +764,13 @@ class NetworkDataSyncInteractor (
                 job.cancelAndJoin()
             }
             historySyncJobs.clear()
+            publishHistorySyncs()
+            failedHistorySyncs.clear()
             networkRequestExecutor.cancelAndJoinExecutingRequests(duringRequestCancellation)
         }
     }
+
+    class HistoryDownloadException(message: String) : IOException(message)
 
     companion object {
         // Points asked for in one cloud history request, as on iOS.

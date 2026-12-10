@@ -78,6 +78,7 @@ class SensorCardViewModelTest {
     private val gattInteractor = mock<BluetoothGattInteractor>()
     private val unitsConverter = mock<UnitsConverter>()
     private val syncStatus = MutableStateFlow<GattSyncStatus?>(null)
+    private val successfulSyncs = MutableStateFlow(0L)
     private var lastAutomaticGattSyncAttempt = 0L
     private val viewModel by lazy { createViewModel() }
 
@@ -106,6 +107,8 @@ class SensorCardViewModelTest {
         lastAutomaticGattSyncAttempt = 0L
         whenever(networkDataSyncInteractor.syncInProgressFlow).thenReturn(MutableStateFlow(false))
         whenever { networkDataSyncInteractor.syncSensorHistory(any()) }.thenReturn(false)
+        whenever(networkDataSyncInteractor.successfulSyncCount).thenReturn(successfulSyncs)
+        whenever(networkDataSyncInteractor.historySyncSensorIds).thenReturn(MutableStateFlow(emptySet()))
         whenever(tagInteractor.getCachedTags()).thenReturn(emptyList())
         whenever(gattInteractor.syncStatusFlow).thenReturn(syncStatus)
         whenever(gattInteractor.getSyncStatusFlow(AIR_SENSOR.id)).thenReturn(syncStatus)
@@ -637,6 +640,60 @@ class SensorCardViewModelTest {
         whenever(networkDataSyncInteractor.syncSensorHistory(AIR_SENSOR.id)).thenReturn(true)
 
         viewModel.syncCloudHistory(AIR_SENSOR.id)
+
+        verify(networkDataSyncInteractor, times(1)).syncSensorHistory(AIR_SENSOR.id)
+    }
+
+    @Test
+    fun `failed cloud history is downloaded again after the next successful sync`() = runBlocking<Unit> {
+        var failed = true
+        whenever(networkDataSyncInteractor.isHistorySyncFailed(AIR_SENSOR.id)) doAnswer { failed }
+        val attempts = MutableStateFlow(0)
+        whenever { networkDataSyncInteractor.syncSensorHistory(AIR_SENSOR.id) } doAnswer {
+            attempts.value++
+            true
+        }
+
+        val sync = launch(Dispatchers.Default) { viewModel.syncCloudHistory(AIR_SENSOR.id) }
+        withTimeout(2_000L) { attempts.first { it == 1 } }
+        // A failed attempt waits for a sync: it does not retry on its own.
+        assertNull(withTimeoutOrNull(300L) { attempts.first { it > 1 } })
+
+        failed = false
+        successfulSyncs.value++
+        withTimeout(2_000L) { sync.join() }
+
+        assertEquals(2, attempts.value)
+    }
+
+    @Test
+    fun `each successful sync retries a failing cloud history download once`() = runBlocking<Unit> {
+        whenever(networkDataSyncInteractor.isHistorySyncFailed(AIR_SENSOR.id)).thenReturn(true)
+        val attempts = MutableStateFlow(0)
+        whenever { networkDataSyncInteractor.syncSensorHistory(AIR_SENSOR.id) } doAnswer {
+            attempts.value++
+            true
+        }
+
+        val sync = launch(Dispatchers.Default) { viewModel.syncCloudHistory(AIR_SENSOR.id) }
+        withTimeout(2_000L) { attempts.first { it == 1 } }
+        successfulSyncs.value++
+        withTimeout(2_000L) { attempts.first { it == 2 } }
+        successfulSyncs.value++
+        withTimeout(2_000L) { attempts.first { it == 3 } }
+        assertNull(withTimeoutOrNull(300L) { attempts.first { it > 3 } })
+
+        // Closing the graph cancels the caller, which ends the retries.
+        sync.cancelAndJoin()
+        successfulSyncs.value++
+        assertNull(withTimeoutOrNull(300L) { attempts.first { it > 3 } })
+    }
+
+    @Test
+    fun `cloud history that did not fail is not downloaded again after a sync`() = runBlocking<Unit> {
+        whenever(networkDataSyncInteractor.isHistorySyncFailed(AIR_SENSOR.id)).thenReturn(false)
+
+        withTimeout(2_000L) { viewModel.syncCloudHistory(AIR_SENSOR.id) }
 
         verify(networkDataSyncInteractor, times(1)).syncSensorHistory(AIR_SENSOR.id)
     }

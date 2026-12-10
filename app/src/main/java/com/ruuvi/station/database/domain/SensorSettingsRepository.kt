@@ -152,16 +152,22 @@ class SensorSettingsRepository {
         settings.update()
     }
 
+    // The sync and a graph's history download each write their own timestamp, and run at the same
+    // time. Each writes only its column: saving the whole row would put back the other's value
+    // as it was when the row was read. Neither creates the row: a sensor deleted meanwhile stays
+    // deleted.
     fun updateNetworkLastSync(sensorId: String, date: Date) {
-        val settings = getSensorSettingsOrCreate(sensorId)
-        settings.networkLastSync = date
-        settings.update()
+        SQLite.update(SensorSettings::class.java)
+            .set(SensorSettings_Table.networkLastSync.eq(date))
+            .where(SensorSettings_Table.id.eq(sensorId))
+            .execute()
     }
 
     fun updateNetworkHistoryLastSync(sensorId: String, date: Date) {
-        val settings = getSensorSettingsOrCreate(sensorId)
-        settings.networkHistoryLastSync = date
-        settings.update()
+        SQLite.update(SensorSettings::class.java)
+            .set(SensorSettings_Table.networkHistoryLastSync.eq(date))
+            .where(SensorSettings_Table.id.eq(sensorId))
+            .execute()
     }
 
     fun clearLastSyncGatt() {

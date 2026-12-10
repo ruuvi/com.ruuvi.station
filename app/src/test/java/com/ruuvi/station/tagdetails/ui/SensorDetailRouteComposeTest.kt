@@ -6,6 +6,9 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -63,11 +66,13 @@ class SensorDetailRouteComposeTest {
 
     private val sensors = MutableStateFlow<List<RuuviTag>>(emptyList())
     private val selectedSensorFlow = MutableStateFlow<String?>(null)
+    private val historySyncSensorIds = MutableStateFlow<Set<String>>(emptySet())
     private val viewModel = mock<SensorCardViewModel>() {
         on { sensorsFlow } doReturn sensors
         on { selectedSensor } doReturn selectedSensorFlow
         on { chartViewPeriod } doReturn MutableStateFlow(Period.Day1)
         on { syncInProgress } doReturn MutableStateFlow(false)
+        on { historySyncSensorIds } doReturn historySyncSensorIds
         on { showChartStats } doReturn MutableStateFlow(false)
         on { chartSizeLevel } doReturn MutableStateFlow(0)
         on { initialSensorId } doReturn null
@@ -371,6 +376,45 @@ class SensorDetailRouteComposeTest {
 
         verifyBlocking(viewModel, times(1)) { syncCloudHistory(firstSensor.id) }
         verifyBlocking(viewModel, times(2)) { syncCloudHistory(secondSensor.id) }
+    }
+
+    @Test
+    fun `header spinner shows while the shown sensor's history downloads`() {
+        val firstSensor = sensor("one", "Sensor One")
+        val secondSensor = sensor("two", "Sensor Two")
+        sensors.value = listOf(firstSensor, secondSensor)
+        selectedSensorFlow.value = firstSensor.id
+        val spinner = hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)
+
+        compose.setContent {
+            SensorDetailRoute(
+                viewModel = viewModel,
+                startDestination = SensorDetailStartDestination(SensorDetailDestination.HISTORY),
+                viewModelProvider = viewModelProvider(),
+                unitsConverter = mock(),
+                useNewSensorCard = true,
+                onFinish = {},
+            )
+        }
+        settleAnimations()
+        compose.onAllNodes(spinner).assertCountEquals(0)
+
+        historySyncSensorIds.value = setOf(firstSensor.id)
+        settleAnimations()
+        compose.onAllNodes(spinner).assertCountEquals(1)
+
+        // Another sensor's download does not show for the one on screen.
+        historySyncSensorIds.value = setOf(secondSensor.id)
+        settleAnimations()
+        compose.onAllNodes(spinner).assertCountEquals(0)
+
+        selectedSensorFlow.value = secondSensor.id
+        settleAnimations()
+        compose.onAllNodes(spinner).assertCountEquals(1)
+
+        historySyncSensorIds.value = emptySet()
+        settleAnimations()
+        compose.onAllNodes(spinner).assertCountEquals(0)
     }
 
     private fun settleAnimations() {
