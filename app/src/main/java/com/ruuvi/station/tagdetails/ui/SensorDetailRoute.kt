@@ -669,6 +669,11 @@ private fun SensorDestinationContent(
                     SensorCardLegacy(
                         sensor = sensor,
                         modifier = Modifier.weight(1f),
+                        getChartData = viewModel::getChartData,
+                        scrollToChart = { unitType ->
+                            onDestinationSelected(SensorDetailDestination.HISTORY)
+                            viewModel.scrollToChart(unitType)
+                        },
                     )
                 }
             }

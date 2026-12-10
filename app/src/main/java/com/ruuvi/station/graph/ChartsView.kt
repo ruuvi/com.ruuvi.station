@@ -260,6 +260,7 @@ fun VerticalChartsPrototype(
                                 from = from,
                                 to = to,
                                 sharedX = sharedX,
+                                latestValueAvailable = chartContainer.latestValueAvailable,
                             )
                         }
                     }
@@ -290,6 +291,7 @@ fun VerticalChartsPrototype(
                             from = from,
                             to = to,
                             sharedX = sharedX,
+                            latestValueAvailable = chartContainer.latestValueAvailable,
                         )
                     }
                 }
@@ -345,6 +347,7 @@ fun LandscapeChartsPrototype(
                 from = from,
                 to = to,
                 sharedX = sharedX,
+                latestValueAvailable = chartContainer.latestValueAvailable,
             )
         }
     }

@@ -17,14 +17,22 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextOverflow
 import com.ruuvi.station.R
+import com.ruuvi.station.app.ui.components.indexSemantics
 import com.ruuvi.station.app.ui.components.limitScaleTo
 import com.ruuvi.station.app.ui.theme.RuuviStationTheme
 import com.ruuvi.station.app.ui.theme.RuuviTheme
 import com.ruuvi.station.units.domain.aqi.AQI
 import com.ruuvi.station.units.model.Accuracy
 import com.ruuvi.station.units.model.EnvironmentValue
+import com.ruuvi.station.units.model.IndexPresentation
 import com.ruuvi.station.units.model.UnitType
+import com.ruuvi.station.units.model.mouldRiskPresentationOrNull
+import com.ruuvi.station.units.model.toIndexPresentation
 import kotlin.math.roundToInt
 
 @Composable
@@ -33,14 +41,15 @@ fun BigValueDisplay(
     alertTriggered: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val index = value.mouldRiskPresentationOrNull()
     val textColor = if (alertTriggered) {
         RuuviStationTheme.colors.activeAlertThemed
     } else {
-        RuuviStationTheme.colors.settingsTitleText
+        index?.color ?: RuuviStationTheme.colors.settingsTitleText
     }
 
     Row(
-        modifier = modifier.wrapContentSize(),
+        modifier = modifier.indexSemantics(index).wrapContentSize(),
         verticalAlignment = Top
     ) {
         Text(
@@ -71,10 +80,11 @@ fun BigValueExtDisplay(
     showTitle: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val index = value.mouldRiskPresentationOrNull()
     val textColor = if (alertTriggered) {
         RuuviStationTheme.colors.activeAlertThemed
     } else {
-        RuuviStationTheme.colors.dashboardValue
+        index?.color ?: RuuviStationTheme.colors.dashboardValue
     }
 
     val bigValueFontSize = RuuviStationTheme.fontSizes.huge.limitScaleTo(1.5f)
@@ -84,7 +94,7 @@ fun BigValueExtDisplay(
     BigValueLayout(
         bigValueFontSize = bigValueFontSize,
         unitFontSize = unitFontSize,
-        modifier = modifier,
+        modifier = modifier.indexSemantics(index),
         bigValue = {
             Text(
                 style = RuuviStationTheme.typography.dashboardBigValue,
@@ -115,15 +125,23 @@ fun BigValueExtDisplay(
 }
 
 @Composable
-fun AQIDisplay(
-    value: AQI,
+fun AQIDisplay(value: AQI, alertTriggered: Boolean, modifier: Modifier = Modifier) {
+    IndexDisplay(value.toIndexPresentation(), alertTriggered, modifier)
+}
+
+/** A 0–[IndexPresentation.maximum] index, such as air quality or mould risk, with its bar. */
+@Composable
+fun IndexDisplay(
+    value: IndexPresentation,
     alertTriggered: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val textColor = if (alertTriggered) {
-        RuuviStationTheme.colors.activeAlertThemed
-    } else {
-        RuuviStationTheme.colors.dashboardValue
+    val accessibility = stringResource(R.string.index_accessibility, stringResource(value.title),
+        value.scoreString, value.maximum, stringResource(value.description))
+    val textColor = when {
+        value.score == null -> Color.Gray
+        alertTriggered -> RuuviStationTheme.colors.activeAlertThemed
+        else -> RuuviStationTheme.colors.dashboardValue
     }
 
     val bigValueFontSize = RuuviStationTheme.fontSizes.huge.limitScaleTo(1.5f)
@@ -133,7 +151,7 @@ fun AQIDisplay(
     BigValueLayout(
         bigValueFontSize = bigValueFontSize,
         unitFontSize = unitFontSize,
-        modifier = modifier,
+        modifier = modifier.clearAndSetSemantics { contentDescription = accessibility },
         bigValue = {
             Text(
                 style = RuuviStationTheme.typography.dashboardBigValue,
@@ -146,20 +164,22 @@ fun AQIDisplay(
             Text(
                 style = RuuviStationTheme.typography.dashboardBigValueUnit,
                 fontSize = unitFontSize,
-                text = "/100",
-                color = RuuviStationTheme.colors.dashboardValue,
+                text = "/${value.maximum}",
+                color = if (value.score == null) Color.Gray else RuuviStationTheme.colors.dashboardValue,
             )
         },
         title = {
             Text(
                 style = RuuviStationTheme.typography.dashboardValueTitle,
                 fontSize = titleFontSize,
-                text = stringResource(id = R.string.air_quality),
+                text = stringResource(value.title),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         },
         footer = {
             GlowingProgressBarIndicator(
-                progress = (value.score?.toFloat() ?: 0f) / 100F,
+                progress = (value.score?.toFloat() ?: 0f) / value.maximum.toFloat(),
                 lineColor = value.color,
             )
         },
