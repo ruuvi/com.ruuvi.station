@@ -42,8 +42,9 @@ class NetworkApplicationSettingsTest {
     fun setUp() {
         whenever(tokenRepository.getTokenInfo()).thenReturn(NetworkTokenInfo(SYNC_USER_EMAIL, TOKEN))
         whenever(networkInteractor.signedIn).thenReturn(true)
-        whenever(localeInteractor.getCurrentLocaleLanguage()).thenReturn("fi")
+        whenever(localeInteractor.getProfileLanguage()).thenReturn("fi")
         whenever(preferencesRepository.getNetworkSetting(any())).thenReturn("local-value")
+        whenever(preferencesRepository.getNetworkSetting(NetworkSettingNames.PROFILE_LANGUAGE_CODE)).thenReturn("fi")
         whenever(preferencesRepository.getNetworkSettingLastUpdated(any())).thenReturn(0L)
     }
 
@@ -147,7 +148,9 @@ class NetworkApplicationSettingsTest {
         interactor.updateSettingsFromNetwork()
 
         verify(preferencesRepository, times(1)).setNetworkSetting(TEMPERATURE, "F", 200L)
-        verify(preferencesRepository, times(1)).setNetworkSetting(any(), any(), any())
+        verify(preferencesRepository).setNetworkSetting(NetworkSettingNames.PROFILE_LANGUAGE_CODE, "de", 200L)
+        verifyBlocking(localeInteractor) { applyProfileLanguage("de") }
+        verify(preferencesRepository, times(2)).setNetworkSetting(any(), any(), any())
         verify(networkInteractor, times(1)).updateUserSetting(NetworkSettingNames.SENSOR_ORDER, "local-value", 300L)
         verify(networkInteractor, times(1)).updateUserSetting(any(), any(), any())
     }
@@ -234,7 +237,7 @@ class NetworkApplicationSettingsTest {
     }
 
     @Test
-    fun `newer profile language comes from locale rather than a stale preference`() = runBlocking<Unit> {
+    fun `a language change in Android settings is published`() = runBlocking<Unit> {
         val name = NetworkSettingNames.PROFILE_LANGUAGE_CODE
         whenever(preferencesRepository.getNetworkSettingLastUpdated(name)).thenReturn(300L)
         whenever(preferencesRepository.getNetworkSetting(name)).thenReturn("en")
@@ -242,8 +245,34 @@ class NetworkApplicationSettingsTest {
 
         interactor.updateSettingsFromNetwork()
 
-        verify(networkInteractor, times(1)).updateUserSetting(name, "fi", 300L)
-        verify(preferencesRepository, never()).setNetworkSetting(anyOrNull(), anyOrNull(), anyOrNull())
+        val timestamp = argumentCaptor<Long>()
+        verify(preferencesRepository).setNetworkSetting(eq(name), eq("fi"), timestamp.capture())
+        verify(networkInteractor).updateUserSetting(name, "fi", timestamp.lastValue)
+    }
+
+    @Test
+    fun `cloud language is applied on a new device without uploading the device default`() = runBlocking<Unit> {
+        val name = NetworkSettingNames.PROFILE_LANGUAGE_CODE
+        whenever(preferencesRepository.getNetworkSetting(name)).thenReturn(null)
+        stubSettings(emptySettings().copy(PROFILE_LANGUAGE_CODE = "FR_ca", PROFILE_LANGUAGE_CODE_lastUpdated = 200L))
+
+        interactor.updateSettingsFromNetwork()
+
+        verify(preferencesRepository).setNetworkSetting(name, "fr", 200L)
+        verifyBlocking(localeInteractor) { applyProfileLanguage("fr") }
+        verify(networkInteractor, never()).updateUserSetting(anyOrNull(), anyOrNull(), anyOrNull())
+    }
+
+    @Test
+    fun `a profile change during a settings request keeps the new language`() = runBlocking<Unit> {
+        val name = NetworkSettingNames.PROFILE_LANGUAGE_CODE
+        whenever(preferencesRepository.getNetworkSetting(name)).thenReturn("fi", "sv")
+        stubSettings(emptySettings().copy(PROFILE_LANGUAGE_CODE = "de", PROFILE_LANGUAGE_CODE_lastUpdated = 200L))
+
+        interactor.updateSettingsFromNetwork()
+
+        verify(preferencesRepository, never()).setNetworkSetting(eq(name), anyOrNull(), anyOrNull())
+        verifyBlocking(localeInteractor, never()) { applyProfileLanguage(any()) }
     }
 
     @Test
@@ -271,12 +300,33 @@ class NetworkApplicationSettingsTest {
     }
 
     @Test
-    fun `profile language edit persists and queues the current locale`() {
-        interactor.updateProfileLanguage()
+    fun `system language change queues an update without fetching account settings`() = runBlocking<Unit> {
+        val name = NetworkSettingNames.PROFILE_LANGUAGE_CODE
+        whenever(preferencesRepository.getNetworkSetting(name)).thenReturn("sv")
+
+        interactor.uploadChangedAppLanguage()
 
         val timestamp = argumentCaptor<Long>()
-        verify(preferencesRepository).setNetworkSetting(eq(NetworkSettingNames.PROFILE_LANGUAGE_CODE), eq("fi"), timestamp.capture())
-        verify(networkInteractor).updateUserSetting(NetworkSettingNames.PROFILE_LANGUAGE_CODE, "fi", timestamp.lastValue)
+        verify(preferencesRepository).setNetworkSetting(eq(name), eq("fi"), timestamp.capture())
+        verify(networkInteractor).updateUserSetting(name, "fi", timestamp.lastValue)
+        verifyBlocking(networkRepository, never()) { getUserSettings(anyOrNull()) }
+    }
+
+    @Test
+    fun `system language unchanged from the profile does not enqueue an update`() = runBlocking<Unit> {
+        interactor.uploadChangedAppLanguage()
+
+        verify(networkInteractor, never()).updateUserSetting(any(), any(), any())
+    }
+
+    @Test
+    fun `signed out user does not upload a system language change`() = runBlocking<Unit> {
+        whenever(networkInteractor.signedIn).thenReturn(false)
+        whenever(preferencesRepository.getNetworkSetting(NetworkSettingNames.PROFILE_LANGUAGE_CODE)).thenReturn("sv")
+
+        interactor.uploadChangedAppLanguage()
+
+        verify(networkInteractor, never()).updateUserSetting(any(), any(), any())
     }
 
     @Test
@@ -303,6 +353,8 @@ class NetworkApplicationSettingsTest {
     private fun temperatureSettings(timestamp: Long?) = emptySettings().copy(
         UNIT_TEMPERATURE = "F",
         UNIT_TEMPERATURE_lastUpdated = timestamp,
+        PROFILE_LANGUAGE_CODE = "fi",
+        PROFILE_LANGUAGE_CODE_lastUpdated = 0,
     )
 
     private fun emptySettings() = NetworkUserSettings(

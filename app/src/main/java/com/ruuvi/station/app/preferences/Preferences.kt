@@ -579,6 +579,8 @@ class Preferences (val context: Context) {
             remove(PREF_DASHBOARD_TAP_ACTION_LAST_UPDATED)
             remove(PREF_DASHBOARD_SORTED_SENSORS)
             remove(PREF_DASHBOARD_SORTED_SENSORS_LAST_UPDATED)
+            remove(PREF_PROFILE_LANGUAGE)
+            remove(PREF_PROFILE_LANGUAGE_LAST_UPDATED)
             remove(PREF_DISABLE_EMAIL_NOTIFICATIONS)
             remove(PREF_DISABLE_EMAIL_NOTIFICATIONS_LAST_UPDATED)
             remove(PREF_DISABLE_PUSH_NOTIFICATIONS)
@@ -643,6 +645,19 @@ class Preferences (val context: Context) {
         set(sortedSensors) {
             sharedPreferences.edit { putString(PREF_DASHBOARD_SORTED_SENSORS, sortedSensors) }
         }
+
+    val profileLanguage: String?
+        get() = sharedPreferences.getString(PREF_PROFILE_LANGUAGE, null)
+
+    val profileLanguageLastUpdated: Long
+        get() = sharedPreferences.getLong(PREF_PROFILE_LANGUAGE_LAST_UPDATED, 0L)
+
+    fun setProfileLanguage(language: String, timestamp: Long) {
+        sharedPreferences.edit {
+            putString(PREF_PROFILE_LANGUAGE, language)
+            putLong(PREF_PROFILE_LANGUAGE_LAST_UPDATED, timestamp)
+        }
+    }
 
     var sensorsOrderLastUpdated: Long
         get() = sharedPreferences.getLong(PREF_DASHBOARD_SORTED_SENSORS_LAST_UPDATED, 0L)
@@ -916,6 +931,8 @@ class Preferences (val context: Context) {
         private const val PREF_LIMIT_LOCAL_ALERTS = "pref_limit_local_alerts"
         private const val PREF_SHOW_CHART_STATS = "pref_show_chart_stats"
         private const val PREF_SIGNED_IN_ONCE = "pref_signed_in_once"
+        private const val PREF_PROFILE_LANGUAGE = "pref_profile_language"
+        private const val PREF_PROFILE_LANGUAGE_LAST_UPDATED = "pref_profile_language_last_updated"
         private const val PREF_DASHBOARD_SORTED_SENSORS = "pref_dashboard_sorted_sensors"
         private const val PREF_DASHBOARD_SORTED_SENSORS_LAST_UPDATED = "pref_dashboard_sorted_sensors_last_updated"
         private const val PREF_ACCEPT_TERMS = "pref_accept_terms"

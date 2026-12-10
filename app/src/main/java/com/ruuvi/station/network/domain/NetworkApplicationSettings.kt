@@ -1,9 +1,12 @@
 package com.ruuvi.station.network.domain
 
 import com.ruuvi.station.app.locale.LocaleInteractor
+import com.ruuvi.station.app.locale.normalizeProfileLanguage
 import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.network.data.response.NetworkUserSettings
 import com.ruuvi.station.units.domain.UnitsConverter
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 
 class NetworkApplicationSettings (
@@ -15,13 +18,26 @@ class NetworkApplicationSettings (
     private val localeInteractor: LocaleInteractor
     ) {
 
+    private val profileLanguageSync = Mutex()
+
     private fun getToken() = tokenRepository.getTokenInfo()
+
 
     suspend fun updateSettingsFromNetwork() {
         getToken()?.token?.let { token ->
+            val name = NetworkSettingNames.PROFILE_LANGUAGE_CODE
+            val profileLanguageAtStart = preferencesRepository.getNetworkSetting(name)
             val response = networkRepository.getUserSettings(token)
-            if (response?.data != null && response.isSuccess()) {
+            if (response?.data != null && response.isSuccess() && getToken()?.token == token) {
                 val cloudSettings = response.data.settings
+                profileLanguageSync.withLock {
+                    // A settings response can arrive after a language selection on this device.
+                    if (networkInteractor.signedIn && getToken()?.token == token &&
+                        preferencesRepository.getNetworkSetting(name) == profileLanguageAtStart
+                    ) {
+                        syncProfileLanguage(cloudSettings)
+                    }
+                }
                 if (cloudSettings.isEmpty()) {
                     syncAllLocalSettingsToCloud()
                     return
@@ -33,6 +49,7 @@ class NetworkApplicationSettings (
 
     private fun syncLocalAndCloudSettings(settings: NetworkUserSettings) {
         NetworkSettingNames.TRACKED_SETTINGS.forEach { settingName ->
+            if (settingName == NetworkSettingNames.PROFILE_LANGUAGE_CODE) return@forEach
             val cloudValue = settings.valueFor(settingName)
             val cloudTimestamp = settings.timestampFor(settingName)
             val localTimestamp = preferencesRepository.getNetworkSettingLastUpdated(settingName)
@@ -59,6 +76,7 @@ class NetworkApplicationSettings (
 
     private fun syncAllLocalSettingsToCloud() {
         NetworkSettingNames.TRACKED_SETTINGS.forEach { settingName ->
+            if (settingName == NetworkSettingNames.PROFILE_LANGUAGE_CODE) return@forEach
             val localTimestamp = ensureLocalSettingTimestamp(settingName)
             pushLocalSettingToCloud(settingName, localTimestamp)
         }
@@ -76,7 +94,9 @@ class NetworkApplicationSettings (
 
     private fun localSettingValue(settingName: String): String? {
         return when (settingName) {
-            NetworkSettingNames.PROFILE_LANGUAGE_CODE -> localeInteractor.getCurrentLocaleLanguage()
+            NetworkSettingNames.PROFILE_LANGUAGE_CODE -> normalizeProfileLanguage(
+                preferencesRepository.getNetworkSetting(settingName)
+            ) ?: localeInteractor.getProfileLanguage()
             else -> preferencesRepository.getNetworkSetting(settingName)
         }
     }
@@ -107,17 +127,45 @@ class NetworkApplicationSettings (
         }
     }
 
-    fun updateProfileLanguage() {
-        val timestamp = markLocalSettingUpdated(NetworkSettingNames.PROFILE_LANGUAGE_CODE)
-        if (networkInteractor.signedIn) {
-            val language = localeInteractor.getCurrentLocaleLanguage()
-            Timber.d("NetworkApplicationSettings-updateProfileLanguage: $language")
-            networkInteractor.updateUserSetting(
-                NetworkSettingNames.PROFILE_LANGUAGE_CODE,
-                language,
-                timestamp
+    suspend fun uploadChangedAppLanguage() {
+        profileLanguageSync.withLock {
+            if (!networkInteractor.signedIn) return@withLock
+            val local = normalizeProfileLanguage(
+                preferencesRepository.getNetworkSetting(NetworkSettingNames.PROFILE_LANGUAGE_CODE)
             )
+            uploadAppLanguageIfChanged(local, localeInteractor.getProfileLanguage())
         }
+    }
+
+    private suspend fun syncProfileLanguage(settings: NetworkUserSettings) {
+        val name = NetworkSettingNames.PROFILE_LANGUAGE_CODE
+        val local = normalizeProfileLanguage(preferencesRepository.getNetworkSetting(name))
+        val localTimestamp = preferencesRepository.getNetworkSettingLastUpdated(name)
+        val cloud = settings.valueFor(name)?.let { normalizeProfileLanguage(it) ?: "en" }
+        val cloudTimestamp = settings.timestampFor(name)
+        val current = localeInteractor.getProfileLanguage()
+        if (uploadAppLanguageIfChanged(local, current)) return
+        when {
+            cloud == null && localTimestamp == 0L -> saveAndUploadProfileLanguage(current)
+            cloud == null || localTimestamp > cloudTimestamp -> pushLocalSettingToCloud(name, localTimestamp)
+            cloud != local || cloudTimestamp != localTimestamp -> {
+                preferencesRepository.setNetworkSetting(name, cloud, cloudTimestamp)
+                localeInteractor.applyProfileLanguage(cloud)
+            }
+        }
+    }
+
+    private fun uploadAppLanguageIfChanged(previous: String?, current: String): Boolean {
+        if (previous == null || previous == current) return false
+        saveAndUploadProfileLanguage(current)
+        return true
+    }
+
+    private fun saveAndUploadProfileLanguage(language: String) {
+        val name = NetworkSettingNames.PROFILE_LANGUAGE_CODE
+        val timestamp = System.currentTimeMillis() / 1000
+        preferencesRepository.setNetworkSetting(name, language, timestamp)
+        networkInteractor.updateUserSetting(name, language, timestamp)
     }
 
     fun updateSensorsOrder() {

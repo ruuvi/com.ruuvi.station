@@ -430,6 +430,11 @@ class PreferencesRepository(
 
     fun setNetworkSetting(settingName: String, value: String?, timestamp: Long) {
         when (settingName) {
+            NetworkSettingNames.PROFILE_LANGUAGE_CODE -> {
+                val language = value ?: return
+                preferences.setProfileLanguage(language, timestamp)
+            }
+
             NetworkSettingNames.UNIT_TEMPERATURE -> {
                 val unitCode = value ?: return
                 preferences.temperatureUnit = TemperatureUnit.getByCode(unitCode)
@@ -573,6 +578,7 @@ NetworkSettingNames.SENSOR_ORDER -> {
 
     fun getNetworkSetting(settingName: String): String? {
         return when (settingName) {
+            NetworkSettingNames.PROFILE_LANGUAGE_CODE -> preferences.profileLanguage
             NetworkSettingNames.UNIT_TEMPERATURE -> preferences.temperatureUnit.unitCode
             NetworkSettingNames.UNIT_HUMIDITY -> preferences.humidityUnit.unitCode
             NetworkSettingNames.UNIT_PRESSURE -> preferences.pressureUnit.unitCode
@@ -601,6 +607,7 @@ NetworkSettingNames.SENSOR_ORDER -> {
 
     fun getNetworkSettingLastUpdated(settingName: String): Long {
         return when (settingName) {
+            NetworkSettingNames.PROFILE_LANGUAGE_CODE -> preferences.profileLanguageLastUpdated
             NetworkSettingNames.UNIT_TEMPERATURE -> preferences.temperatureUnitLastUpdated
             NetworkSettingNames.UNIT_HUMIDITY -> preferences.humidityUnitLastUpdated
             NetworkSettingNames.UNIT_PRESSURE -> preferences.pressureUnitLastUpdated
