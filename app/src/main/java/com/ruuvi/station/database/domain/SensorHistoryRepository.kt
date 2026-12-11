@@ -5,12 +5,12 @@ import com.raizlabs.android.dbflow.kotlinextensions.from
 import com.raizlabs.android.dbflow.sql.language.Method
 import com.raizlabs.android.dbflow.sql.language.SQLite
 import com.raizlabs.android.dbflow.sql.queriable.StringQuery
+import com.raizlabs.android.dbflow.structure.database.DatabaseWrapper
 import com.ruuvi.station.database.tables.SensorSettings
 import com.ruuvi.station.database.tables.TagSensorReading
 import com.ruuvi.station.database.tables.TagSensorReading_Table
 import timber.log.Timber
 import java.util.*
-import kotlin.math.abs
 
 class SensorHistoryRepository {
     fun getCompositeHistory(sensorId: String, hoursPeriod: Int, interval: Int): List<TagSensorReading> {
@@ -106,43 +106,61 @@ class SensorHistoryRepository {
 
     fun countAll() = SQLite.selectCountOf().from(TagSensorReading::class).longValue()
 
+    /**
+     * Inserts [readings] of one sensor, skipping each one within [TIMELINE_DISTANCE] ms of a point
+     * already stored. This is the only way cloud history is written, both by the graph's history
+     * download and by the latest measurement of a sync, so neither stores a point the other did.
+     *
+     * The check reads the stored points inside the write transaction. Android begins it as an
+     * exclusive transaction, so two writers of the same points cannot both find them missing.
+     * One transaction for all inserts also avoids a disk sync per batch.
+     */
     fun bulkInsert(sensorId: String, readings: List<TagSensorReading>) {
-        fun executeSQL(sql: StringBuilder) {
-            sql.replace(sql.length - 1, sql.length, ";")
-            Timber.d("bulkInsert $sql")
-            FlowManager.getWritableDatabase(LocalDatabase.NAME).execSQL(sql.toString())
-        }
-        if (readings.size > 0) {
-            val minDate = readings.minOf { it.createdAt }
-            val existingHistory = getHistory(sensorId, minDate)
+        if (readings.isEmpty()) return
+        val from = readings.minOf { it.createdAt.time } - TIMELINE_DISTANCE
+        val to = readings.maxOf { it.createdAt.time } + TIMELINE_DISTANCE
 
-            //todo rewrite to automatically list all fields
-            val insertQuery = "insert into TagSensorReading (`ruuviTagId`, `createdAt`, `temperature`, `humidity`, `pressure`, `rssi`, `accelX`, `accelY`, `accelZ`, `voltage`, `dataFormat`, `txPower`, `movementCounter`, `measurementSequenceNumber`, `humidityOffset`, 'temperatureOffset', 'pressureOffset', 'pm1', 'pm25', 'pm4', 'pm10', 'co2', 'voc', 'nox', 'luminosity', 'dBaAvg', 'dBaPeak') values "
-            val queries: MutableList<String> = ArrayList()
-            for (reading in readings) {
-                if (existingHistory.none { abs(reading.createdAt.time - it.createdAt.time) < TIMELINE_DISTANCE}) {
+        //todo rewrite to automatically list all fields
+        val insertQuery = "insert into TagSensorReading (`ruuviTagId`, `createdAt`, `temperature`, `humidity`, `pressure`, `rssi`, `accelX`, `accelY`, `accelZ`, `voltage`, `dataFormat`, `txPower`, `movementCounter`, `measurementSequenceNumber`, `humidityOffset`, 'temperatureOffset', 'pressureOffset', 'pm1', 'pm25', 'pm4', 'pm10', 'co2', 'voc', 'nox', 'luminosity', 'dBaAvg', 'dBaPeak') values "
+        val database = FlowManager.getWritableDatabase(LocalDatabase.NAME)
+        var inserted = 0
+        database.beginTransaction()
+        try {
+            val existing = getHistoryTimestamps(database, sensorId, from, to)
+            val queries = readings
+                .filterNot { isNearAny(existing, it.createdAt.time) }
+                .map { reading ->
                     with(reading) {
-                        queries.add("(\"${ruuviTagId}\", ${createdAt.time}, $temperature, $humidity, $pressure, $rssi, $accelX, $accelY, $accelZ, $voltage, $dataFormat, $txPower, $movementCounter, $measurementSequenceNumber, $humidityOffset, $temperatureOffset, $pressureOffset, $pm1, $pm25, $pm4, $pm10, $co2, $voc, $nox, $luminosity, $dBaAvg, $dBaPeak),")
+                        "(\"${ruuviTagId}\", ${createdAt.time}, $temperature, $humidity, $pressure, $rssi, $accelX, $accelY, $accelZ, $voltage, $dataFormat, $txPower, $movementCounter, $measurementSequenceNumber, $humidityOffset, $temperatureOffset, $pressureOffset, $pm1, $pm25, $pm4, $pm10, $co2, $voc, $nox, $luminosity, $dBaAvg, $dBaPeak)"
                     }
                 }
+            for (batch in queries.chunked(BULK_INSERT_BATCH_SIZE)) {
+                database.execSQL(batch.joinToString(separator = ",", prefix = insertQuery, postfix = ";"))
             }
-
-            if (queries.isNotEmpty()) {
-                var query: StringBuilder? = StringBuilder(insertQuery)
-                var i = 0
-                for (valuesString in queries) {
-                    if (query == null) query = StringBuilder(insertQuery)
-                    query.append(valuesString)
-                    i++
-                    if (i >= BULK_INSERT_BATCH_SIZE) {
-                        executeSQL(query)
-                        query = null
-                        i = 0
-                    }
-                }
-                if (query != null) executeSQL(query)
-            }
+            database.setTransactionSuccessful()
+            inserted = queries.size
+        } finally {
+            database.endTransaction()
         }
+        Timber.d("bulkInsert $sensorId inserted $inserted of ${readings.size} points")
+    }
+
+    /** Sorted creation times, in ms, of the sensor's points stored from [from] to [to], both included. */
+    private fun getHistoryTimestamps(
+        database: DatabaseWrapper,
+        sensorId: String,
+        from: Long,
+        to: Long
+    ): LongArray {
+        val timestamps = ArrayList<Long>()
+        database.rawQuery(
+            "select `createdAt` from TagSensorReading " +
+                "where `ruuviTagId` = ? and `createdAt` between ? and ? order by `createdAt`",
+            arrayOf(sensorId, from.toString(), to.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) timestamps.add(cursor.getLong(0))
+        }
+        return timestamps.toLongArray()
     }
 
     fun recalibrate(sensorSettings: SensorSettings) {
@@ -164,15 +182,27 @@ class SensorHistoryRepository {
         executeSQL(updateQuery)
     }
 
-    fun insertPoint(historyPoint: TagSensorReading) {
-        historyPoint.insert()
-    }
-
     companion object {
         const val POINT_THRESHOLD = 1000
         const val HIGH_DENSITY_INTERVAL_MINUTES = 15
-        const val BULK_INSERT_BATCH_SIZE = 100
+        // Rows per insert statement: about 300 bytes each, far below SQLite's 1 MB statement limit.
+        const val BULK_INSERT_BATCH_SIZE = 500
         const val MAXIMUM_POINTS_COUNT = 3000
         const val TIMELINE_DISTANCE = 1500
     }
+}
+/**
+ * True if a time in [sortedTimes] lies within [distance] ms of [time]. A binary search: a linear scan
+ * per point made a sync with long local history take seconds.
+ */
+internal fun isNearAny(
+    sortedTimes: LongArray,
+    time: Long,
+    distance: Long = SensorHistoryRepository.TIMELINE_DISTANCE.toLong()
+): Boolean {
+    val found = sortedTimes.binarySearch(time)
+    if (found >= 0) return true
+    val insertion = -(found + 1)
+    return (insertion < sortedTimes.size && sortedTimes[insertion] - time < distance) ||
+        (insertion > 0 && time - sortedTimes[insertion - 1] < distance)
 }

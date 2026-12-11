@@ -6,6 +6,9 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -46,6 +49,9 @@ import org.mockito.kotlin.atLeast
 import org.mockito.kotlin.atLeastOnce
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verifyBlocking
 import org.mockito.kotlin.verify
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -60,15 +66,22 @@ class SensorDetailRouteComposeTest {
 
     private val sensors = MutableStateFlow<List<RuuviTag>>(emptyList())
     private val selectedSensorFlow = MutableStateFlow<String?>(null)
+    private val historySyncSensorIds = MutableStateFlow<Set<String>>(emptySet())
     private val viewModel = mock<SensorCardViewModel>() {
         on { sensorsFlow } doReturn sensors
         on { selectedSensor } doReturn selectedSensorFlow
         on { chartViewPeriod } doReturn MutableStateFlow(Period.Day1)
         on { syncInProgress } doReturn MutableStateFlow(false)
+        on { historySyncSensorIds } doReturn historySyncSensorIds
         on { showChartStats } doReturn MutableStateFlow(false)
         on { chartSizeLevel } doReturn MutableStateFlow(0)
         on { initialSensorId } doReturn null
         on { sensorDataTimeoutSeconds } doReturn 60
+        on { getGattEvents(org.mockito.kotlin.any()) } doReturn MutableStateFlow(SyncStatus(sensorId = "", syncInProgress = false, statusMessage = UiText.EmptyString))
+        on { historyUpdater(org.mockito.kotlin.any()) } doReturn MutableStateFlow(mutableListOf())
+        on { getChartCleared(org.mockito.kotlin.any()) } doReturn MutableSharedFlow()
+        on { getChartData(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.any()) } doReturn flowOf(com.ruuvi.station.vico.model.ChartData(emptyList(), 0.0, 0.0))
+        on { scrollToChartEvent } doReturn MutableSharedFlow()
     }
 
     @Test
@@ -329,6 +342,79 @@ class SensorDetailRouteComposeTest {
             compose.activity.onBackPressedDispatcher.onBackPressed()
         }
         compose.runOnIdle { assertEquals(1, finishCalls) }
+    }
+
+    @Test
+    fun `history sync follows the selected sensor and refreshes on resume`() {
+        val firstSensor = sensor("one", "Sensor One")
+        val secondSensor = sensor("two", "Sensor Two")
+        sensors.value = listOf(firstSensor, secondSensor)
+        selectedSensorFlow.value = firstSensor.id
+
+        compose.setContent {
+            SensorDetailRoute(
+                viewModel = viewModel,
+                startDestination = SensorDetailStartDestination(SensorDetailDestination.HISTORY),
+                viewModelProvider = viewModelProvider(),
+                unitsConverter = mock(),
+                useNewSensorCard = true,
+                onFinish = {},
+            )
+        }
+
+        settleAnimations()
+        verifyBlocking(viewModel, times(1)) { syncCloudHistory(firstSensor.id) }
+        verifyBlocking(viewModel, never()) { syncCloudHistory(secondSensor.id) }
+
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.next_sensor)).performClick()
+        settleAnimations()
+        verifyBlocking(viewModel, times(1)) { syncCloudHistory(secondSensor.id) }
+
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        settleAnimations()
+
+        verifyBlocking(viewModel, times(1)) { syncCloudHistory(firstSensor.id) }
+        verifyBlocking(viewModel, times(2)) { syncCloudHistory(secondSensor.id) }
+    }
+
+    @Test
+    fun `header spinner shows while the shown sensor's history downloads`() {
+        val firstSensor = sensor("one", "Sensor One")
+        val secondSensor = sensor("two", "Sensor Two")
+        sensors.value = listOf(firstSensor, secondSensor)
+        selectedSensorFlow.value = firstSensor.id
+        val spinner = hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)
+
+        compose.setContent {
+            SensorDetailRoute(
+                viewModel = viewModel,
+                startDestination = SensorDetailStartDestination(SensorDetailDestination.HISTORY),
+                viewModelProvider = viewModelProvider(),
+                unitsConverter = mock(),
+                useNewSensorCard = true,
+                onFinish = {},
+            )
+        }
+        settleAnimations()
+        compose.onAllNodes(spinner).assertCountEquals(0)
+
+        historySyncSensorIds.value = setOf(firstSensor.id)
+        settleAnimations()
+        compose.onAllNodes(spinner).assertCountEquals(1)
+
+        // Another sensor's download does not show for the one on screen.
+        historySyncSensorIds.value = setOf(secondSensor.id)
+        settleAnimations()
+        compose.onAllNodes(spinner).assertCountEquals(0)
+
+        selectedSensorFlow.value = secondSensor.id
+        settleAnimations()
+        compose.onAllNodes(spinner).assertCountEquals(1)
+
+        historySyncSensorIds.value = emptySet()
+        settleAnimations()
+        compose.onAllNodes(spinner).assertCountEquals(0)
     }
 
     private fun settleAnimations() {

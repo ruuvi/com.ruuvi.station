@@ -41,7 +41,7 @@ object TagSettingsInjectionModule {
         }
 
         bind<RemoveSensorViewModel>() with factory { args: RemoveSensorViewModelArgs ->
-            RemoveSensorViewModel(args.sensorId, instance(), instance())
+            RemoveSensorViewModel(args.sensorId, instance(), instance(), instance())
         }
     }
 }

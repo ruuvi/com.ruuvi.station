@@ -30,11 +30,17 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -47,6 +53,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argThat
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doCallRealMethod
 import org.mockito.kotlin.doReturn
@@ -108,7 +115,8 @@ class NetworkDataSyncInteractorTest {
         whenever(networkInteractor.getEmail()).thenReturn(SYNC_USER_EMAIL)
         whenever(sensorSettingsRepository.getSensorSettings()).thenReturn(emptyList())
         whenever { networkInteractor.getSensorDenseLastData(any()) }.thenReturn(denseResponse())
-        whenever { networkInteractor.getSensorData(any()) }.thenReturn(null)
+        // An empty page: the cloud has nothing newer. A null response is a failed download.
+        whenever { networkInteractor.getSensorData(any()) }.thenReturn(historyResponse())
         whenever(imageInteractor.getFilename(any(), any())).thenReturn(CLOUD_IMAGE_FILENAME)
         whenever { imageInteractor.downloadImage(any(), any()) }.thenReturn(File(CLOUD_IMAGE_FILENAME))
         whenever(decodeMeasurement.invoke(any(), any(), any())) doAnswer { invocation ->
@@ -474,9 +482,25 @@ class NetworkDataSyncInteractorTest {
         assertEquals(Date(3_000L), reading.firstValue.createdAt)
         assertEquals(-40, reading.firstValue.rssi)
         assertEquals(20.5, requireNotNull(reading.firstValue.temperature), 0.0)
-        verify(sensorHistoryRepository, times(1)).insertPoint(reading.firstValue)
+        verify(sensorHistoryRepository, times(1)).bulkInsert(SYNC_SENSOR_ID, listOf(reading.firstValue))
         verify(sensorSettingsRepository, times(1)).updateNetworkLastSync(SYNC_SENSOR_ID, Date(3_000L))
         verifyBlocking(networkInteractor, never()) { getSensorData(anyOrNull()) }
+    }
+
+    @Test
+    fun `legacy air latest measurement updates the latest value but not history`() = runBlocking<Unit> {
+        val sensor = denseSensor()
+        stubSensor(sensor.copy(
+            subscription = sensor.subscription.copy(maxHistoryDays = 7),
+            measurements = listOf(measurement(3L, data = "legacy-6")),
+        ))
+        whenever(decodeMeasurement.invoke(eq(SYNC_SENSOR_ID), eq("legacy-6"), any())).thenReturn(FoundRuuviTag(dataFormat = 0x06))
+
+        syncAndJoin()
+
+        verify(tagRepository).activateSensor(any())
+        verify(sensorSettingsRepository, times(1)).updateNetworkLastSync(SYNC_SENSOR_ID, Date(3_000L))
+        verify(sensorHistoryRepository, never()).bulkInsert(anyOrNull(), anyOrNull())
     }
 
     @Test
@@ -489,11 +513,11 @@ class NetworkDataSyncInteractorTest {
         syncAndJoin()
 
         verify(tagRepository).activateSensor(any())
-        verify(sensorHistoryRepository, never()).insertPoint(anyOrNull())
+        verify(sensorHistoryRepository, never()).bulkInsert(anyOrNull(), anyOrNull())
     }
 
     @Test
-    fun `subscribed sensor fetches history instead of separately inserting the latest point`() = runBlocking<Unit> {
+    fun `background sync does not download history of a subscribed sensor`() = runBlocking<Unit> {
         val sensor = denseSensor()
         stubSensor(sensor.copy(
             subscription = sensor.subscription.copy(maxHistoryDays = 7),
@@ -503,23 +527,329 @@ class NetworkDataSyncInteractorTest {
         syncAndJoin()
 
         verify(tagRepository).activateSensor(any())
-        verify(sensorHistoryRepository, never()).insertPoint(anyOrNull())
-        verifyBlocking(networkInteractor, times(1)) { getSensorData(argThat<GetSensorDataRequest> { this.sensor == SYNC_SENSOR_ID }) }
+        // As on iOS, its latest measurement still goes to history; the rest comes when its graph opens.
+        verify(sensorHistoryRepository, times(1)).bulkInsert(eq(SYNC_SENSOR_ID), argThat { size == 1 })
+        verifyBlocking(networkInteractor, never()) { getSensorData(anyOrNull()) }
     }
 
     @Test
-    fun `history download exception fails the overall sync without advancing checkpoints`() = runBlocking<Unit> {
-        val sensor = denseSensor()
-        stubSensor(sensor.copy(subscription = sensor.subscription.copy(maxHistoryDays = 7)))
+    fun `graph of a subscribed sensor without a latest measurement does not request cloud history`() =
+        runBlocking<Unit> {
+            stubSensor(subscribedSensor().copy(measurements = emptyList()))
+            syncAndJoin()
+
+            assertFalse(syncHistory())
+
+            verifyBlocking(networkInteractor, never()) { getSensorData(anyOrNull()) }
+        }
+
+    @Test
+    fun `opening the graph of a subscribed sensor downloads its history`() = runBlocking<Unit> {
+        stubSensor(subscribedSensor())
+        whenever { networkInteractor.getSensorData(any()) }.thenReturn(historyResponse(measurement(10L)), null)
+        syncAndJoin()
+        // The sync stores the latest measurement; only the history download's writes count here.
+        clearInvocations(sensorHistoryRepository)
+
+        assertTrue(syncHistory())
+
+        verifyBlocking(networkInteractor, times(1)) {
+            getSensorData(argThat<GetSensorDataRequest> { this.sensor == SYNC_SENSOR_ID })
+        }
+        verify(sensorHistoryRepository, times(1)).bulkInsert(eq(SYNC_SENSOR_ID), argThat { map { it.createdAt.time } == listOf(10_000L) })
+        assertFalse(interactor.isHistorySyncInProgress(SYNC_SENSOR_ID))
+    }
+
+    @Test
+    fun `graph of a free plan sensor does not request cloud history`() = runBlocking<Unit> {
+        stubSensor(denseSensor())
+        syncAndJoin()
+
+        assertFalse(syncHistory())
+
+        verifyBlocking(networkInteractor, never()) { getSensorData(anyOrNull()) }
+    }
+
+    @Test
+    fun `graph opened while signed out does not request cloud history`() = runBlocking<Unit> {
+        stubSensor(subscribedSensor())
+        syncAndJoin()
+        whenever(networkInteractor.signedIn).thenReturn(false)
+
+        assertFalse(syncHistory())
+
+        verifyBlocking(networkInteractor, never()) { getSensorData(anyOrNull()) }
+    }
+
+    @Test
+    fun `graph opened before the first sync runs the sync and then downloads history`() = runBlocking<Unit> {
+        stubSensor(subscribedSensor())
+
+        assertTrue(syncHistory())
+
+        verifyBlocking(networkInteractor, times(1)) { getSensorDenseLastData(any()) }
+        verifyBlocking(networkInteractor, times(1)) { getSensorData(any()) }
+    }
+
+    @Test
+    fun `history download counts as in progress while it waits for the first sync`() = runBlocking<Unit> {
+        val sensor = subscribedSensor()
+        stubSensor(sensor)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        whenever { networkInteractor.getSensorDenseLastData(any()) } doSuspendableAnswer {
+            started.complete(Unit)
+            release.await()
+            denseResponse(sensor)
+        }
+
+        val download = async(Dispatchers.IO) { syncHistory() }
+        withTimeout(TIMEOUT.milliseconds) { started.await() }
+        // No download job exists yet, but the graph must keep its loading animation.
+        assertTrue(interactor.isHistorySyncInProgress(SYNC_SENSOR_ID))
+
+        release.complete(Unit)
+        assertTrue(withTimeout(TIMEOUT.milliseconds) { download.await() })
+        assertFalse(interactor.isHistorySyncInProgress(SYNC_SENSOR_ID))
+    }
+
+    @Test
+    fun `history request of a sensor without cloud history is no longer in progress once it returns`() =
+        runBlocking<Unit> {
+            assertFalse(syncHistory())
+
+            assertFalse(interactor.isHistorySyncInProgress(SYNC_SENSOR_ID))
+        }
+
+    @Test
+    fun `repeated graph requests share one running download`() = runBlocking<Unit> {
+        stubSensor(subscribedSensor())
+        syncAndJoin()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        whenever { networkInteractor.getSensorData(any()) } doSuspendableAnswer {
+            started.complete(Unit)
+            release.await()
+            null
+        }
+
+        val first = async(Dispatchers.IO) { syncHistory() }
+        withTimeout(TIMEOUT.milliseconds) { started.await() }
+        assertTrue(interactor.isHistorySyncInProgress(SYNC_SENSOR_ID))
+        // Undispatched: it joins the running download before that download is released.
+        val second = async(start = CoroutineStart.UNDISPATCHED) { syncHistory() }
+        release.complete(Unit)
+
+        assertTrue(withTimeout(TIMEOUT.milliseconds) { first.await() })
+        assertTrue(withTimeout(TIMEOUT.milliseconds) { second.await() })
+        verifyBlocking(networkInteractor, times(1)) { getSensorData(any()) }
+    }
+
+    @Test
+    fun `history download failure is contained and writes nothing`() = runBlocking<Unit> {
+        stubSensor(subscribedSensor())
+        syncAndJoin()
+        // The sync stores the latest measurement; only the history download's writes count here.
+        clearInvocations(sensorHistoryRepository)
         whenever { networkInteractor.getSensorData(any()) }.thenAnswer { throw IOException("History unavailable") }
 
-        syncAndJoin(expectSuccess = false)
+        assertTrue(syncHistory())
 
-        assertFailedSync("History unavailable")
         verifyNoHistoryWrites()
-        verify(alertsSyncInteractor, never()).updateAlertsFromNetwork(anyOrNull())
-        verify(shareListInteractor, never()).updateSharingInfo(anyOrNull())
-        verifyBlocking(requestExecutor, times(1)) { executeScheduledRequests() }
+        assertFalse(interactor.isHistorySyncInProgress(SYNC_SENSOR_ID))
+        assertSame(NetworkSyncEvent.Success, interactor.lastResult)
+    }
+
+    @Test
+    fun `history download that throws is marked failed until a download succeeds`() = runBlocking<Unit> {
+        stubSensor(subscribedSensor())
+        syncAndJoin()
+        whenever { networkInteractor.getSensorData(any()) }.thenAnswer { throw IOException("Offline") }
+
+        assertTrue(syncHistory())
+        assertTrue(interactor.isHistorySyncFailed(SYNC_SENSOR_ID))
+
+        whenever { networkInteractor.getSensorData(any()) }.thenReturn(historyResponse(measurement(10L)))
+        assertTrue(syncHistory())
+        assertFalse(interactor.isHistorySyncFailed(SYNC_SENSOR_ID))
+    }
+
+    @Test
+    fun `history error response is a failed download, not the end of history`() = runBlocking<Unit> {
+        stubSensor(subscribedSensor())
+        syncAndJoin()
+        clearInvocations(sensorHistoryRepository)
+        whenever { networkInteractor.getSensorData(any()) }.thenReturn(
+            RuuviNetworkResponse(result = RuuviNetworkResponse.errorResult, error = "Server error", data = null, code = null)
+        )
+
+        assertTrue(syncHistory())
+
+        assertTrue(interactor.isHistorySyncFailed(SYNC_SENSOR_ID))
+        verifyNoHistoryWrites()
+    }
+
+    @Test
+    fun `graph opened while the first sync fails counts as a failed history download`() = runBlocking<Unit> {
+        stubSensor(subscribedSensor())
+        whenever { networkInteractor.getSensorDenseLastData(any()) }.thenAnswer { throw IOException("Offline") }
+
+        assertFalse(syncHistory())
+
+        assertTrue(interactor.isHistorySyncFailed(SYNC_SENSOR_ID))
+        verifyBlocking(networkInteractor, never()) { getSensorData(anyOrNull()) }
+    }
+
+    @Test
+    fun `history download stopped by sign out is not marked failed`() = runBlocking<Unit> {
+        stubSensor(subscribedSensor())
+        syncAndJoin()
+        val started = CompletableDeferred<Unit>()
+        whenever { networkInteractor.getSensorData(any()) } doSuspendableAnswer {
+            started.complete(Unit)
+            awaitCancellation()
+        }
+        val download = async(Dispatchers.IO) { syncHistory() }
+        withTimeout(TIMEOUT.milliseconds) { started.await() }
+
+        withTimeout(TIMEOUT.milliseconds) { interactor.stopSync().join() }
+        withTimeout(TIMEOUT.milliseconds) { download.await() }
+
+        assertFalse(interactor.isHistorySyncFailed(SYNC_SENSOR_ID))
+    }
+
+    @Test
+    fun `only successful syncs are counted`() = runBlocking<Unit> {
+        stubSensor(denseSensor())
+        syncAndJoin()
+        assertEquals(1L, interactor.successfulSyncCount.value)
+
+        whenever { networkInteractor.getSensorDenseLastData(any()) }.thenAnswer { throw IOException("Offline") }
+        syncAndJoin(expectSuccess = false)
+        assertEquals(1L, interactor.successfulSyncCount.value)
+
+        whenever { networkInteractor.getSensorDenseLastData(any()) }.thenReturn(denseResponse(denseSensor()))
+        syncAndJoin()
+        assertEquals(2L, interactor.successfulSyncCount.value)
+    }
+
+    @Test
+    fun `a sensor is listed as downloading history only while its download runs`() = runBlocking<Unit> {
+        stubSensor(subscribedSensor())
+        syncAndJoin()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        whenever { networkInteractor.getSensorData(any()) } doSuspendableAnswer {
+            started.complete(Unit)
+            release.await()
+            historyResponse()
+        }
+        assertEquals(emptySet<String>(), interactor.historySyncSensorIds.value)
+
+        val download = async(Dispatchers.IO) { syncHistory() }
+        withTimeout(TIMEOUT.milliseconds) { started.await() }
+        assertEquals(setOf(SYNC_SENSOR_ID), interactor.historySyncSensorIds.value)
+
+        release.complete(Unit)
+        withTimeout(TIMEOUT.milliseconds) { download.await() }
+        withTimeout(TIMEOUT.milliseconds) { interactor.historySyncSensorIds.first { it.isEmpty() } }
+    }
+
+    @Test
+    fun `a failed history download is no longer listed as downloading`() = runBlocking<Unit> {
+        stubSensor(subscribedSensor())
+        syncAndJoin()
+        whenever { networkInteractor.getSensorData(any()) }.thenAnswer { throw IOException("Offline") }
+
+        assertTrue(syncHistory())
+
+        withTimeout(TIMEOUT.milliseconds) { interactor.historySyncSensorIds.first { it.isEmpty() } }
+    }
+
+    @Test
+    fun `a history download stopped by sign out is no longer listed as downloading`() = runBlocking<Unit> {
+        stubSensor(subscribedSensor())
+        syncAndJoin()
+        val started = CompletableDeferred<Unit>()
+        whenever { networkInteractor.getSensorData(any()) } doSuspendableAnswer {
+            started.complete(Unit)
+            awaitCancellation()
+        }
+        val download = async(Dispatchers.IO) { syncHistory() }
+        withTimeout(TIMEOUT.milliseconds) { started.await() }
+
+        withTimeout(TIMEOUT.milliseconds) { interactor.stopSync().join() }
+        withTimeout(TIMEOUT.milliseconds) { download.await() }
+
+        assertEquals(emptySet<String>(), interactor.historySyncSensorIds.value)
+    }
+
+    @Test
+    fun `stopping sync cancels a running history download and forgets cloud sensors`() = runBlocking<Unit> {
+        stubSensor(subscribedSensor())
+        syncAndJoin()
+        // The sync stores the latest measurement; only the history download's writes count here.
+        clearInvocations(sensorHistoryRepository)
+        val started = CompletableDeferred<Unit>()
+        whenever { networkInteractor.getSensorData(any()) } doSuspendableAnswer {
+            started.complete(Unit)
+            awaitCancellation()
+        }
+        val download = async(Dispatchers.IO) { syncHistory() }
+        withTimeout(TIMEOUT.milliseconds) { started.await() }
+
+        val stopJob = interactor.stopSync()
+        withTimeout(TIMEOUT.milliseconds) { stopJob.join() }
+
+        withTimeout(TIMEOUT.milliseconds) { download.await() }
+        assertFalse(interactor.isHistorySyncInProgress(SYNC_SENSOR_ID))
+        verifyNoHistoryWrites()
+    }
+
+    @Test
+    fun `removing a sensor stops its history download before deleting it`() = runBlocking<Unit> {
+        val settings = stubSensor(subscribedSensor())
+        syncAndJoin()
+        // The sync stores the latest measurement; only the history download's writes count here.
+        clearInvocations(sensorHistoryRepository)
+        val requestJob = CompletableDeferred<Job>()
+        val release = CompletableDeferred<Unit>()
+        // The response comes back even though the download was cancelled while it waited.
+        whenever { networkInteractor.getSensorData(any()) } doSuspendableAnswer {
+            requestJob.complete(currentCoroutineContext().job)
+            withContext(NonCancellable) { release.await() }
+            historyResponse(measurement(1_000L), measurement(1_001L))
+        }
+        val download = async(Dispatchers.IO) { syncHistory() }
+        val request = withTimeout(TIMEOUT.milliseconds) { requestJob.await() }
+
+        // The cloud no longer lists the sensor.
+        whenever { networkInteractor.getSensorDenseLastData(any()) }.thenReturn(denseResponse())
+        whenever(sensorSettingsRepository.getSensorSettings()).thenReturn(listOf(settings))
+        val sync = interactor.syncNetworkData()
+        withTimeout(TIMEOUT.milliseconds) { while (!request.isCancelled) delay(10) }
+        // The sync waits for the stopped download before it deletes.
+        verify(tagRepository, never()).deleteSensorAndRelatives(any())
+        release.complete(Unit)
+        withTimeout(TIMEOUT.milliseconds) { sync.join() }
+        withTimeout(TIMEOUT.milliseconds) { download.await() }
+
+        verify(tagRepository).deleteSensorAndRelatives(SYNC_SENSOR_ID)
+        verifyNoHistoryWrites()
+        assertFalse(interactor.isHistorySyncInProgress(SYNC_SENSOR_ID))
+    }
+
+    @Test
+    fun `graph of a removed sensor does not request cloud history`() = runBlocking<Unit> {
+        val settings = stubSensor(subscribedSensor())
+        syncAndJoin()
+        whenever { networkInteractor.getSensorDenseLastData(any()) }.thenReturn(denseResponse())
+        whenever(sensorSettingsRepository.getSensorSettings()).thenReturn(listOf(settings))
+        syncAndJoin()
+
+        assertFalse(syncHistory())
+
+        verifyBlocking(networkInteractor, never()) { getSensorData(anyOrNull()) }
     }
 
     @Test
@@ -588,22 +918,23 @@ class NetworkDataSyncInteractorTest {
         verifyBlocking(imageInteractor, times(1)) { downloadImage(any(), eq(CLOUD_PICTURE)) }
     }
 
+    // logSync runs after sensors are updated and before backgrounds are: an upload can finish then.
     @Test
-    fun `image upload finishing during history sync keeps the newer local background`() = runBlocking<Unit> {
+    fun `image upload finishing during sync keeps the newer local background`() = runBlocking<Unit> {
         val sensor = denseSensor().copy(
             picture = CLOUD_PICTURE,
             subscription = denseSensor().subscription.copy(maxHistoryDays = 7),
         )
         val saved = stubSensor(sensor)
         whenever(requestExecutor.gotAnyImagesInSync(SYNC_SENSOR_ID)).thenReturn(false)
-        whenever { networkInteractor.getSensorData(any()) } doAnswer {
+        whenever(firebaseInteractor.logSync(any(), any())) doAnswer {
             simulateCompletedUpload(saved)
-            null
+            Unit
         }
 
         syncAndJoin()
 
-        verifyBlocking(networkInteractor, times(1)) { getSensorData(any()) }
+        verify(firebaseInteractor, times(1)).logSync(any(), any())
         verifyBlocking(imageInteractor, never()) { downloadImage(anyOrNull(), anyOrNull()) }
         verify(sensorSettingsRepository, never())
             .updateSensorBackground(anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull())
@@ -614,12 +945,12 @@ class NetworkDataSyncInteractorTest {
     }
 
     @Test
-    fun `image upload finishing during history sync is not reset by an empty cloud picture`() = runBlocking<Unit> {
+    fun `image upload finishing during sync is not reset by an empty cloud picture`() = runBlocking<Unit> {
         val sensor = denseSensor().copy(subscription = denseSensor().subscription.copy(maxHistoryDays = 7))
         val saved = stubSensor(sensor, localSettings().copy(imageUrl = "https://example.com/old.jpg"))
-        whenever { networkInteractor.getSensorData(any()) } doAnswer {
+        whenever(firebaseInteractor.logSync(any(), any())) doAnswer {
             simulateCompletedUpload(saved)
-            null
+            Unit
         }
 
         syncAndJoin()
@@ -747,7 +1078,7 @@ class NetworkDataSyncInteractorTest {
     }
 
     @Test
-    fun `history pages advance from the maximum timestamp and persist a single batch`() = runBlocking<Unit> {
+    fun `history pages advance from the maximum timestamp and are saved page by page`() = runBlocking<Unit> {
         whenever(sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID)).thenReturn(localSettings())
         whenever { networkInteractor.getSensorData(any()) }.thenReturn(historyResponse(measurement(30L), measurement(10L)),
             historyResponse(measurement(40L)),
@@ -759,10 +1090,27 @@ class NetworkDataSyncInteractorTest {
         verifyBlocking(networkInteractor, times(2)) { getSensorData(requests.capture()) }
         assertEquals(Date(31_000L), requests.secondValue.since)
         val readings = argumentCaptor<List<TagSensorReading>>()
-        verify(sensorHistoryRepository, times(1)).bulkInsert(eq(SYNC_SENSOR_ID), readings.capture())
-        assertEquals(listOf(30_000L, 10_000L, 40_000L), readings.lastValue.map { it.createdAt.time })
-        assertTrue(readings.lastValue.all { it.ruuviTagId == SYNC_SENSOR_ID && it.rssi == -60 })
-        verify(sensorSettingsRepository, times(1)).updateNetworkHistoryLastSync(SYNC_SENSOR_ID, Date(40_000L))
+        verify(sensorHistoryRepository, times(2)).bulkInsert(eq(SYNC_SENSOR_ID), readings.capture())
+        assertEquals(listOf(30_000L, 10_000L), readings.firstValue.map { it.createdAt.time })
+        assertEquals(listOf(40_000L), readings.secondValue.map { it.createdAt.time })
+        assertTrue(readings.allValues.flatten().all { it.ruuviTagId == SYNC_SENSOR_ID && it.rssi == -60 })
+        val order = inOrder(sensorSettingsRepository)
+        order.verify(sensorSettingsRepository).updateNetworkHistoryLastSync(SYNC_SENSOR_ID, Date(30_000L))
+        order.verify(sensorSettingsRepository).updateNetworkHistoryLastSync(SYNC_SENSOR_ID, Date(40_000L))
+    }
+
+    @Test
+    fun `a failed history page keeps the pages saved before it`() = runBlocking<Unit> {
+        whenever(sensorSettingsRepository.getSensorSettings(SYNC_SENSOR_ID)).thenReturn(localSettings())
+        whenever { networkInteractor.getSensorData(any()) }
+            .thenReturn(historyResponse(measurement(10L), measurement(20L)))
+            .thenAnswer { throw IOException("Page unavailable") }
+
+        val failure = runCatching { interactor.syncSensorDataForPeriod(SYNC_SENSOR_ID, 24) }
+
+        assertTrue(failure.exceptionOrNull() is IOException)
+        verify(sensorHistoryRepository, times(1)).bulkInsert(eq(SYNC_SENSOR_ID), argThat { size == 2 })
+        verify(sensorSettingsRepository).updateNetworkHistoryLastSync(SYNC_SENSOR_ID, Date(20_000L))
     }
 
     @Test
@@ -860,6 +1208,14 @@ class NetworkDataSyncInteractorTest {
             assertFalse(interactor.syncInProgressFlow.value)
         }
     }
+
+    private suspend fun syncHistory(): Boolean =
+        withTimeout(TIMEOUT.milliseconds) { interactor.syncSensorHistory(SYNC_SENSOR_ID) }
+
+    private fun subscribedSensor() = denseSensor().copy(
+        subscription = denseSensor().subscription.copy(maxHistoryDays = 7),
+        measurements = listOf(measurement(1L)),
+    )
 
     private fun assertFailedSync(message: String) {
         assertEquals(message, (interactor.lastResult as? NetworkSyncEvent.Error)?.message)
