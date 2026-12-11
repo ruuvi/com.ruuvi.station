@@ -13,19 +13,33 @@ import java.util.*
 import kotlin.math.abs
 
 class SensorHistoryRepository {
-    fun getCompositeHistory(sensorId: String, hoursPeriod: Int, interval: Int): List<TagSensorReading> {
+    /**
+     * History of the period, sampled once it has many points. With [mouldRiskCalibration], the
+     * sample also keeps where the mould risk index is unavailable: see [prunedHistoryQuery].
+     */
+    fun getCompositeHistory(
+        sensorId: String,
+        hoursPeriod: Int,
+        interval: Int,
+        mouldRiskCalibration: MouldRiskCalibration? = null,
+    ): List<TagSensorReading> {
         val fromDate = Calendar.getInstance()
         fromDate.time = Date()
         fromDate.add(Calendar.HOUR, -hoursPeriod)
-        return getCompositeHistory(sensorId, fromDate.time, interval)
+        return getCompositeHistory(sensorId, fromDate.time, interval, mouldRiskCalibration)
     }
 
-    fun getCompositeHistory(sensorId: String, fromDate: Date, interval: Int): List<TagSensorReading> {
+    fun getCompositeHistory(
+        sensorId: String,
+        fromDate: Date,
+        interval: Int,
+        mouldRiskCalibration: MouldRiskCalibration? = null,
+    ): List<TagSensorReading> {
         val count = getCount(sensorId, fromDate)
         return if (count < POINT_THRESHOLD) {
             getHistory(sensorId, fromDate)
         } else {
-            getPrunedHistory(sensorId, fromDate, interval)
+            getPrunedHistory(sensorId, fromDate, interval, mouldRiskCalibration)
         }
     }
 
@@ -47,7 +61,12 @@ class SensorHistoryRepository {
             .queryList()
     }
 
-    fun getPrunedHistory(sensorId: String, fromDate: Date, interval: Int): List<TagSensorReading> {
+    fun getPrunedHistory(
+        sensorId: String,
+        fromDate: Date,
+        interval: Int,
+        mouldRiskCalibration: MouldRiskCalibration? = null,
+    ): List<TagSensorReading> {
         val highDensityDate = Calendar.getInstance()
         highDensityDate.time = Date()
         highDensityDate.add(Calendar.MINUTE, -HIGH_DENSITY_INTERVAL_MINUTES)
@@ -55,10 +74,9 @@ class SensorHistoryRepository {
         //val pruningInterval = 1000 * 60 * interval
         val pruningInterval = (highDensityDate.time.time - fromDate.time) / MAXIMUM_POINTS_COUNT
 
-        val sqlString = "Select tr.* from " +
-            "(select min(id) as id from TagSensorReading where RuuviTagId = '$sensorId' and createdAt > ${fromDate.time} and createdAt < ${highDensityDate.time.time} group by createdAt / $pruningInterval) gr " +
-            "join TagSensorReading tr on gr.id = tr.id " +
-            "UNION ALL Select * from TagSensorReading where RuuviTagId = '$sensorId' and createdAt >= ${highDensityDate.time.time} order by createdAt asc"
+        val sqlString = prunedHistoryQuery(
+            sensorId, fromDate.time, highDensityDate.time.time, pruningInterval, mouldRiskCalibration
+        )
         Timber.d("getPrunedHistory - $sqlString")
         val query = StringQuery(TagSensorReading::class.java, sqlString)
         return query.queryList()
@@ -168,7 +186,40 @@ class SensorHistoryRepository {
         historyPoint.insert()
     }
 
+    /** Calibration offsets added to a sensor's stored readings before its mould risk is calculated. */
+    data class MouldRiskCalibration(val temperatureOffset: Double, val humidityOffset: Double)
+
     companion object {
+        /**
+         * Before the last [HIGH_DENSITY_INTERVAL_MINUTES], keeps the first reading of each
+         * [pruningInterval]; after it, every reading.
+         *
+         * With [mouldRiskCalibration], each interval also keeps its first reading whose mould
+         * risk index is unavailable, with the limits of MouldRiskCalculator on calibrated values.
+         * Without it, an interval whose first reading is valid would hide the unavailable time,
+         * and the graph would draw its line across it.
+         */
+        internal fun prunedHistoryQuery(
+            sensorId: String,
+            fromTime: Long,
+            highDensityTime: Long,
+            pruningInterval: Long,
+            mouldRiskCalibration: MouldRiskCalibration? = null,
+        ): String {
+            val sampled = "where RuuviTagId = '$sensorId' and createdAt > $fromTime and createdAt < $highDensityTime"
+            val bucket = "group by createdAt / $pruningInterval"
+            var ids = "select min(id) as id from TagSensorReading $sampled $bucket"
+            if (mouldRiskCalibration != null) {
+                val temperature = "(temperature + ${mouldRiskCalibration.temperatureOffset})"
+                val humidity = "(humidity + ${mouldRiskCalibration.humidityOffset})"
+                val available = "temperature is not null and humidity is not null and " +
+                    "$temperature > 0 and $temperature < 50 and $humidity >= 0 and $humidity <= 100"
+                ids += " UNION select min(id) as id from TagSensorReading $sampled and not ($available) $bucket"
+            }
+            return "Select tr.* from ($ids) gr join TagSensorReading tr on gr.id = tr.id " +
+                "UNION ALL Select * from TagSensorReading where RuuviTagId = '$sensorId' and createdAt >= $highDensityTime order by createdAt asc"
+        }
+
         const val POINT_THRESHOLD = 1000
         const val HIGH_DENSITY_INTERVAL_MINUTES = 15
         const val BULK_INSERT_BATCH_SIZE = 100

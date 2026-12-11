@@ -59,10 +59,10 @@ settings synchronization. Older clients ignore unknown codes and may discard
 this selection if the display order is edited there. Widgets, exports, alerts
 and accumulated-growth modelling are intentionally not included.
 
-Strings are in `mould.xml` in the six existing language resource directories so
-the localization CI's regeneration of `strings.xml` preserves them. When these
-keys move into `station.localization`, remove the matching local resources in
-the same update to avoid duplicate names.
+Strings are in `strings.xml` in the six language resource directories. The
+localization CI regenerates `strings.xml` from `station.localization`, so every
+key, `index_accessibility` included, must be added there before the CI build,
+or the regenerated files drop them and the build fails.
 
 ## Verification
 
@@ -99,4 +99,4 @@ lint result.
 
 Authenticated cloud synchronization and spoken TalkBack navigation still need
 an account/device check. The localized text should receive the usual translation
-review when the keys are added to `station.localization`.
+review in `station.localization`.

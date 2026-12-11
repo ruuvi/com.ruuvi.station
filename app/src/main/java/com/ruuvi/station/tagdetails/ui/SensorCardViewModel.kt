@@ -114,7 +114,9 @@ class SensorCardViewModel(
 
     fun getChartData(sensorId: String, unitType: UnitType, hours: Int): Flow<ChartData> =
         flow<ChartData> {
-            val history = tagDetailsInteractor.getTagReadings(sensorId, hours)
+            val history = tagDetailsInteractor.getTagReadings(
+                sensorId, hours, keepMouldRiskBreaks = unitType == MouldRisk.Index
+            )
             if (unitType == MouldRisk.Index) {
                 emit(mouldRiskHistory(history))
                 return@flow
@@ -233,9 +235,10 @@ class SensorCardViewModel(
         flow<MutableList<ChartContainer>> {
             delay(200)
             while (true) {
-                val history = tagDetailsInteractor.getTagReadings(sensorId)
-
                 val ruuviTag = tagDetailsInteractor.getTagById(sensorId)
+                val history = tagDetailsInteractor.getTagReadings(
+                    sensorId, keepMouldRiskBreaks = ruuviTag?.displayOrder?.contains(MouldRisk.Index) == true
+                )
 
 
                 if (history.isEmpty() || ruuviTag == null) {

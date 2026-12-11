@@ -22,18 +22,32 @@ class TagDetailsInteractor(
     fun clearLastSync(sensorId: String) =
         sensorSettingsRepository.clearLastSync(sensorId)
 
-    fun getTagReadings(sensorId: String): List<TagSensorReading> {
+    fun getTagReadings(sensorId: String, keepMouldRiskBreaks: Boolean = false): List<TagSensorReading> {
         var viewPeriod = preferences.getGraphViewPeriodHours()
-        return getTagReadings(sensorId, viewPeriod)
+        return getTagReadings(sensorId, viewPeriod, keepMouldRiskBreaks)
     }
 
-    fun getTagReadings(sensorId: String, hours: Int): List<TagSensorReading> {
+    /**
+     * Calibrated readings of the period. With [keepMouldRiskBreaks], sampled history also keeps
+     * where the mould risk index is unavailable, so its graph is not drawn across that time.
+     */
+    fun getTagReadings(sensorId: String, hours: Int, keepMouldRiskBreaks: Boolean = false): List<TagSensorReading> {
         val sensorSettings = sensorSettingsRepository.getSensorSettings(sensorId)
         val viewPeriod = if (hours == 0) 24 * 10 else hours
         val history =  if (preferences.isShowAllGraphPoint()) {
             sensorHistoryRepository.getHistory(sensorId, viewPeriod)
         } else {
-            sensorHistoryRepository.getCompositeHistory(sensorId, viewPeriod, preferences.getGraphPointInterval())
+            val mouldRiskCalibration = if (keepMouldRiskBreaks) {
+                SensorHistoryRepository.MouldRiskCalibration(
+                    temperatureOffset = sensorSettings?.temperatureOffset ?: 0.0,
+                    humidityOffset = sensorSettings?.humidityOffset ?: 0.0,
+                )
+            } else {
+                null
+            }
+            sensorHistoryRepository.getCompositeHistory(
+                sensorId, viewPeriod, preferences.getGraphPointInterval(), mouldRiskCalibration
+            )
         }.map { it.copy(
             temperature = it.temperature?.let { temperature -> temperature + (sensorSettings?.temperatureOffset ?: 0.0) },
             humidity = it.humidity?.let { humidity -> humidity + (sensorSettings?.humidityOffset ?: 0.0)},

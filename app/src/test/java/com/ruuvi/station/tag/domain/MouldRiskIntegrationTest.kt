@@ -186,7 +186,8 @@ class MouldRiskIntegrationTest {
         whenever(preferences.getGraphPointInterval()).thenReturn(5)
         whenever(settings.getSensorSettings("sensor")).thenReturn(SensorSettings(temperatureOffset = 2.0, humidityOffset = 2.0))
         whenever(historyRepository.getHistory("sensor", 48)).thenReturn(readings)
-        whenever(historyRepository.getCompositeHistory("sensor", 48, 5)).thenReturn(readings)
+        // Both graph paths keep where the index is unavailable, with the sensor's calibration.
+        whenever(historyRepository.getCompositeHistory("sensor", 48, 5, SensorHistoryRepository.MouldRiskCalibration(temperatureOffset = 2.0, humidityOffset = 2.0))).thenReturn(readings)
         val entity = FavouriteSensorQuery(id = "sensor", latestId = "sensor", temperature = 8.0, humidity = 83.0,
             temperatureOffset = 2.0, humidityOffset = 2.0, defaultDisplayOrder = false, displayOrder = "[\"MOULD_INDEX\"]")
         val details = TagDetailsInteractor(tagRepository, historyRepository, settings, units, preferences)
@@ -212,7 +213,7 @@ class MouldRiskIntegrationTest {
             }
         }
         verify(historyRepository, atLeastOnce()).getHistory("sensor", 48)
-        verify(historyRepository, atLeastOnce()).getCompositeHistory("sensor", 48, 5)
+        verify(historyRepository, atLeastOnce()).getCompositeHistory("sensor", 48, 5, SensorHistoryRepository.MouldRiskCalibration(temperatureOffset = 2.0, humidityOffset = 2.0))
     }
 
     @Test fun `display order sync sends the mould code unchanged through the existing settings field`() {
@@ -238,7 +239,8 @@ class MouldRiskIntegrationTest {
             listOf(TagSensorReading(createdAt = Date(0), temperature = 20.0, humidity = 60.0), unavailable),
             listOf(unavailable)
         )) {
-            whenever(details.getTagReadings("sensor")).thenReturn(readings)
+            // The graph shows the index, so its sampled history keeps where it is unavailable.
+            whenever(details.getTagReadings("sensor", keepMouldRiskBreaks = true)).thenReturn(readings)
             val chart = withTimeout(5000) { model.historyUpdater("sensor").first() }.single()
             assertEquals(UnitType.MouldRisk.Index, chart.unitType)
             assertFalse(chart.latestValueAvailable)

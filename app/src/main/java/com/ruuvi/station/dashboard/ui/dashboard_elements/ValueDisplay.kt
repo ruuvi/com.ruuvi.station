@@ -2,7 +2,15 @@ package com.ruuvi.station.dashboard.ui.dashboard_elements
 
 import com.ruuvi.station.units.model.mouldRiskPresentationOrNull
 import com.ruuvi.station.app.ui.components.indexSemantics
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import com.ruuvi.station.units.model.IndexPresentation
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
@@ -54,7 +62,7 @@ fun ValueDisplayExtended(
     val textColor = if (alertTriggered) {
         RuuviStationTheme.colors.activeAlertThemed
     } else {
-        index?.color ?: RuuviStationTheme.colors.dashboardValue
+        RuuviStationTheme.colors.dashboardValue
     }
 
     Column {
@@ -78,6 +86,7 @@ fun ValueDisplayExtended(
                 fontSize = ruuviStationFontsSizes.petite.limitScaleTo(1.5f),
                 maxLines = 1
             )
+            IndexCategoryDot(index)
         }
         Text(
             modifier = Modifier,
@@ -100,7 +109,7 @@ fun ValueDisplaySimple(
     val textColor = if (alertTriggered) {
         RuuviStationTheme.colors.activeAlertThemed
     } else {
-        index?.color ?: RuuviStationTheme.colors.primary
+        RuuviStationTheme.colors.primary
     }
 
     Row(
@@ -125,6 +134,7 @@ fun ValueDisplaySimple(
                 maxLines = 1
             )
         }
+        IndexCategoryDot(index)
         Spacer(modifier = Modifier.width(width = 4.dp))
         Text(
             modifier = Modifier.alignByBaseline(),
@@ -135,6 +145,25 @@ fun ValueDisplaySimple(
             overflow = TextOverflow.Ellipsis
         )
     }
+}
+
+/**
+ * The index category's colour, beside the value rather than on it: the yellow of an elevated
+ * score is too light for text on the white cards of the light theme. The outline keeps a light
+ * dot visible there. The category name is read out through indexSemantics.
+ */
+@Composable
+private fun RowScope.IndexCategoryDot(index: IndexPresentation?) {
+    if (index == null) return
+    Spacer(modifier = Modifier.width(width = 6.dp))
+    Box(
+        modifier = Modifier
+            .align(Alignment.CenterVertically)
+            .size(10.dp)
+            .clip(CircleShape)
+            .background(index.color)
+            .border(1.dp, RuuviStationTheme.colors.dashboardValue.copy(alpha = 0.3f), CircleShape)
+    )
 }
 
 @Preview
