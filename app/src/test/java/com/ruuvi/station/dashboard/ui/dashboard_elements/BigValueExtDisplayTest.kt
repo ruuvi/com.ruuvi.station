@@ -113,9 +113,13 @@ class BigValueExtDisplayTest {
             }
         }
 
-        val score = bounds(expectedScore)
-        val unit = bounds("/100")
-        val title = bounds(RuntimeEnvironment.getApplication().getString(R.string.air_quality))
+        // The index is read out as one description, so its texts are only in the unmerged tree.
+        val score = bounds(expectedScore, useUnmergedTree = true)
+        val unit = bounds("/100", useUnmergedTree = true)
+        val title = bounds(
+            RuntimeEnvironment.getApplication().getString(R.string.air_quality),
+            useUnmergedTree = true,
+        )
         val display = compose.onNodeWithTag("aqi").fetchSemanticsNode().boundsInRoot
         val textBottom = maxOf(score.bottom, unit.bottom, title.bottom)
 
@@ -141,8 +145,8 @@ class BigValueExtDisplayTest {
         compose.waitForIdle()
     }
 
-    private fun bounds(text: String): Rect =
-        compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
+    private fun bounds(text: String, useUnmergedTree: Boolean = false): Rect =
+        compose.onNodeWithText(text, useUnmergedTree = useUnmergedTree).fetchSemanticsNode().boundsInRoot
 
     private fun baselineInRoot(text: String): Float {
         val node = compose.onNodeWithText(text)

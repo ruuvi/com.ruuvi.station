@@ -1,5 +1,6 @@
 package com.ruuvi.station.tagdetails.ui.popup
 
+import com.ruuvi.station.units.domain.score.QualityCalculator
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,9 +22,6 @@ import com.ruuvi.station.app.ui.components.scaleUpTo
 import com.ruuvi.station.app.ui.theme.RuuviStationTheme
 import com.ruuvi.station.app.ui.theme.RuuviTheme
 import com.ruuvi.station.app.ui.theme.ruuviStationFonts
-import com.ruuvi.station.units.domain.score.ScoreAqi
-import com.ruuvi.station.units.domain.score.ScoreCo2
-import com.ruuvi.station.units.domain.score.ScorePM
 import com.ruuvi.station.units.model.Accuracy
 import com.ruuvi.station.units.model.EnvironmentValue
 import com.ruuvi.station.units.model.UnitType
@@ -34,12 +32,7 @@ fun ValueSheetHeader(
     modifier: Modifier = Modifier,
     alertActive: Boolean = false,
 ) {
-    val score = when (sheetValue.unitType) {
-        is UnitType.AirQuality.AqiIndex -> ScoreAqi.score(sheetValue.value)
-        is UnitType.CO2.Ppm -> ScoreCo2.score(sheetValue.value)
-        is UnitType.PM.PM25 -> ScorePM.score(sheetValue.value)
-        else -> null
-    }
+    val score = QualityCalculator.calc(sheetValue)
 
     Column (
         verticalArrangement = Arrangement.Top
@@ -73,10 +66,10 @@ fun ValueSheetHeader(
                     modifier = Modifier
                         .alignByBaseline(),
                     text = sheetValue.valueWithoutUnit,
-                    color = if (alertActive) {
-                        RuuviStationTheme.colors.activeAlertThemed
-                    } else {
-                        RuuviStationTheme.colors.popupHeaderText
+                    color = when {
+                        !sheetValue.isAvailable -> Color.Gray
+                        alertActive -> RuuviStationTheme.colors.activeAlertThemed
+                        else -> RuuviStationTheme.colors.popupHeaderText
                     },
                 )
 

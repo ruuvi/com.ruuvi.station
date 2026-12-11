@@ -214,7 +214,7 @@ fun VerticalChartsPrototype(
     sharedX: MutableState<Float?>,
     needsScroll: Boolean
 ) {
-    if (chartContainers.firstOrNull()?.data.isNullOrEmpty()) {
+    if (!hasChartsToShow(chartContainers)) {
         EmptyCharts(modifier)
     } else {
         Timber.d("chart height $height $needsScroll")
@@ -260,6 +260,7 @@ fun VerticalChartsPrototype(
                                 from = from,
                                 to = to,
                                 sharedX = sharedX,
+                                latestValueAvailable = chartContainer.latestValueAvailable,
                             )
                         }
                     }
@@ -290,6 +291,7 @@ fun VerticalChartsPrototype(
                             from = from,
                             to = to,
                             sharedX = sharedX,
+                            latestValueAvailable = chartContainer.latestValueAvailable,
                         )
                     }
                 }
@@ -345,10 +347,22 @@ fun LandscapeChartsPrototype(
                 from = from,
                 to = to,
                 sharedX = sharedX,
+                latestValueAvailable = chartContainer.latestValueAvailable,
             )
         }
     }
 }
+
+/**
+ * Whether any graph has something to draw. Graphs without points are drawn individually: a
+ * mould risk graph is kept without points when the index is unavailable over the whole period,
+ * and it shows its empty plot and "—" there. The empty state is for when no graph is left.
+ */
+internal fun hasChartsToShow(chartContainers: List<ChartContainer>): Boolean =
+    chartContainers.any { container ->
+        val data = container.data
+        data != null && (data.isNotEmpty() || container.unitType is UnitType.MouldRisk)
+    }
 
 @Composable
 fun EmptyCharts(modifier: Modifier) {

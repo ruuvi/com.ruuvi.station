@@ -120,7 +120,17 @@ fun ValueBottomSheet(
             }
         }
 
-        if (sheetValue.unitType == UnitType.AirQuality.AqiIndex) {
+        if (sheetValue.unitType == UnitType.MouldRisk.Index) {
+            MouldValueSheetContent(
+                value = sheetValue,
+                inputs = extraValues,
+                maxHeight = maxHeight,
+                chartHistory = chartHistory,
+                scrollToChart = scrollToChart,
+                onChangeValue = onChangeValue,
+                scrollState = scrollState,
+            )
+        } else if (sheetValue.unitType == UnitType.AirQuality.AqiIndex) {
             AirValueSheetContent(
                 sheetValue = sheetValue,
                 extraValues = extraValues,
