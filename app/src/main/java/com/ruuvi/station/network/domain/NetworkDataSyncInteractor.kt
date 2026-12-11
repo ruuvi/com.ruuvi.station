@@ -70,6 +70,9 @@ class NetworkDataSyncInteractor (
     @Volatile
     private var cloudHistorySensorIds: Set<String>? = null
     private val historySyncJobs = ConcurrentHashMap<String, Job>()
+    // How many syncSensorHistory calls have not returned, by sensor: one that waits for the first
+    // sync has no job yet, but its download may still follow.
+    private val historySyncRequests = ConcurrentHashMap<String, Int>()
     private val _historySyncSensorIds = MutableStateFlow<Set<String>>(emptySet())
 
     /** Sensors whose cloud history is downloading: an open graph shows the header spinner for it. */
@@ -235,6 +238,15 @@ class NetworkDataSyncInteractor (
      * @return true if the sensor has cloud history, so the caller should read local history again.
      */
     suspend fun syncSensorHistory(sensorId: String): Boolean {
+        historySyncRequests.merge(sensorId, 1, Int::plus)
+        try {
+            return downloadSensorHistory(sensorId)
+        } finally {
+            historySyncRequests.computeIfPresent(sensorId) { _, count -> (count - 1).takeIf { it > 0 } }
+        }
+    }
+
+    private suspend fun downloadSensorHistory(sensorId: String): Boolean {
         if (!networkInteractor.signedIn) {
             failedHistorySyncs.remove(sensorId)
             return false
@@ -282,17 +294,23 @@ class NetworkDataSyncInteractor (
         return true
     }
 
-    /**
-     * Deletes a sensor the cloud no longer lists. Its history download is stopped first, and
-     * waited for: a page arriving after the delete would otherwise add its readings back, and
-     * create the sensor's settings again through updateNetworkHistoryLastSync.
-     */
+    /** Deletes a sensor the cloud no longer lists, after [stopHistorySync]. */
     private suspend fun removeSensor(sensorId: String) {
+        stopHistorySync(sensorId)
+        tagRepository.deleteSensorAndRelatives(sensorId)
+    }
+
+    /**
+     * Stops the sensor's history download, and waits for it, before the sensor is deleted: a page
+     * arriving after the delete would otherwise add its readings back, and create the sensor's
+     * settings again through updateNetworkHistoryLastSync. No download starts for the sensor
+     * afterwards, until a sync lists it as a cloud history sensor again.
+     */
+    suspend fun stopHistorySync(sensorId: String) {
         cloudHistorySensorIds = cloudHistorySensorIds?.minus(sensorId)
         historySyncJobs.remove(sensorId)?.cancelAndJoin()
         publishHistorySyncs()
         failedHistorySyncs.remove(sensorId)
-        tagRepository.deleteSensorAndRelatives(sensorId)
     }
 
     /**
@@ -306,8 +324,12 @@ class NetworkDataSyncInteractor (
         }
     }
 
+    /**
+     * True while a [syncSensorHistory] call for the sensor has not returned, the wait for the first
+     * sync included, or its download runs: until then the graph cannot tell whether history comes.
+     */
     fun isHistorySyncInProgress(sensorId: String): Boolean =
-        historySyncJobs[sensorId]?.isActive == true
+        historySyncRequests.containsKey(sensorId) || historySyncJobs[sensorId]?.isActive == true
 
     /** True if the sensor's latest history download failed before it reached the newest point. */
     fun isHistorySyncFailed(sensorId: String): Boolean = sensorId in failedHistorySyncs

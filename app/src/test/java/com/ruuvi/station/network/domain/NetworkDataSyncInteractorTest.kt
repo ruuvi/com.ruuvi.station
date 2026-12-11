@@ -592,6 +592,36 @@ class NetworkDataSyncInteractorTest {
     }
 
     @Test
+    fun `history download counts as in progress while it waits for the first sync`() = runBlocking<Unit> {
+        val sensor = subscribedSensor()
+        stubSensor(sensor)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        whenever { networkInteractor.getSensorDenseLastData(any()) } doSuspendableAnswer {
+            started.complete(Unit)
+            release.await()
+            denseResponse(sensor)
+        }
+
+        val download = async(Dispatchers.IO) { syncHistory() }
+        withTimeout(TIMEOUT.milliseconds) { started.await() }
+        // No download job exists yet, but the graph must keep its loading animation.
+        assertTrue(interactor.isHistorySyncInProgress(SYNC_SENSOR_ID))
+
+        release.complete(Unit)
+        assertTrue(withTimeout(TIMEOUT.milliseconds) { download.await() })
+        assertFalse(interactor.isHistorySyncInProgress(SYNC_SENSOR_ID))
+    }
+
+    @Test
+    fun `history request of a sensor without cloud history is no longer in progress once it returns`() =
+        runBlocking<Unit> {
+            assertFalse(syncHistory())
+
+            assertFalse(interactor.isHistorySyncInProgress(SYNC_SENSOR_ID))
+        }
+
+    @Test
     fun `repeated graph requests share one running download`() = runBlocking<Unit> {
         stubSensor(subscribedSensor())
         syncAndJoin()

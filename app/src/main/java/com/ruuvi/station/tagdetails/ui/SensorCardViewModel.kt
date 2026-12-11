@@ -626,7 +626,8 @@ class SensorCardViewModel(
     }
 
     companion object {
-        private const val AUTO_SYNC_COOLDOWN_MS = 5 * 60 * 1000L    }
+        private const val AUTO_SYNC_COOLDOWN_MS = 5 * 60 * 1000L
+    }
 
 }
 
