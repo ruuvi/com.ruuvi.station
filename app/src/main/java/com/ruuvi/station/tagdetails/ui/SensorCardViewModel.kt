@@ -27,6 +27,7 @@ import com.ruuvi.station.tag.domain.RuuviTag
 import com.ruuvi.station.tag.domain.TagInteractor
 import com.ruuvi.station.tag.domain.isAir
 import com.ruuvi.station.tagdetails.domain.TagDetailsInteractor
+import com.ruuvi.station.tagdetails.ui.popup.showsSheetGraph
 import com.ruuvi.station.units.domain.UnitsConverter
 import com.ruuvi.station.units.domain.aqi.AQI
 import com.ruuvi.station.units.model.UnitType
@@ -91,6 +92,9 @@ class SensorCardViewModel(
 
     val syncInProgress = networkDataSyncInteractor.syncInProgressFlow
 
+    /** Sensors whose graph is downloading cloud history, shown with the same header spinner. */
+    val historySyncSensorIds = networkDataSyncInteractor.historySyncSensorIds
+
     val graphDrawDots = preferencesRepository.graphDrawDots()
 
     val sensorDataTimeoutSeconds: Long
@@ -109,83 +113,86 @@ class SensorCardViewModel(
     val scrollToChartEvent = _scrollToChartEvent.receiveAsFlow()
 
 
+    /**
+     * Emits the local history at once, then again after cloud history is downloaded for it. Units
+     * whose value sheet shows no graph download nothing: history is fetched only for a graph.
+     */
     fun getChartData(sensorId: String, unitType: UnitType, hours: Int): Flow<ChartData> =
         flow<ChartData> {
-            val history = tagDetailsInteractor.getTagReadings(sensorId, hours)
-            val segments = mutableListOf<Segment>()
-            var solidValues = mutableListOf<Double>()
-            var solidTimestamps = mutableListOf<Long>()
-
-            var firstPoint = true
-            var previousTimestamp: Long? = null
-            var previousValue: Double? = null
-
-            var minValue = Double.MAX_VALUE
-            var maxValue = Double.MIN_VALUE
-
-            for (item in history) {
-                val entryValue = getUnitValue(item, unitType)
-
-                if (entryValue == null) {
-                    continue
-                }
-
-                minValue = minValue.fastCoerceAtMost(entryValue)
-                maxValue = maxValue.fastCoerceAtLeast(entryValue)
-
-                val timestamp = item.createdAt.time
-
-                if (firstPoint) {
-                    solidValues += entryValue
-                    solidTimestamps += timestamp
-                    firstPoint = false
-                } else {
-
-                    if (timestamp - (previousTimestamp ?: timestamp) > 60 * 60 * 1000) {
-                        if (solidValues.size > 0) {
-                            val segmentType = if (solidValues.size == 1) SegmentType.Single else SegmentType.Solid
-                            segments.add(
-                                Segment(
-                                    timestamps = solidTimestamps.toList(),
-                                    values = solidValues.toList(),
-                                    segmentType = segmentType
-                                )
-                            )
-                        }
-                        solidTimestamps = mutableListOf()
-                        solidValues = mutableListOf()
-
-                        segments.add(
-                            Segment(
-                                timestamps = listOf(previousTimestamp ?: timestamp, timestamp),
-                                values = listOf(previousValue ?: entryValue, entryValue),
-                                segmentType = SegmentType.Dotted
-                            )
-                        )
-                    }
-                    solidValues += entryValue
-                    solidTimestamps += timestamp
-
-                }
-
-                previousTimestamp = timestamp
-                previousValue = entryValue
+            emit(buildChartData(sensorId, unitType, hours))
+            if (unitType.showsSheetGraph() && networkDataSyncInteractor.syncSensorHistory(sensorId)) {
+                emit(buildChartData(sensorId, unitType, hours))
             }
-            if (solidValues.size > 0) {
-                val segmentType = if (solidValues.size == 1) SegmentType.Single else SegmentType.Solid
-                segments.add(Segment (
-                    timestamps = solidTimestamps.toList(),
-                    values = solidValues.toList(),
-                    segmentType = segmentType
-                ))
-            }
-
-            emit(ChartData(
-                segments = segments,
-                minValue = minValue,
-                maxValue = maxValue
-            ))
         }.flowOn(Dispatchers.IO)
+
+    /**
+     * Downloads the cloud history of a graph being opened. Between downloads the background sync
+     * adds each latest measurement to history, which keeps an open graph current.
+     *
+     * A download that fails, offline for example, is tried again after the next sync that
+     * succeeds, once per sync, while the graph collects this flow. Each attempt emits whether the
+     * sensor has cloud history. The graph stops collecting when it closes or goes to the background.
+     * The open graph re-reads history every second to show newly downloaded points.
+     */
+    fun syncCloudHistory(sensorId: String): Flow<Boolean> = flow {
+        while (true) {
+            // Read before the download: a sync that succeeds while it fails counts as a retry.
+            val syncsBefore = networkDataSyncInteractor.successfulSyncCount.value
+            emit(networkDataSyncInteractor.syncSensorHistory(sensorId))
+            if (!networkDataSyncInteractor.isHistorySyncFailed(sensorId)) return@flow
+            Timber.d("Cloud history of $sensorId failed, retrying after the next successful sync")
+            networkDataSyncInteractor.successfulSyncCount.first { it > syncsBefore }
+        }
+    }
+
+    private fun buildChartData(sensorId: String, unitType: UnitType, hours: Int): ChartData {
+        val history = tagDetailsInteractor.getTagReadings(sensorId, hours)
+        val segments = mutableListOf<Segment>()
+        val solidValues = mutableListOf<Double>()
+        val solidTimestamps = mutableListOf<Long>()
+
+        var minValue = Double.MAX_VALUE
+        var maxValue = Double.MIN_VALUE
+
+        for (item in history) {
+            val entryValue = getUnitValue(item, unitType) ?: continue
+            minValue = minValue.fastCoerceAtMost(entryValue)
+            maxValue = maxValue.fastCoerceAtLeast(entryValue)
+
+            val timestamp = item.createdAt.time
+            val previousTimestamp = solidTimestamps.lastOrNull()
+            if (previousTimestamp != null && timestamp - previousTimestamp > 60 * 60 * 1000L) {
+                segments += solidChartSegment(solidTimestamps, solidValues)
+                segments += Segment(
+                    timestamps = listOf(previousTimestamp, timestamp),
+                    values = listOf(solidValues.last(), entryValue),
+                    segmentType = SegmentType.Dotted,
+                )
+                solidTimestamps.clear()
+                solidValues.clear()
+            }
+
+            solidTimestamps += timestamp
+            solidValues += entryValue
+        }
+
+        if (solidValues.isNotEmpty()) {
+            segments += solidChartSegment(solidTimestamps, solidValues)
+        }
+
+        return ChartData(
+            segments = segments,
+            minValue = minValue,
+            maxValue = maxValue,
+        )
+    }
+
+    private fun solidChartSegment(timestamps: List<Long>, values: List<Double>): Segment =
+        Segment(
+            timestamps = timestamps.toList(),
+            values = values.toList(),
+            segmentType = if (values.size == 1) SegmentType.Single else SegmentType.Solid,
+        )
 
 
     fun getUnitValue(item: TagSensorReading, unitType: UnitType): Double? {
@@ -231,7 +238,10 @@ class SensorCardViewModel(
 
 
                 if (history.isEmpty() || ruuviTag == null) {
-                    emit(mutableListOf<ChartContainer>())
+                    // Keeps the loading animation up while the first cloud download runs.
+                    if (!networkDataSyncInteractor.isHistorySyncInProgress(sensorId)) {
+                        emit(mutableListOf<ChartContainer>())
+                    }
                     delay(1000)
                     continue
                 }
