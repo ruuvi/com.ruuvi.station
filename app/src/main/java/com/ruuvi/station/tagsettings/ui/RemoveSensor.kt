@@ -95,8 +95,8 @@ fun RemoveSensor(
             title = stringResource(id = R.string.dialog_are_you_sure),
             onDismissRequest = { removeDialog = false },
             onOkClickAction = {
-                viewModel.removeSensor()
-                onRemoved()
+                removeDialog = false
+                viewModel.removeSensor(onRemoved)
             },
             positiveButtonText = stringResource(id = R.string.confirm)
         ) {

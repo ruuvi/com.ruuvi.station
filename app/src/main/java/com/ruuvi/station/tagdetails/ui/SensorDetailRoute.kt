@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.imageLoader
@@ -113,6 +114,7 @@ import com.ruuvi.station.units.domain.UnitsConverter
 import com.ruuvi.station.util.Period
 import com.ruuvi.station.util.ui.RuuviToast
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -146,6 +148,7 @@ internal fun SensorDetailRoute(
     val selectedSensorId by viewModel.selectedSensor.collectAsStateWithLifecycle()
     val viewPeriod by viewModel.chartViewPeriod.collectAsStateWithLifecycle()
     val syncInProgress by viewModel.syncInProgress.collectAsStateWithLifecycle()
+    val historySyncSensorIds by viewModel.historySyncSensorIds.collectAsStateWithLifecycle()
     val showChartStats by viewModel.showChartStats.collectAsStateWithLifecycle()
     val chartSizeLevel by viewModel.chartSizeLevel.collectAsStateWithLifecycle()
 
@@ -181,7 +184,9 @@ internal fun SensorDetailRoute(
                 destination = destination,
                 settingsRoute = settingsRoute,
                 scaffoldState = scaffoldState,
-                syncInProgress = syncInProgress,
+                // As on iOS, the spinner stays while the shown sensor's history downloads, also
+                // when cached readings already fill its graph.
+                syncInProgress = syncInProgress || effectiveSelectedSensorId in historySyncSensorIds,
                 showChartStats = showChartStats,
                 chartSizeLevel = chartSizeLevel,
                 staleTimeoutSeconds = viewModel.sensorDataTimeoutSeconds,
@@ -734,6 +739,16 @@ private fun ColumnScope.SensorHistoryContent(
             delay(250)
             if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 viewModel.autoSyncGattHistory(sensor, selected)
+            }
+        }
+    }
+
+    // As on iOS: cloud history is downloaded when the graph opens, when another sensor's graph is
+    // swiped to, and when the app comes back to the foreground with the graph open.
+    LaunchedEffect(sensor.id, selected) {
+        if (selected) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.syncCloudHistory(sensor.id).collect()
             }
         }
     }

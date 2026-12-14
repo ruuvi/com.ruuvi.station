@@ -21,8 +21,9 @@ import androidx.compose.material.Text
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
@@ -69,7 +70,10 @@ fun ValueBottomSheet(
     chartHistory: ChartData?,
     maxHeight: Int,
     lastUpdate: Date?,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    sheetState: SheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    ),
     scrollToChart: (UnitType) -> Unit,
     onChangeValue: (EnvironmentValue) -> Unit,
     onDismiss: () -> Unit
@@ -167,7 +171,7 @@ fun ValueSheetContent(
             alertActive = alertActive,
         )
         Spacer(modifier = Modifier.height(RuuviStationTheme.dimensions.extended))
-        if (sheetValue.unitType != UnitType.MovementUnit.MovementsCount && sheetValue.unitType != UnitType.MsnUnit.MsnCount) {
+        if (sheetValue.unitType.showsSheetGraph()) {
             if (chartHistory != null && chartHistory.segments.isNotEmpty()) {
                 VicoChartNoInteraction(
                     chartHistory = chartHistory,
@@ -197,6 +201,10 @@ fun ValueSheetContent(
         Spacer(modifier = Modifier.height(RuuviStationTheme.dimensions.extraBig))
     }
 }
+
+/** Movement counts and measurement sequence numbers have no graph in the value sheet. */
+fun UnitType.showsSheetGraph(): Boolean =
+    this != UnitType.MovementUnit.MovementsCount && this != UnitType.MsnUnit.MsnCount
 
 fun got2DaysOfHistory(chartHistory: ChartData?): Boolean {
     val firstTimestamp = chartHistory?.segments?.firstOrNull()?.timestamps?.firstOrNull()
