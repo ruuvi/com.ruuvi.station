@@ -100,6 +100,7 @@ android {
         minSdkVersion 24
         targetSdkVersion 37
         compileSdk 37
+        compileSdkMinor 1
         versionCode = (releaseEnv("ANDROID_VERSION_CODE") ?: "1").toInteger()
         versionName "3.11.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -194,9 +195,7 @@ dependencies {
     implementation project(":MPChartLib")
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation files('../Xlsx/xlsx-writer.jar')
-    androidTestImplementation('androidx.test.espresso:espresso-core:3.1.0', {
-        exclude group: 'com.android.support', module: 'support-annotations'
-    })
+    androidTestImplementation libs.espresso.core
     // https://mvnrepository.com/artifact/com.opencsv/opencsv
     implementation libs.opencsv
 
@@ -224,7 +223,7 @@ dependencies {
     implementation libs.accompanist.pager
     implementation libs.accompanist.pager.indicators
     implementation(libs.material3)
-    implementation "androidx.glance:glance-appwidget:1.2.0-rc01"
+    implementation libs.glance.appwidget
     debugImplementation libs.ui.tooling
 
     // https://mvnrepository.com/artifact/com.google.code.gson/gson
