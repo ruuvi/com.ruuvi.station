@@ -114,6 +114,7 @@ import com.ruuvi.station.units.domain.UnitsConverter
 import com.ruuvi.station.util.Period
 import com.ruuvi.station.util.ui.RuuviToast
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -747,7 +748,7 @@ private fun ColumnScope.SensorHistoryContent(
     LaunchedEffect(sensor.id, selected) {
         if (selected) {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                viewModel.syncCloudHistory(sensor.id)
+                viewModel.syncCloudHistory(sensor.id).collect()
             }
         }
     }

@@ -159,12 +159,7 @@ class NetworkDataSyncInteractor (
                 Timber.d("executeScheduledRequests")
                 networkRequestExecutor.executeScheduledRequests()
 
-                subscriptionInfoSyncInteractor.syncSubscriptionInfo()
-
-                if (!networkRequestExecutor.anySettingsRequests()) {
-                    Timber.d("updateSettingsFromNetwork")
-                    networkApplicationSettings.updateSettingsFromNetwork()
-                }
+                syncCloudSettings()
 
                 Timber.d("get getSensorDenseLastData")
                 val sensorsRequest = SensorDenseRequest(
@@ -224,6 +219,15 @@ class NetworkDataSyncInteractor (
             }
         }
         return syncJob
+    }
+
+    private suspend fun syncCloudSettings() {
+        subscriptionInfoSyncInteractor.syncSubscriptionInfo()
+
+        if (!networkRequestExecutor.anySettingsRequests()) {
+            Timber.d("updateSettingsFromNetwork")
+            networkApplicationSettings.updateSettingsFromNetwork()
+        }
     }
 
     /**
@@ -378,8 +382,8 @@ class NetworkDataSyncInteractor (
                     if (result == null || result.isError()) {
                         throw HistoryDownloadException("History page failed for $sensorId: ${result?.error}")
                     }
-                    if ((result?.data?.total ?: 0) <= 0) break
-                    val data = result?.data?.measurements
+                    if ((result.data?.total ?: 0) <= 0) break
+                    val data = result.data?.measurements
                     if (data.isNullOrEmpty()) break
 
                     val maxTimestamp = data.maxOf { it.timestamp } + 1
@@ -489,13 +493,17 @@ class NetworkDataSyncInteractor (
             }
         }
 
+        removeMissingCloudSensors(userInfoData.sensors)
+        return sensorsResult
+    }
+
+    private suspend fun removeMissingCloudSensors(cloudSensors: List<SensorsDenseInfo>) {
         val sensors = sensorSettingsRepository.getSensorSettings()
         for (sensor in sensors) {
-            if (sensor.networkSensor && userInfoData.sensors.none { it.sensor == sensor.id }) {
+            if (sensor.networkSensor && cloudSensors.none { it.sensor == sensor.id }) {
                 removeSensor(sensor.id)
             }
         }
-        return sensorsResult
     }
 
     private fun syncOwnershipFromNetwork(

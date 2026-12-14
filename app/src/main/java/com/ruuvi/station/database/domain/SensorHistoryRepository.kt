@@ -123,9 +123,8 @@ class SensorHistoryRepository {
         //todo rewrite to automatically list all fields
         val insertQuery = "insert into TagSensorReading (`ruuviTagId`, `createdAt`, `temperature`, `humidity`, `pressure`, `rssi`, `accelX`, `accelY`, `accelZ`, `voltage`, `dataFormat`, `txPower`, `movementCounter`, `measurementSequenceNumber`, `humidityOffset`, 'temperatureOffset', 'pressureOffset', 'pm1', 'pm25', 'pm4', 'pm10', 'co2', 'voc', 'nox', 'luminosity', 'dBaAvg', 'dBaPeak') values "
         val database = FlowManager.getWritableDatabase(LocalDatabase.NAME)
-        var inserted = 0
         database.beginTransaction()
-        try {
+        val inserted = try {
             val existing = getHistoryTimestamps(database, sensorId, from, to)
             val queries = readings
                 .filterNot { isNearAny(existing, it.createdAt.time) }
@@ -138,7 +137,7 @@ class SensorHistoryRepository {
                 database.execSQL(batch.joinToString(separator = ",", prefix = insertQuery, postfix = ";"))
             }
             database.setTransactionSuccessful()
-            inserted = queries.size
+            queries.size
         } finally {
             database.endTransaction()
         }

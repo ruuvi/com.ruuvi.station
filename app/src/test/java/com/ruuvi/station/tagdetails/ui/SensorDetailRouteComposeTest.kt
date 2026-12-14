@@ -38,6 +38,8 @@ import com.ruuvi.station.util.ui.latestToastText
 import com.ruuvi.station.util.ui.toastShownCount
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,10 +51,8 @@ import org.mockito.kotlin.atLeast
 import org.mockito.kotlin.atLeastOnce
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
-import org.mockito.kotlin.never
-import org.mockito.kotlin.times
-import org.mockito.kotlin.verifyBlocking
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
@@ -82,6 +82,7 @@ class SensorDetailRouteComposeTest {
         on { getChartCleared(org.mockito.kotlin.any()) } doReturn MutableSharedFlow()
         on { getChartData(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.any()) } doReturn flowOf(com.ruuvi.station.vico.model.ChartData(emptyList(), 0.0, 0.0))
         on { scrollToChartEvent } doReturn MutableSharedFlow()
+        on { syncCloudHistory(org.mockito.kotlin.any()) } doReturn emptyFlow()
     }
 
     @Test
@@ -348,6 +349,13 @@ class SensorDetailRouteComposeTest {
     fun `history sync follows the selected sensor and refreshes on resume`() {
         val firstSensor = sensor("one", "Sensor One")
         val secondSensor = sensor("two", "Sensor Two")
+        val collectedSensorIds = mutableListOf<String>()
+        for (sensor in listOf(firstSensor, secondSensor)) {
+            whenever(viewModel.syncCloudHistory(sensor.id)).thenReturn(flow {
+                collectedSensorIds.add(sensor.id)
+                emit(true)
+            })
+        }
         sensors.value = listOf(firstSensor, secondSensor)
         selectedSensorFlow.value = firstSensor.id
 
@@ -363,19 +371,19 @@ class SensorDetailRouteComposeTest {
         }
 
         settleAnimations()
-        verifyBlocking(viewModel, times(1)) { syncCloudHistory(firstSensor.id) }
-        verifyBlocking(viewModel, never()) { syncCloudHistory(secondSensor.id) }
+        compose.runOnIdle { assertEquals(listOf(firstSensor.id), collectedSensorIds) }
 
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.next_sensor)).performClick()
         settleAnimations()
-        verifyBlocking(viewModel, times(1)) { syncCloudHistory(secondSensor.id) }
+        compose.runOnIdle { assertEquals(listOf(firstSensor.id, secondSensor.id), collectedSensorIds) }
 
         compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         settleAnimations()
 
-        verifyBlocking(viewModel, times(1)) { syncCloudHistory(firstSensor.id) }
-        verifyBlocking(viewModel, times(2)) { syncCloudHistory(secondSensor.id) }
+        compose.runOnIdle {
+            assertEquals(listOf(firstSensor.id, secondSensor.id, secondSensor.id), collectedSensorIds)
+        }
     }
 
     @Test
