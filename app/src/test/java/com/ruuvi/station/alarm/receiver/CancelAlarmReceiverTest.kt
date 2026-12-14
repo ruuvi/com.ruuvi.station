@@ -70,15 +70,36 @@ class CancelAlarmReceiverTest {
     }
 
     @Test
-    fun `notification is removed without waiting for the cloud`() {
+    fun `notification is removed before the cloud request completes`() {
+        val request = Job()
         whenever(app.networkInteractor.signedIn).thenReturn(true)
-        whenever(app.networkInteractor.setAlert(app.alarm)).thenReturn(Job())
+        whenever(app.networkInteractor.setAlert(app.alarm)).thenReturn(request)
+
+        val result = receive(cloudWaitMillis = 60_000)
+        val finished = shadowOf(result).future
+
+        try {
+            verify(app.networkInteractor, timeout(5_000)).setAlert(app.alarm)
+            verify(app.alarmCheckInteractor).removeNotificationById(CancelAlarmTestApplication.ALARM_ID)
+            assertFalse(finished.isDone)
+        } finally {
+            request.complete()
+        }
+
+        finished.get(5, TimeUnit.SECONDS)
+    }
+
+    @Test
+    fun `broadcast finishes when no cloud request is needed`() {
+        whenever(app.networkInteractor.signedIn).thenReturn(true)
+        whenever(app.networkInteractor.setAlert(app.alarm)).thenReturn(null)
 
         val result = receive(cloudWaitMillis = 60_000)
 
-        verify(app.networkInteractor, timeout(5_000)).setAlert(app.alarm)
+        shadowOf(result).future.get(5, TimeUnit.SECONDS)
+        verify(app.networkInteractor).setAlert(app.alarm)
+        verify(app.alarmRepository).disableAlarm(app.alarm)
         verify(app.alarmCheckInteractor).removeNotificationById(CancelAlarmTestApplication.ALARM_ID)
-        assertFalse(shadowOf(result).future.isDone)
     }
 
     @Test
