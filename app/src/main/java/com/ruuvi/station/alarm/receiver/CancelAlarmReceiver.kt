@@ -39,8 +39,9 @@ class CancelAlarmReceiver : BroadcastReceiver(), DIAware {
                         alarmRepository.disableAlarm(alarm)
                         alarmCheckInteractor.removeNotificationById(notificationId)
                         if (networkInteractor.signedIn) {
-                            // Only the wait is limited: the request keeps running, and if the
-                            // process is killed first, the next sync sends the newer local alert.
+                            // Only the wait is limited: the request keeps running. It is saved
+                            // before it is sent, so if the process is killed first, the next
+                            // sync retries it.
                             withTimeoutOrNull(cloudWaitMillis) {
                                 networkInteractor.setAlert(alarm)?.join()
                             }
@@ -58,8 +59,9 @@ class CancelAlarmReceiver : BroadcastReceiver(), DIAware {
     companion object {
         private const val DEFAULT_ID = -1
 
-        // Android reports an ANR if a notification action's broadcast is not finished within 10 s.
-        // A request on a slow connection can take longer than that.
+        // Android reports an ANR if the broadcast isn't finished in time: 10 s for foreground
+        // broadcasts, which is how notification actions arrived in our tests, and longer for
+        // background ones. A request on a slow connection can take longer than 10 s.
         internal const val CLOUD_WAIT_MILLIS = 5_000L
 
         fun createPendingIntent(context: Context, alarmId: Int): PendingIntent? {
