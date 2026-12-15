@@ -86,6 +86,39 @@ class SensorInfoTest {
     }
 
     @Test
+    fun `legacy Ruuvi Air advertisement forwards only its available measurements`() {
+        val json = SensorInfo(
+            RuuviTagEntity(
+                id = SENSOR_ID,
+                dataFormat = 0x06,
+                temperature = 21.5,
+                humidity = 50.0,
+                pressure = 101_325.0,
+                pm25 = 2.5,
+                co2 = 690,
+                voc = 59,
+                nox = 2,
+                luminosity = 120.25,
+            ),
+            settings,
+        ).toJson()
+
+        assertEquals(0x06, json["dataFormat"].asInt)
+        assertEquals(22.5, json["temperature"].asDouble, 0.0)
+        assertEquals(50.0, json["humidity"].asDouble, 0.0)
+        assertEquals(101_325.0, json["pressure"].asDouble, 0.0)
+        assertEquals(2.5, json["pm25"].asDouble, 0.0)
+        assertEquals(690, json["co2"].asInt)
+        assertEquals(59, json["voc"].asInt)
+        assertEquals(2, json["nox"].asInt)
+        assertEquals(120.25, json["luminosity"].asDouble, 0.0)
+        assertEquals(
+            setOf("pm25", "co2", "voc", "nox", "luminosity"),
+            json.keySet().intersect(AIR_FIELDS),
+        )
+    }
+
+    @Test
     fun `RuuviTag requests have no air quality fields`() {
         val advertisement = SensorInfo(
             RuuviTagEntity(id = SENSOR_ID, temperature = 21.5, dataFormat = 5),

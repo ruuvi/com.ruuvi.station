@@ -1,5 +1,6 @@
 package com.ruuvi.station.bluetooth
 
+import android.content.Context
 import com.ruuvi.station.alarm.domain.AlarmCheckInteractor
 import com.ruuvi.station.app.preferences.GlobalSettings
 import com.ruuvi.station.app.preferences.PreferencesRepository
@@ -16,7 +17,6 @@ import com.ruuvi.station.database.tables.isAir
 import com.ruuvi.station.dataforwarding.domain.DataForwardingSender
 import com.ruuvi.station.util.extensions.logData
 import com.ruuvi.station.widgets.update.WidgetRefreshScheduler
-import android.content.Context
 import kotlinx.coroutines.*
 import timber.log.Timber
 import java.util.Date
@@ -68,8 +68,8 @@ class DefaultOnTagFoundListener(
                     try {
                         if (!shouldSkipForCloudMode(sensorSettings)) {
                             repository.updateTag(ruuviTag)
-                            if (sensorSettings != null && ruuviTag.dataFormat !in legacyAirDataformats) {
-                                saveFavoriteReading(ruuviTag, sensorSettings)
+                            if (sensorSettings != null) {
+                                processFavoriteReading(sensorId, ruuviTag, sensorSettings)
                             }
                             sensorSettings?.let {
                                 alarmCheckInteractor.checkAlarmsForSensor(ruuviTag, sensorSettings)
@@ -93,17 +93,22 @@ class DefaultOnTagFoundListener(
         }
     }
 
-    private fun saveFavoriteReading(ruuviTag: RuuviTagEntity, sensorSettings: SensorSettings) {
-        ruuviTag.id?.let { sensorId ->
-            if (shouldSaveReading(sensorId)) {
-                Timber.d("saveFavoriteReading actual SAVING for ${ruuviTag.id}")
-                val reading = TagSensorReading(ruuviTag)
-                persistReading(reading)
-                dataForwardingSender.sendData(ruuviTag, sensorSettings)
-                refreshWidgets(context, sensorId)
-            } else {
-                Timber.d("saveFavoriteReading SKIPPED ${ruuviTag.id}")
-            }
+    private fun processFavoriteReading(
+        sensorId: String,
+        ruuviTag: RuuviTagEntity,
+        sensorSettings: SensorSettings,
+    ) {
+        // The Bluetooth library only passes on legacy Air packets while it hears no extended
+        // ones from that sensor, so any legacy reading that arrives here is the best data we get.
+        val legacyAirReading = ruuviTag.dataFormat in legacyAirDataformats
+        if (!shouldSaveReading(sensorId)) return
+
+        if (!legacyAirReading) {
+            persistReading(TagSensorReading(ruuviTag))
+        }
+        dataForwardingSender.sendData(ruuviTag, sensorSettings)
+        if (!legacyAirReading) {
+            refreshWidgets(context, sensorId)
         }
     }
 
