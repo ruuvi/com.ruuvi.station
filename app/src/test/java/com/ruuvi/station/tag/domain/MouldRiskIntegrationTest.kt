@@ -15,6 +15,7 @@ import com.ruuvi.station.database.tables.TagSensorReading
 import com.ruuvi.station.graph.model.mouldRiskHistory
 import com.ruuvi.station.graph.model.preciseValue
 import com.ruuvi.station.graph.model.startsSegment
+import com.ruuvi.station.network.domain.NetworkDataSyncInteractor
 import com.ruuvi.station.network.domain.RuuviNetworkInteractor
 import com.ruuvi.station.tagdetails.ui.SensorCardViewModel
 import com.ruuvi.station.tagdetails.ui.SensorCardViewModelArguments
@@ -191,7 +192,9 @@ class MouldRiskIntegrationTest {
         val entity = FavouriteSensorQuery(id = "sensor", latestId = "sensor", temperature = 8.0, humidity = 83.0,
             temperatureOffset = 2.0, humidityOffset = 2.0, defaultDisplayOrder = false, displayOrder = "[\"MOULD_INDEX\"]")
         val details = TagDetailsInteractor(tagRepository, historyRepository, settings, units, preferences)
-        val model = SensorCardViewModel(SensorCardViewModelArguments(), mock(), details, mock(), mock(),
+        // The sheet graph also downloads cloud history: none here, so it shows local history only.
+        val network: NetworkDataSyncInteractor = mock { onBlocking { syncSensorHistory(any()) } doReturn false }
+        val model = SensorCardViewModel(SensorCardViewModelArguments(), mock(), details, network, mock(),
             preferences, mock(), historyRepository, mock(), mock(), mock(), mock(), units)
         for (allPoints in listOf(true, false)) {
             whenever(preferences.isShowAllGraphPoint()).thenReturn(allPoints)
