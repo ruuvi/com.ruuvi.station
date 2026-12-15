@@ -156,7 +156,7 @@ class AlarmCheckInteractor(
                         val displayThreshold = unitsConverter.getDisplayValue(thresholdValue.toFloat())
                         context.getString(resource, "$displayThreshold ${context.getString(R.string.unit_pm25)}")
                     }
-                    AlarmType.AQI -> {
+                    AlarmType.AQI, AlarmType.MOULD_INDEX -> {
                         val displayThreshold = unitsConverter.getDisplayValue(thresholdValue.toFloat())
                         context.getString(resource, displayThreshold)
                     }
@@ -199,7 +199,8 @@ class AlarmCheckInteractor(
                 AlarmType.NOX,
                 AlarmType.DEW_POINT,
                 AlarmType.ABSOLUTE_HUMIDITY,
-                AlarmType.BATTERY_VOLTAGE-> compareWithAlarmRange()
+                AlarmType.BATTERY_VOLTAGE,
+                AlarmType.MOULD_INDEX -> compareWithAlarmRange()
                 AlarmType.MOVEMENT -> checkMovementData()
                 AlarmType.OFFLINE -> checkOfflineData()
             }
@@ -342,6 +343,20 @@ class AlarmCheckInteractor(
                             it,
                             R.string.alert_notification_battery_voltage_low_threshold to
                                     R.string.alert_notification_battery_voltage_high_threshold
+                        )
+                    }
+                AlarmType.MOULD_INDEX.value ->
+                    // Calibrated inputs, as on the card. An unavailable index never triggers.
+                    ruuviTag.latestMeasurement?.let { measurement ->
+                        unitsConverter.getMouldRiskEnvironmentValue(
+                            measurement.temperature?.original,
+                            measurement.humidity?.original,
+                        ).takeIf { it.isAvailable }
+                    }?.let {
+                        compareValues(
+                            it,
+                            R.string.alert_notification_mould_risk_low_threshold to
+                                    R.string.alert_notification_mould_risk_high_threshold
                         )
                     }
             }

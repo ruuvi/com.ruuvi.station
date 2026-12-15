@@ -139,6 +139,8 @@ class VisibleMeasurementsOrderInteractor(
             displayOptions.add(PM.PM100)
             displayOptions.add(VOC.VocIndex)
             displayOptions.add(NOX.NoxIndex)
+            // Measurement master list order: mould risk index comes before temperature.
+            if (temperatureExist && humidityExist) displayOptions.add(UnitType.MouldRisk.Index)
             displayOptions.add(TemperatureUnit.Celsius)
             displayOptions.add(TemperatureUnit.Fahrenheit)
             displayOptions.add(TemperatureUnit.Kelvin)
@@ -146,7 +148,6 @@ class VisibleMeasurementsOrderInteractor(
                 displayOptions.add(HumidityUnit.Relative)
                 displayOptions.add(HumidityUnit.Absolute)
                 displayOptions.add(HumidityUnit.DewPoint)
-                if (temperatureExist) displayOptions.add(UnitType.MouldRisk.Index)
             }
             if (pressureExist) {
                 displayOptions.add(PressureUnit.HectoPascal)
@@ -164,6 +165,7 @@ class VisibleMeasurementsOrderInteractor(
             displayOptions.add(SignalStrengthUnit.SignalDbm)
             displayOptions.add(UnitType.MsnUnit.MsnCount)
         } else {
+            if (temperatureExist && humidityExist) displayOptions.add(UnitType.MouldRisk.Index)
             displayOptions.add(TemperatureUnit.Celsius)
             displayOptions.add(TemperatureUnit.Fahrenheit)
             displayOptions.add(TemperatureUnit.Kelvin)
@@ -171,7 +173,6 @@ class VisibleMeasurementsOrderInteractor(
                 displayOptions.add(HumidityUnit.Relative)
                 displayOptions.add(HumidityUnit.Absolute)
                 displayOptions.add(HumidityUnit.DewPoint)
-                if (temperatureExist) displayOptions.add(UnitType.MouldRisk.Index)
             }
             if (pressureExist) {
                 displayOptions.add(PressureUnit.HectoPascal)

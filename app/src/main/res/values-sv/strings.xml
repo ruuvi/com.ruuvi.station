@@ -492,6 +492,8 @@ Totalt antal använda delningar för ditt konto: %3$,d/%4$,d</string>
     <string name="alert_notification_luminosity_low_threshold">Ljusstyrkan är under %1$s</string>
     <string name="alert_notification_aqi_high_threshold">Luftkvalitet är över %1$s</string>
     <string name="alert_notification_aqi_low_threshold">Luftkvalitet är under %1$s</string>
+    <string name="alert_notification_mould_risk_high_threshold">Mögelriskindex är över %1$s</string>
+    <string name="alert_notification_mould_risk_low_threshold">Mögelriskindex är under %1$s</string>
     <string name="alert_notification_absolute_humidity_low_threshold">Absolut luftfuktighet är under %1$s</string>
     <string name="alert_notification_absolute_humidity_high_threshold">Absolut luftfuktighet är över %1$s</string>
     <string name="alert_notification_dew_point_low_threshold">Daggpunkten är under %1$s</string>

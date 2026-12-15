@@ -356,6 +356,7 @@ sealed class UnitType(
         measurementTitle = R.string.mould_risk_index,
         measurementName = R.string.mould_risk_index,
         iconRes = R.drawable.icon_mold,
+        alarmType = AlarmType.MOULD_INDEX,
         defaultAccuracy = Accuracy.Accuracy0
     ) {
         data object Index : MouldRisk()

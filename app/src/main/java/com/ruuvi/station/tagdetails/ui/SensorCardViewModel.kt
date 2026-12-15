@@ -340,6 +340,8 @@ class SensorCardViewModel(
                                 ?.let { it.min to it.max }
                             is AirQuality -> alarms.firstOrNull { it.alarmType == AlarmType.AQI }
                                 ?.let { it.min to it.max }
+                            is MouldRisk -> alarms.firstOrNull { it.alarmType == AlarmType.MOULD_INDEX }
+                                ?.let { it.min to it.max }
                             is BatteryVoltageUnit -> alarms.firstOrNull { it.alarmType == AlarmType.BATTERY_VOLTAGE }
                                 ?.let { it.min to it.max }
                             else -> null

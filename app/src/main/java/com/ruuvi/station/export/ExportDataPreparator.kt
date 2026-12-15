@@ -15,6 +15,7 @@ import com.ruuvi.station.units.domain.TemperatureConverter.Companion.celsiusToFa
 import com.ruuvi.station.units.domain.TemperatureConverter.Companion.celsiusToKelvin
 import com.ruuvi.station.units.domain.UnitsConverter
 import com.ruuvi.station.units.domain.aqi.AQI
+import com.ruuvi.station.units.domain.mould.MouldRiskCalculator
 import com.ruuvi.station.units.model.UnitType
 import com.ruuvi.station.units.model.UnitType.HumidityUnit
 import java.text.SimpleDateFormat
@@ -79,6 +80,11 @@ class ExportDataPreparator(
             columns.add(ExportColumn("${context.getString(R.string.pm100)} (${context.getString(R.string.unit_pm100)})"))
             columns.add(ExportColumn("${context.getString(R.string.voc_index)}"))
             columns.add(ExportColumn("${context.getString(R.string.nox_index)}"))
+        }
+
+        // Mould risk index: after the air quality values and before temperature, as in the measurement master list.
+        if (tagEntity.humidity != null) {
+            columns.add(ExportColumn(context.getString(R.string.mould_risk_index)))
         }
 
         // Temperature
@@ -151,8 +157,14 @@ class ExportDataPreparator(
             row.add(reading.nox)
         }
 
-        // Temperature
         val tempC = reading.temperature
+
+        // Mould risk index: empty when unavailable, outside 0–50 °C for example.
+        if (tagEntity.humidity != null) {
+            row.add(MouldRiskCalculator.calculate(tempC, reading.humidity).score?.roundHalfUp(2))
+        }
+
+        // Temperature
         row.add(tempC?.roundHalfUp(2))
         row.add(tempC?.let { celsiusToFahrenheit(it).roundHalfUp(2) })
         row.add(tempC?.let { celsiusToKelvin(it).roundHalfUp(2) })
@@ -167,39 +179,24 @@ class ExportDataPreparator(
                 } else null
             )
 
-            // Dew point
-            if (tempC != null && relHumidity != null) {
-                val humidityConverter = HumidityConverter(tempC, relHumidity)
-                row.add(humidityConverter.toDewCelsius?.roundHalfUp(2))
-                row.add(humidityConverter.toDewFahrenheit?.roundHalfUp(2))
-                row.add(humidityConverter.toDewKelvin?.roundHalfUp(2))
+            // Dew point. Empty cells when it can't be calculated, so later values keep their columns.
+            val humidityConverter = if (tempC != null && relHumidity != null) {
+                HumidityConverter(tempC, relHumidity)
+            } else {
+                null
             }
+            row.add(humidityConverter?.toDewCelsius?.roundHalfUp(2))
+            row.add(humidityConverter?.toDewFahrenheit?.roundHalfUp(2))
+            row.add(humidityConverter?.toDewKelvin?.roundHalfUp(2))
         }
 
         // Pressure
         if (tagEntity.pressure != null) {
             val pressurePa = reading.pressure
-            if (pressurePa != null) {
-                row.add(
-                    unitsConverter.getPressureValue(
-                        pressurePa,
-                        UnitType.PressureUnit.HectoPascal
-                    )
-                ) //hPa
-                row.add(pressurePa) // Pa
-                row.add(
-                    unitsConverter.getPressureValue(
-                        pressurePa,
-                        UnitType.PressureUnit.MmHg
-                    )
-                ) // mmHg
-                row.add(
-                    unitsConverter.getPressureValue(
-                        pressurePa,
-                        UnitType.PressureUnit.InchHg
-                    )
-                ) // inHg
-            }
+            row.add(pressurePa?.let { unitsConverter.getPressureValue(it, UnitType.PressureUnit.HectoPascal) }) // hPa
+            row.add(pressurePa) // Pa
+            row.add(pressurePa?.let { unitsConverter.getPressureValue(it, UnitType.PressureUnit.MmHg) }) // mmHg
+            row.add(pressurePa?.let { unitsConverter.getPressureValue(it, UnitType.PressureUnit.InchHg) }) // inHg
         }
 
         // Movements (format 5)

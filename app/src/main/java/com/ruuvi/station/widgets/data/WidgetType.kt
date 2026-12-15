@@ -37,7 +37,9 @@ enum class WidgetType(val code: Int, val titleResId: Int, val unitType: UnitType
     PM40(27, R.string.pm40, UnitType.PM.PM40),
     PM100(28, R.string.pm100, UnitType.PM.PM100),
     VOC(29, R.string.voc_index, UnitType.VOC.VocIndex),
-    PRESSURE_INHG(30, R.string.air_pressure, UnitType.PressureUnit.InchHg);
+    PRESSURE_INHG(30, R.string.air_pressure, UnitType.PressureUnit.InchHg),
+    // 31 is taken by the legacy sound code, see LEGACY_SOUND_REAL_TIME_CODE.
+    MOULD_INDEX(32, R.string.mould_risk_index, UnitType.MouldRisk.Index);
 
     fun getTitle(context: Context): String {
         val title = context.getString(titleResId)
@@ -119,6 +121,7 @@ enum class WidgetType(val code: Int, val titleResId: Int, val unitType: UnitType
             PM100,
             VOC,
             NOX,
+            MOULD_INDEX,
             TEMPERATURE,
             TEMPERATURE_F,
             TEMPERATURE_K,

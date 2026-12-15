@@ -3,7 +3,8 @@
 The optional `MOULD_INDEX` measurement describes current conditions at the sensor.
 It is available in Visible measurements when both temperature and relative
 humidity are present, for RuuviTag and Ruuvi Air. It is never added to the default
-display order. Hiding the input measurements does not disable the index.
+display order. Following the measurement master list, it comes after NOx index and
+before temperature in Visible measurements, the widget type list and exports. Hiding the input measurements does not disable the index.
 
 ## Calculation and interpretation
 
@@ -56,8 +57,28 @@ The current value stays in the user's selected position when inputs disappear.
 
 The stable `MOULD_INDEX` code uses existing display-order storage and cloud
 settings synchronization. Older clients ignore unknown codes and may discard
-this selection if the display order is edited there. Widgets, exports, alerts
-and accumulated-growth modelling are intentionally not included.
+this selection if the display order is edited there. Accumulated-growth
+modelling is intentionally not included.
+
+## Alert, widget and export
+
+The `MOULD_INDEX` alert (database type 19) uses the 0–100 scale. Like the air
+quality alert, its slider moves in whole steps and its manual range accepts two
+decimals. It compares the calibrated, unrounded score with its limits. An
+unavailable index never triggers it, and the alert stays offered while the
+temperature is out of range, because that is temporary. It is offered while the
+index is a visible measurement. It has no cloud code yet, so it is stored and
+checked on this device only: settings sync and cloud alert requests skip it.
+When the backend supports it, set its `networkCode`.
+
+The widget type `MOULD_INDEX` (code 32; 31 is the legacy sound code) shows the
+rounded score out of 100 like air quality, with the category colour. Unavailable
+reads as `-/100`. It is offered for sensors whose index can be calculated.
+
+CSV and XLSX exports have a mould risk index column before temperature, with the
+calibrated score to two decimals, empty where it is unavailable. Readings that
+lack dew point or pressure inputs now leave those cells empty instead of
+dropping them, so later values stay under their headers.
 
 Strings are in `strings.xml` in the six language resource directories. The
 localization CI regenerates `strings.xml` from `station.localization`, so every

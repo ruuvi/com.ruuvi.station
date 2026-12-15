@@ -492,6 +492,8 @@ Total used shares for your account: %3$,d/%4$,d</string>
     <string name="alert_notification_luminosity_low_threshold">Luminosity is below %1$s</string>
     <string name="alert_notification_aqi_high_threshold">Air quality is above %1$s</string>
     <string name="alert_notification_aqi_low_threshold">Air quality is below %1$s</string>
+    <string name="alert_notification_mould_risk_high_threshold">Mould risk index is above %1$s</string>
+    <string name="alert_notification_mould_risk_low_threshold">Mould risk index is below %1$s</string>
     <string name="alert_notification_absolute_humidity_low_threshold">Absolute humidity is below %1$s</string>
     <string name="alert_notification_absolute_humidity_high_threshold">Absolute humidity is above %1$s</string>
     <string name="alert_notification_dew_point_low_threshold">Dew point is below %1$s</string>

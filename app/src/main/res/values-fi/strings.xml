@@ -492,6 +492,8 @@ Tilillesi käytetyt jaot yhteensä: %3$,d/%4$,d</string>
     <string name="alert_notification_luminosity_low_threshold">Valoisuus on alle %1$s</string>
     <string name="alert_notification_aqi_high_threshold">Ilmanlaatu on yli %1$s</string>
     <string name="alert_notification_aqi_low_threshold">Ilmanlaatu on alle %1$s</string>
+    <string name="alert_notification_mould_risk_high_threshold">Homeriskin indeksi on yli %1$s</string>
+    <string name="alert_notification_mould_risk_low_threshold">Homeriskin indeksi on alle %1$s</string>
     <string name="alert_notification_absolute_humidity_low_threshold">Absoluuttinen kosteus on alle %1$s</string>
     <string name="alert_notification_absolute_humidity_high_threshold">Absoluuttinen kosteus on yli %1$s</string>
     <string name="alert_notification_dew_point_low_threshold">Kastepiste on alle %1$s</string>

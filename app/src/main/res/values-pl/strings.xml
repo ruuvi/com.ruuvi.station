@@ -492,6 +492,8 @@
     <string name="alert_notification_luminosity_low_threshold">Jasność jest poniżej %1$s</string>
     <string name="alert_notification_aqi_high_threshold">Jakość powietrza przekracza %1$s</string>
     <string name="alert_notification_aqi_low_threshold">Jakość powietrza jest poniżej %1$s</string>
+    <string name="alert_notification_mould_risk_high_threshold">Wskaźnik ryzyka pleśni przekracza %1$s</string>
+    <string name="alert_notification_mould_risk_low_threshold">Wskaźnik ryzyka pleśni jest poniżej %1$s</string>
     <string name="alert_notification_absolute_humidity_low_threshold">Wilgotność bezwzględna jest poniżej %1$s</string>
     <string name="alert_notification_absolute_humidity_high_threshold">Wilgotność bezwzględna jest powyżej %1$s</string>
     <string name="alert_notification_dew_point_low_threshold">Punkt rosy jest poniżej %1$s</string>

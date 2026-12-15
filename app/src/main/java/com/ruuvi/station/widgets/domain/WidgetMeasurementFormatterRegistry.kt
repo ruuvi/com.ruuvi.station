@@ -5,6 +5,8 @@ import com.ruuvi.station.units.domain.HumidityConverter
 import com.ruuvi.station.units.domain.TemperatureConverter
 import com.ruuvi.station.units.domain.UnitsConverter
 import com.ruuvi.station.units.domain.aqi.AQI
+import com.ruuvi.station.units.domain.mould.MouldRiskCalculator
+import com.ruuvi.station.units.domain.mould.MouldRiskResult
 import com.ruuvi.station.units.model.UnitType
 import com.ruuvi.station.widgets.data.SensorValue
 import com.ruuvi.station.widgets.data.WidgetSensorSnapshot
@@ -101,6 +103,7 @@ internal class WidgetMeasurementFormatterRegistry(
             format = { unitsConverter.getVocEnvironmentValue(it).valueWithoutUnit },
         ),
         WidgetType.PRESSURE_INHG to pressureFormatter(UnitType.PressureUnit.InchHg),
+        WidgetType.MOULD_INDEX to mouldRiskFormatter(),
     )
 
     init {
@@ -207,6 +210,16 @@ internal class WidgetMeasurementFormatterRegistry(
         "$score/$AQI_MAXIMUM"
     }
 
+    /** Score out of 100 like air quality, from calibrated inputs and rounded like the sensor card. */
+    private fun mouldRiskFormatter(): WidgetValueFormatter = { snapshot ->
+        val result = MouldRiskCalculator.calculate(
+            temperatureCelsius = snapshot.temperatureCelsius.finiteOrNull(),
+            relativeHumidity = snapshot.relativeHumidityPercent.finiteOrNull(),
+        )
+        val score = (result as? MouldRiskResult.Available)?.displayedScore?.toString() ?: UNAVAILABLE_VALUE
+        "$score/$MOULD_RISK_MAXIMUM"
+    }
+
     private fun formatDewPoint(
         humidityPercent: Double?,
         temperatureCelsius: Double?,
@@ -265,6 +278,7 @@ internal class WidgetMeasurementFormatterRegistry(
     companion object {
         private const val UNAVAILABLE_VALUE = UnitsConverter.NO_VALUE_AVAILABLE
         private const val AQI_MAXIMUM = 100
+        private const val MOULD_RISK_MAXIMUM = 100
         private const val MAX_RELATIVE_HUMIDITY_PERCENT = 100.0
         private const val MIN_DEW_POINT_TEMPERATURE_C = -100.0
         private const val MAX_DEW_POINT_TEMPERATURE_C = 370.0

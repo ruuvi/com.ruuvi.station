@@ -492,6 +492,8 @@ Insgesamt verwendete Freigaben für Ihr Konto: %3$,d/%4$,d</string>
     <string name="alert_notification_luminosity_low_threshold">Die Helligkeit liegt unter %1$s</string>
     <string name="alert_notification_aqi_high_threshold">Luftqualität liegt über %1$s</string>
     <string name="alert_notification_aqi_low_threshold">Luftqualität liegt unter %1$s</string>
+    <string name="alert_notification_mould_risk_high_threshold">Schimmelrisikoindex liegt über %1$s</string>
+    <string name="alert_notification_mould_risk_low_threshold">Schimmelrisikoindex liegt unter %1$s</string>
     <string name="alert_notification_absolute_humidity_low_threshold">Die absolute Luftfeuchtigkeit liegt unter %1$s</string>
     <string name="alert_notification_absolute_humidity_high_threshold">Die absolute Luftfeuchtigkeit liegt über %1$s</string>
     <string name="alert_notification_dew_point_low_threshold">Der Taupunkt liegt unter %1$s</string>

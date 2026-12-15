@@ -492,6 +492,8 @@ Total des partages utilisés pour votre compte : %3$,d/%4$,d</string>
     <string name="alert_notification_luminosity_low_threshold">La luminosité est inférieure à %1$s</string>
     <string name="alert_notification_aqi_high_threshold">Qualité de l\'air est supérieure à %1$s</string>
     <string name="alert_notification_aqi_low_threshold">Qualité de l\'air est inférieure à %1$s</string>
+    <string name="alert_notification_mould_risk_high_threshold">Indice de risque de moisissure est supérieur à %1$s</string>
+    <string name="alert_notification_mould_risk_low_threshold">Indice de risque de moisissure est inférieur à %1$s</string>
     <string name="alert_notification_absolute_humidity_low_threshold">L’humidité absolue est inférieure à %1$s</string>
     <string name="alert_notification_absolute_humidity_high_threshold">L’humidité absolue est supérieure à %1$s</string>
     <string name="alert_notification_dew_point_low_threshold">Le point de rosée est inférieur à %1$s</string>

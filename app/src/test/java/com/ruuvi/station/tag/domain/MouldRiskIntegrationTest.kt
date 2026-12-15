@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.graphics.Color
 import com.raizlabs.android.dbflow.config.FlowManager
 import com.ruuvi.station.R
+import com.ruuvi.station.alarm.domain.AlarmType
 import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.database.domain.SensorHistoryRepository
 import com.ruuvi.station.database.domain.SensorSettingsRepository
@@ -83,7 +84,11 @@ class MouldRiskIntegrationTest {
                 assertEquals(temperature != null && humidity != null, UnitType.MouldRisk.Index in possible)
                 assertFalse(UnitType.MouldRisk.Index in order.getDefaultDisplayOrder(entity))
                 if (UnitType.MouldRisk.Index in possible) {
-                    assertEquals(possible.indexOf(UnitType.HumidityUnit.DewPoint) + 1, possible.indexOf(UnitType.MouldRisk.Index))
+                    // Measurement master list: after the air quality values, right before temperature.
+                    assertEquals(possible.indexOf(UnitType.TemperatureUnit.Celsius) - 1, possible.indexOf(UnitType.MouldRisk.Index))
+                    if (format == 0xE1) {
+                        assertEquals(possible.indexOf(UnitType.NOX.NoxIndex) + 1, possible.indexOf(UnitType.MouldRisk.Index))
+                    }
                 }
                 assertEquals(temperature != null && humidity != null, UnitType.MouldRisk.Index in
                     order.getPossibleDisplayOptions(RuuviTagEntity(dataFormat = format, temperature = temperature, humidity = humidity)))
@@ -128,13 +133,13 @@ class MouldRiskIntegrationTest {
         assertEquals(QualityRange.MouldVeryLow, QualityCalculator.calc(units.getMouldRiskEnvironmentValue(20.0, 40.0)))
     }
 
-    @Test fun `saved and synced measurement codes round trip without introducing alarms or defaults`() {
+    @Test fun `saved and synced measurement codes round trip without introducing defaults`() {
         assertEquals("MOULD_INDEX", UnitType.MouldRisk.Index.getCode())
         val json = "[\"HUMIDITY_0\",\"MOULD_INDEX\",\"TEMPERATURE_F\"]"
         val expected = listOf(UnitType.HumidityUnit.Relative, UnitType.MouldRisk.Index, UnitType.TemperatureUnit.Fahrenheit)
         assertEquals(expected, order.getUserDefinedOrder(json, emptyList()))
         assertEquals(expected, VisibleMeasurementsOrderInteractor(preferences, settings).getUserDefinedOrder(json, emptyList()))
-        assertNull(UnitType.MouldRisk.Index.alarmType)
+        assertEquals(AlarmType.MOULD_INDEX, UnitType.MouldRisk.Index.alarmType)
         assertNull(UnitType.getByCode("MOULD_UNKNOWN"))
     }
 
