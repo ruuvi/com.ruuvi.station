@@ -1,6 +1,8 @@
 package com.ruuvi.station.bluetooth
 
+import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.os.Build
 import com.ruuvi.station.alarm.domain.AlarmCheckInteractor
 import com.ruuvi.station.app.preferences.GlobalSettings
 import com.ruuvi.station.app.preferences.PreferencesRepository
@@ -98,8 +100,8 @@ class DefaultOnTagFoundListener(
         ruuviTag: RuuviTagEntity,
         sensorSettings: SensorSettings,
     ) {
-        // The Bluetooth library only passes on legacy Air packets while it hears no extended
-        // ones from that sensor, so any legacy reading that arrives here is the best data we get.
+        // Legacy Air packets only reach this point on phones without extended advertising,
+        // where they are the only data available.
         val legacyAirReading = ruuviTag.dataFormat in legacyAirDataformats
         if (!shouldSaveReading(sensorId)) return
 
@@ -144,6 +146,12 @@ class DefaultOnTagFoundListener(
             sensorSettings.networkLastSync != null
     }
 
+    private fun supportsExtendedAdvertising(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return context.getSystemService(BluetoothManager::class.java)
+            ?.adapter?.isLeExtendedAdvertisingSupported == true
+    }
+
     private fun shouldDropAdvertisement(ruuviTag: RuuviTagEntity): Boolean {
         val rssiFail = ruuviTag.rssi > 0
         val pmFail = ruuviTag.isAir() && ruuviTag.pm1 != null && ruuviTag.pm25 != null
@@ -151,7 +159,9 @@ class DefaultOnTagFoundListener(
                         (ruuviTag.pm1 ?: 0.0) > (ruuviTag.pm25 ?: 0.0) ||
                         (ruuviTag.pm25 ?: 0.0) > (ruuviTag.pm4 ?: 0.0) ||
                         (ruuviTag.pm4 ?: 0.0) > (ruuviTag.pm10 ?: 0.0))
-        return rssiFail || pmFail
+        val redundantLegacyAir = ruuviTag.dataFormat in legacyAirDataformats &&
+                supportsExtendedAdvertising()
+        return rssiFail || pmFail || redundantLegacyAir
     }
 
     companion object {

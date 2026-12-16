@@ -1,6 +1,8 @@
 package com.ruuvi.station.bluetooth
 
 import android.app.Application
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.raizlabs.android.dbflow.config.FlowManager
@@ -250,6 +252,7 @@ class DefaultOnTagFoundListenerTest {
 
     @Test
     fun `legacy air readings are forwarded at the normal interval without saving history`() {
+        setExtendedAdvertisingSupport(false)
         val settings = SensorSettings(id = SENSOR_ID)
         whenever(repository.getTagById(SENSOR_ID)).thenReturn(RuuviTagEntity(id = SENSOR_ID))
         whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
@@ -301,6 +304,41 @@ class DefaultOnTagFoundListenerTest {
         scope.advanceUntilIdle()
 
         verify(sensorHistoryRepository, times(1)).removeOlderThan(GlobalSettings.historyLengthHours)
+    }
+
+    @Test
+    fun `legacy air packets are dropped when extended advertising is supported`() {
+        setExtendedAdvertisingSupport(true)
+        val listener = listener()
+
+        listener.onTagFound(tag(dataFormat = 0x06))
+        listener.onTagFound(tag(dataFormat = 0xF0))
+        scope.advanceUntilIdle()
+
+        verifyNoInteractions(repository, alarmCheckInteractor, dataForwardingSender)
+        assertTrue(persistedReadings.isEmpty())
+    }
+
+    @Test
+    fun `legacy air reading can be forwarded when the Bluetooth adapter is unavailable`() {
+        val manager = mock<BluetoothManager>()
+        whenever(context.getSystemService(BluetoothManager::class.java)).thenReturn(manager)
+        val settings = SensorSettings(id = SENSOR_ID)
+        whenever(repository.getTagById(SENSOR_ID)).thenReturn(RuuviTagEntity(id = SENSOR_ID))
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
+
+        listener().onTagFound(tag(dataFormat = 0x06, pm25 = 2.5))
+        scope.advanceUntilIdle()
+
+        verify(dataForwardingSender).sendData(argThat { dataFormat == 0x06 && pm25 == 2.5 }, eq(settings))
+    }
+
+    private fun setExtendedAdvertisingSupport(supported: Boolean) {
+        val manager = mock<BluetoothManager>()
+        val adapter = mock<BluetoothAdapter>()
+        whenever(context.getSystemService(BluetoothManager::class.java)).thenReturn(manager)
+        whenever(manager.adapter).thenReturn(adapter)
+        whenever(adapter.isLeExtendedAdvertisingSupported).thenReturn(supported)
     }
 
     private fun listener(
