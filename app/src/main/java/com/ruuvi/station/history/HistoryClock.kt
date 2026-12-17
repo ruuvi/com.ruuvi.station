@@ -1,0 +1,36 @@
+package com.ruuvi.station.history
+
+import android.os.SystemClock
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+
+/** Server time per API origin. Wall-clock changes never move an established anchor. */
+class HistoryClock(
+    private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime,
+    private val wallMillis: () -> Long = System::currentTimeMillis,
+) {
+    private data class Anchor(val serverMillis: Long, val elapsedMillis: Long)
+    private val anchors = mutableMapOf<String, Anchor>()
+
+    @Synchronized fun observe(endpoint: String, date: String?) {
+        if (date == null) return
+        val format = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("GMT"); isLenient = false
+        }
+        val position = ParsePosition(0)
+        val parsed = format.parse(date, position)?.time ?: return
+        if (position.index != date.length || parsed < 0 || parsed / 1000 > 253402300799L) return
+        // Date has whole-second precision. Anchoring at receipt deliberately ignores
+        // transit time, keeping the estimate on the conservative side of server now.
+        anchors[endpoint] = Anchor(parsed, elapsedMillis())
+    }
+
+    @Synchronized fun serverMillis(endpoint: String): Long? = anchors[endpoint]?.let {
+        it.serverMillis + (elapsedMillis() - it.elapsedMillis).coerceAtLeast(0)
+    }
+
+    /** Offline previews can use the phone clock; network requests require an anchor. */
+    fun nowMillis(endpoint: String): Long = serverMillis(endpoint) ?: wallMillis()
+}

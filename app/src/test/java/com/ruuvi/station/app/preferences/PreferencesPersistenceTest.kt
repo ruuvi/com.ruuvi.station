@@ -145,7 +145,7 @@ class PreferencesPersistenceTest {
 
     @Test
     fun `uses the legacy chart period in days until an hourly period is saved`() {
-        assertEquals(0, preferences.graphViewPeriodHours)
+        assertEquals(240, preferences.graphViewPeriodHours)
         preferences.graphViewPeriodDays = 2
         assertEquals(2, preferences.graphViewPeriodDays)
         assertPersisted(Preferences::graphViewPeriodHours, 48, 36)

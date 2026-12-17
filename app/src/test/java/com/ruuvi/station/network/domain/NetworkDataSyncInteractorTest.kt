@@ -1,5 +1,6 @@
 package com.ruuvi.station.network.domain
 
+import com.ruuvi.station.history.ProgressiveHistoryRepository
 import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.bluetooth.contract.FoundRuuviTag
 import com.ruuvi.station.calibration.domain.CalibrationInteractor
@@ -73,6 +74,7 @@ import java.util.Date
 import java.util.concurrent.TimeUnit
 
 class NetworkDataSyncInteractorTest {
+    private val progressiveHistory = mock<ProgressiveHistoryRepository>()
     private val preferencesRepository = mock<PreferencesRepository>()
     // Avoid creating relaxed DBFlow model mocks for absent tags.
     private val tagRepository = mock<TagRepository>()
@@ -107,6 +109,7 @@ class NetworkDataSyncInteractorTest {
         subscriptionInfoSyncInteractor = subscriptionSyncInteractor,
         decodeMeasurement = decodeMeasurement,
         fileUri = { fileUriFor(it) },
+        progressiveHistory = progressiveHistory,
     )
 
     @Before
@@ -1190,6 +1193,43 @@ class NetworkDataSyncInteractorTest {
             limit = 250,
             mode = SensorDataMode.MIXED,
             )) }
+    }
+
+    @Test
+    fun `longer history login and account refresh retain latest values without a second history download`() = runBlocking<Unit> {
+        whenever(progressiveHistory.enabled()).thenReturn(true)
+        val sensor = subscribedSensor().copy(subscription = subscribedSensor().subscription.copy(maxHistoryDays = 1096),
+            measurements = listOf(measurement(3L)))
+        val settings = stubSensor(sensor)
+        repeat(2) { syncAndJoin() }
+        verifyBlocking(networkInteractor, never()) { getSensorData(any()) }
+        verify(sensorSettingsRepository, never()).updateNetworkHistoryLastSync(any(), any())
+        verify(tagRepository, times(2)).activateSensor(argThat { createdAt == Date(3_000L) })
+        assertEquals(1096, settings.maxHistoryDays)
+        verifyBlocking(subscriptionSyncInteractor, times(2)) { syncSubscriptionInfo() }
+        verifyBlocking(applicationSettings, times(2)) { updateSettingsFromNetwork() }
+    }
+
+    @Test
+    fun `disabling longer history keeps main on-demand loading without restoring login backfill`() = runBlocking<Unit> {
+        whenever(progressiveHistory.enabled()).thenReturn(true)
+        stubSensor(subscribedSensor())
+        syncAndJoin()
+        whenever(progressiveHistory.enabled()).thenReturn(false)
+        syncAndJoin()
+        verifyBlocking(networkInteractor, never()) { getSensorData(any()) }
+        assertTrue(syncHistory())
+        verifyBlocking(networkInteractor, times(1)) { getSensorData(any()) }
+    }
+
+    @Test
+    fun `longer history free plan keeps latest readings locally without cloud backfill`() = runBlocking<Unit> {
+        whenever(progressiveHistory.enabled()).thenReturn(true)
+        stubSensor(denseSensor().copy(measurements = listOf(measurement(3L))))
+        syncAndJoin()
+        verify(sensorHistoryRepository, times(1)).bulkInsert(eq(SYNC_SENSOR_ID), argThat { single().createdAt == Date(3_000L) })
+        verifyBlocking(networkInteractor, never()) { getSensorData(any()) }
+        verify(sensorSettingsRepository, never()).updateNetworkHistoryLastSync(any(), any())
     }
 
     private suspend fun syncAndJoin(expectSuccess: Boolean = true) {

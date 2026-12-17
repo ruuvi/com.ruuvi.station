@@ -273,7 +273,7 @@ class DefaultOnTagFoundListenerTest {
         listener.onTagFound(FoundRuuviTag())
         scope.advanceUntilIdle()
 
-        verify(sensorHistoryRepository, times(1)).removeOlderThan(GlobalSettings.historyLengthHours)
+        verify(sensorHistoryRepository, times(1)).schedulePruning(any())
     }
 
     private fun listener(

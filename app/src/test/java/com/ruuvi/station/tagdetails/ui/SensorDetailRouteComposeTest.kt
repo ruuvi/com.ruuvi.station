@@ -49,6 +49,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.atLeast
 import org.mockito.kotlin.atLeastOnce
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.never
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
@@ -71,6 +73,11 @@ class SensorDetailRouteComposeTest {
         on { sensorsFlow } doReturn sensors
         on { selectedSensor } doReturn selectedSensorFlow
         on { chartViewPeriod } doReturn MutableStateFlow(Period.Day1)
+        on { historyDays } doReturn MutableStateFlow(0)
+        on { historyState } doReturn MutableStateFlow(com.ruuvi.station.history.HistoryController.State())
+        on { historySetupError } doReturn MutableStateFlow<String?>(null)
+        on { customHistorySelection } doReturn MutableStateFlow<com.ruuvi.station.history.HistoryWindow?>(null)
+        on { historyExporting } doReturn MutableStateFlow(false)
         on { syncInProgress } doReturn MutableStateFlow(false)
         on { historySyncSensorIds } doReturn historySyncSensorIds
         on { showChartStats } doReturn MutableStateFlow(false)
@@ -343,6 +350,39 @@ class SensorDetailRouteComposeTest {
             compose.activity.onBackPressedDispatcher.onBackPressed()
         }
         compose.runOnIdle { assertEquals(1, finishCalls) }
+    }
+
+    @Test
+    fun `longer history owns graph downloads across paging and resume without the legacy loader`() {
+        val firstSensor = sensor("one", "Sensor One")
+        val secondSensor = sensor("two", "Sensor Two")
+        val collected = mutableListOf<String>()
+        whenever(viewModel.usesLongerHistory(org.mockito.kotlin.any())).thenReturn(true)
+        whenever(viewModel.historyDays).thenReturn(MutableStateFlow(1096))
+        whenever { viewModel.observeLongerHistory(org.mockito.kotlin.any()) } doSuspendableAnswer { invocation ->
+            collected += invocation.getArgument<String>(0)
+            kotlinx.coroutines.awaitCancellation()
+        }
+        sensors.value = listOf(firstSensor, secondSensor)
+        selectedSensorFlow.value = firstSensor.id
+        compose.setContent {
+            SensorDetailRoute(viewModel = viewModel,
+                startDestination = SensorDetailStartDestination(SensorDetailDestination.HISTORY),
+                viewModelProvider = viewModelProvider(), unitsConverter = mock(),
+                useNewSensorCard = true, onFinish = {})
+        }
+        settleAnimations()
+        compose.runOnIdle { assertEquals(listOf(firstSensor.id), collected) }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.next_sensor)).performClick()
+        settleAnimations()
+        compose.runOnIdle { assertEquals(listOf(firstSensor.id, secondSensor.id), collected) }
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        settleAnimations()
+        compose.runOnIdle {
+            assertEquals(listOf(firstSensor.id, secondSensor.id, secondSensor.id), collected)
+            verify(viewModel, never()).syncCloudHistory(org.mockito.kotlin.any())
+        }
     }
 
     @Test

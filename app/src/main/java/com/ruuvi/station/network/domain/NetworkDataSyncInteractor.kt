@@ -62,6 +62,8 @@ class NetworkDataSyncInteractor (
     private val decodeMeasurement: (sensorId: String, data: String, rssi: Int) -> FoundRuuviTag =
         BluetoothLibrary::decode,
     private val fileUri: (File) -> String = { Uri.fromFile(it).toString() },
+    private val progressiveHistory: com.ruuvi.station.history.ProgressiveHistoryRepository? = null,
+    private val historyWork: com.ruuvi.station.history.HistoryWorkCoordinator = com.ruuvi.station.history.HistoryWorkCoordinator.shared,
 ) {
     @Volatile
     private var syncJob: Job = Job().also { it.complete() }
@@ -187,6 +189,8 @@ class NetworkDataSyncInteractor (
                 Timber.d("updateSensors")
                 val sensorForBackgroundUpdate = updateSensors(sensorsInfo.data)
                 updateSensorSettings(sensorsInfo.data)
+                sensorHistoryRepository.schedulePruning()
+                progressiveHistory?.pruneCache()
                 sendSyncEvent(NetworkSyncEvent.SensorsSynced)
                 firebaseInteractor.logSync(userEmail, sensorsInfo.data)
                 val benchUpdate2 = Date()
@@ -517,7 +521,8 @@ class NetworkDataSyncInteractor (
             sensorSettings.owner != owner ||
                     !sensorSettings.networkSensor ||
                     sensorSettings.canShare != sensor.canShare ||
-                    sensorSettings.subscriptionName != subscriptionName
+                    sensorSettings.subscriptionName != subscriptionName ||
+                    sensorSettings.maxHistoryDays != sensor.subscription.maxHistoryDays
 
         if (!hasChanges) return
 
@@ -526,6 +531,7 @@ class NetworkDataSyncInteractor (
             networkSensor = true
             canShare = sensor.canShare
             this.subscriptionName = subscriptionName
+            maxHistoryDays = sensor.subscription.maxHistoryDays
 
             update()
         }
@@ -778,7 +784,7 @@ class NetworkDataSyncInteractor (
             limit = limit,
             mode = SensorDataMode.MIXED
         )
-        return networkInteractor.getSensorData(request)
+        return historyWork.background { networkInteractor.getSensorData(request) }
     }
 
     fun stopSync(duringRequestCancellation: suspend () -> Unit = {}): Job {
