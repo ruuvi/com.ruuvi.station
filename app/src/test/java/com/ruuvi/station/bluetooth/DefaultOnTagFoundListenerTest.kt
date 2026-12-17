@@ -333,11 +333,43 @@ class DefaultOnTagFoundListenerTest {
         verify(dataForwardingSender).sendData(argThat { dataFormat == 0x06 && pm25 == 2.5 }, eq(settings))
     }
 
+    @Test
+    fun `extended advertising support is read from the adapter only once`() {
+        setExtendedAdvertisingSupport(true)
+        val listener = listener()
+
+        repeat(3) { listener.onTagFound(tag(dataFormat = 0x06)) }
+        scope.advanceUntilIdle()
+
+        verify(context, times(1)).getSystemService(BluetoothManager::class.java)
+        verifyNoInteractions(repository, dataForwardingSender)
+    }
+
+    @Test
+    fun `support is not cached while Bluetooth is off`() {
+        val manager = mock<BluetoothManager>()
+        val adapter = mock<BluetoothAdapter>()
+        whenever(context.getSystemService(BluetoothManager::class.java)).thenReturn(manager)
+        whenever(manager.adapter).thenReturn(adapter)
+        whenever(adapter.isEnabled).thenReturn(false, true)
+        whenever(adapter.isLeExtendedAdvertisingSupported).thenReturn(true)
+        whenever(repository.getTagById(SENSOR_ID)).thenReturn(null)
+        val listener = listener()
+
+        listener.onTagFound(tag(dataFormat = 0x06))
+        scope.advanceUntilIdle()
+        listener.onTagFound(tag(dataFormat = 0x06))
+        scope.advanceUntilIdle()
+
+        verify(repository, times(1)).saveTag(any())
+    }
+
     private fun setExtendedAdvertisingSupport(supported: Boolean) {
         val manager = mock<BluetoothManager>()
         val adapter = mock<BluetoothAdapter>()
         whenever(context.getSystemService(BluetoothManager::class.java)).thenReturn(manager)
         whenever(manager.adapter).thenReturn(adapter)
+        whenever(adapter.isEnabled).thenReturn(true)
         whenever(adapter.isLeExtendedAdvertisingSupported).thenReturn(supported)
     }
 

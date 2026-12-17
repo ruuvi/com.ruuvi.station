@@ -1,5 +1,6 @@
 package com.ruuvi.station.bluetooth
 
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.os.Build
@@ -49,7 +50,11 @@ class DefaultOnTagFoundListener(
     private val lastLogged = ConcurrentHashMap<String, Long>()
     private var lastCleanedDate: Long = currentTimeMillis()
 
+    @Volatile
+    private var extendedAdvertisingSupported: Boolean? = null
+
     override fun onTagFound(tag: FoundRuuviTag) {
+        if (tag.dataFormat in legacyAirDataformats && supportsExtendedAdvertising()) return
         Timber.d("onTagFound: ${tag.logData()}")
         saveReading(RuuviTagEntity(tag))
         cleanUpOldData()
@@ -146,10 +151,18 @@ class DefaultOnTagFoundListener(
             sensorSettings.networkLastSync != null
     }
 
+    // Android reports no extended support while Bluetooth is off, so only an answer read
+    // with Bluetooth on is cached; BLUETOOTH is declared up to API 30 and not needed after.
+    @SuppressLint("MissingPermission")
     private fun supportsExtendedAdvertising(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
-        return context.getSystemService(BluetoothManager::class.java)
-            ?.adapter?.isLeExtendedAdvertisingSupported == true
+        extendedAdvertisingSupported?.let { return it }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            extendedAdvertisingSupported = false
+            return false
+        }
+        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter ?: return false
+        if (!adapter.isEnabled) return false
+        return adapter.isLeExtendedAdvertisingSupported.also { extendedAdvertisingSupported = it }
     }
 
     private fun shouldDropAdvertisement(ruuviTag: RuuviTagEntity): Boolean {
@@ -159,14 +172,12 @@ class DefaultOnTagFoundListener(
                         (ruuviTag.pm1 ?: 0.0) > (ruuviTag.pm25 ?: 0.0) ||
                         (ruuviTag.pm25 ?: 0.0) > (ruuviTag.pm4 ?: 0.0) ||
                         (ruuviTag.pm4 ?: 0.0) > (ruuviTag.pm10 ?: 0.0))
-        val redundantLegacyAir = ruuviTag.dataFormat in legacyAirDataformats &&
-                supportsExtendedAdvertising()
-        return rssiFail || pmFail || redundantLegacyAir
+        return rssiFail || pmFail
     }
 
     companion object {
         private const val DATA_LOG_INTERVAL = 0
         private const val CLEANUP_INTERVAL_MILLIS = 10 * 60 * 1_000L
-        val legacyAirDataformats = listOf(0xF0, 0x06)
+        val legacyAirDataformats = setOf(0xF0, 0x06)
     }
 }
