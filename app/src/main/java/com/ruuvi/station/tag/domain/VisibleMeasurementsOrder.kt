@@ -99,6 +99,7 @@ class VisibleMeasurementsOrderInteractor(
     ): List<UnitType> {
         return getPossibleDisplayOptions(
             isAir = dataFormatIsAir(entity.dataFormat),
+            temperatureExist = entity.temperature != null,
             humidityExist = entity.humidity != null,
             pressureExist = entity.pressure != null,
             luminosityExist = entity.luminosity != null,
@@ -111,6 +112,7 @@ class VisibleMeasurementsOrderInteractor(
     ): List<UnitType> {
         return getPossibleDisplayOptions(
             isAir = dataFormatIsAir(entity.dataFormat),
+            temperatureExist = entity.temperature != null,
             humidityExist = entity.humidity != null,
             pressureExist = entity.pressure != null,
             luminosityExist = entity.luminosity != null,
@@ -120,6 +122,7 @@ class VisibleMeasurementsOrderInteractor(
 
     fun getPossibleDisplayOptions(
         isAir: Boolean,
+        temperatureExist: Boolean,
         humidityExist: Boolean,
         pressureExist: Boolean,
         luminosityExist: Boolean,
@@ -136,6 +139,8 @@ class VisibleMeasurementsOrderInteractor(
             displayOptions.add(PM.PM100)
             displayOptions.add(VOC.VocIndex)
             displayOptions.add(NOX.NoxIndex)
+            // Measurement master list order: mould risk index comes before temperature.
+            if (temperatureExist && humidityExist) displayOptions.add(UnitType.MouldRisk.Index)
             displayOptions.add(TemperatureUnit.Celsius)
             displayOptions.add(TemperatureUnit.Fahrenheit)
             displayOptions.add(TemperatureUnit.Kelvin)
@@ -160,6 +165,7 @@ class VisibleMeasurementsOrderInteractor(
             displayOptions.add(SignalStrengthUnit.SignalDbm)
             displayOptions.add(UnitType.MsnUnit.MsnCount)
         } else {
+            if (temperatureExist && humidityExist) displayOptions.add(UnitType.MouldRisk.Index)
             displayOptions.add(TemperatureUnit.Celsius)
             displayOptions.add(TemperatureUnit.Fahrenheit)
             displayOptions.add(TemperatureUnit.Kelvin)

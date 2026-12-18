@@ -173,6 +173,13 @@ class AlarmsInteractor(
                     is UnitType.BatteryVoltageUnit -> {
                         if (sensor.latestMeasurement?.voltage != null) alarmTypes.add(AlarmType.BATTERY_VOLTAGE)
                     }
+                    is UnitType.MouldRisk.Index -> {
+                        // Offered while it can be calculated at all; outside its temperature range it
+                        // is only temporarily unavailable.
+                        if (sensor.latestMeasurement?.temperature != null && sensor.latestMeasurement.humidity != null) {
+                            alarmTypes.add(AlarmType.MOULD_INDEX)
+                        }
+                    }
                     else -> {}
                 }
             }
@@ -225,6 +232,7 @@ class AlarmsInteractor(
             AlarmType.DEW_POINT -> context.getString(R.string.dewpoint_with_unit, unitsConverter.getTemperatureUnitString())
             AlarmType.BATTERY_VOLTAGE -> context.getString(R.string.battery_voltage)+
                     " (${context.getString(R.string.voltage_unit)})"
+            AlarmType.MOULD_INDEX -> context.getString(R.string.mould_risk_index)
         }
     }
 
@@ -249,6 +257,7 @@ class AlarmsInteractor(
             AlarmType.ABSOLUTE_HUMIDITY -> context.getString(R.string.humidity_absolute_unit)
             AlarmType.DEW_POINT -> unitsConverter.getTemperatureUnitString()
             AlarmType.BATTERY_VOLTAGE -> context.getString(R.string.voltage_unit)
+            AlarmType.MOULD_INDEX -> ""
         }
     }
 

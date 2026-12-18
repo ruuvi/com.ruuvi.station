@@ -65,7 +65,10 @@ import com.ruuvi.station.tag.domain.shouldShowCloudOfflineWarningIcon
 import com.ruuvi.station.tagdetails.ui.elements.BigValueDisplay
 import com.ruuvi.station.tagdetails.ui.elements.CircularAQIDisplay
 import com.ruuvi.station.tagdetails.ui.elements.SensorValueItem
-import com.ruuvi.station.tagdetails.ui.popup.ValueBottomSheet
+import com.ruuvi.station.tagdetails.ui.elements.CircularIndexDisplay
+import com.ruuvi.station.tagdetails.ui.popup.SensorValueBottomSheet
+import com.ruuvi.station.units.model.mouldRiskPresentation
+import com.ruuvi.station.units.model.mouldRiskPresentationOrNull
 import com.ruuvi.station.tagsettings.di.RemoveSensorViewModelArgs
 import com.ruuvi.station.tagsettings.di.TagSettingsViewModelArgs
 import com.ruuvi.station.tagsettings.ui.RemoveSensorViewModel
@@ -377,39 +380,17 @@ fun SensorCard(
         measurePolicy = sensorCardMeasurePolicy,
     )
 
-    if (showBottomSheet) {
-        val value = resolveCurrentSheetValue(sensor, sheetUnitType)
-        value?.let {
-
-            val chartHistory by produceState<ChartData?>(
-                initialValue = null,
-                key1 = sensor.id,
-                key2 = value.unitType
-            ) {
-                getChartData(sensor.id, value.unitType, 48).collectLatest { data ->
-                    this.value = data
-                }
-            }
-
-            val extraValues = if (value.unitType is UnitType.AirQuality.AqiIndex) {
-                listOfNotNull(sensor.latestMeasurement?.pm25, sensor.latestMeasurement?.co2)
-            } else {
-                listOf()
-            }
-
-            ValueBottomSheet(
-                sheetValue = value,
-                extraValues = extraValues,
-                alarmStatus = sensor.alarmSensorStatus,
-                chartHistory = chartHistory,
-                maxHeight = scrollState.viewportSize,
-                lastUpdate = sensor.latestMeasurement?.updatedAt,
-                modifier = Modifier,
-                scrollToChart = scrollToChart,
-                onChangeValue = { newValue -> sheetUnitType = newValue.unitType }
-            ) {
-                showBottomSheet = false
-            }
+    val selectedUnitType = sheetUnitType
+    if (showBottomSheet && selectedUnitType != null) {
+        SensorValueBottomSheet(
+            sensor = sensor,
+            unitType = selectedUnitType,
+            maxHeight = scrollState.viewportSize,
+            getChartData = getChartData,
+            scrollToChart = scrollToChart,
+            onChangeValue = { unitType -> sheetUnitType = unitType },
+        ) {
+            showBottomSheet = false
         }
     }
 }
@@ -439,6 +420,10 @@ internal val sensorCardMeasurePolicy = MeasurePolicy { measurables, constraints 
     }
 }
 
+/**
+ * The newest value of [selectedUnitType]: from the card, or from an index's inputs, which can be
+ * opened from the index's sheet without being shown on the card.
+ */
 internal fun resolveCurrentSheetValue(
     sensor: RuuviTag,
     selectedUnitType: UnitType?,
@@ -449,6 +434,8 @@ internal fun resolveCurrentSheetValue(
         ?: listOfNotNull(
             sensor.latestMeasurement?.pm25,
             sensor.latestMeasurement?.co2,
+            sensor.latestMeasurement?.temperature,
+            sensor.latestMeasurement?.humidity,
         ).firstOrNull { it.unitType == selectedUnitType }
 }
 
@@ -459,7 +446,9 @@ fun TopMeasurement(
     modifier: Modifier = Modifier,
     clickAction: () -> Unit = {}
 ) {
-    if (value.unitType is UnitType.AirQuality) {
+    if (value.unitType is UnitType.MouldRisk) {
+        CircularIndexDisplay(value.mouldRiskPresentation(), alertActive = false, modifier = modifier, clickAction = clickAction)
+    } else if (value.unitType is UnitType.AirQuality) {
         if (sensor.latestMeasurement != null) {
             CircularAQIDisplay(
                 value = value,
@@ -538,6 +527,7 @@ fun SensorValues(
                         value.unitString
                     }
                     SensorValueItem(
+                        index = value.mouldRiskPresentationOrNull(),
                         icon = value.unitType.iconRes,
                         value = value.valueWithoutUnit,
                         unit = unit,

@@ -88,7 +88,8 @@ fun AlarmsGroup(
                 AlarmType.TEMPERATURE, AlarmType.HUMIDITY, AlarmType.PRESSURE, AlarmType.CO2,
                 AlarmType.PM25, AlarmType.PM10, AlarmType.PM40, AlarmType.PM100, AlarmType.VOC,
                 AlarmType.NOX, AlarmType.SOUND, AlarmType.LUMINOSITY, AlarmType.AQI,
-                AlarmType.DEW_POINT, AlarmType.BATTERY_VOLTAGE, AlarmType.ABSOLUTE_HUMIDITY-> {
+                AlarmType.DEW_POINT, AlarmType.BATTERY_VOLTAGE, AlarmType.ABSOLUTE_HUMIDITY,
+                AlarmType.MOULD_INDEX -> {
                     val steps = if (itemState.type == AlarmType.BATTERY_VOLTAGE) {
                         val range = AlarmType.BATTERY_VOLTAGE.possibleRange
                         ((range.endInclusive - range.start) / 0.1).roundToInt() - 1
@@ -322,6 +323,10 @@ fun AlertEditItem(
                 AlarmType.VOC -> sensorState.latestMeasurement.voc?.valueWithUnit
                 AlarmType.NOX -> sensorState.latestMeasurement.nox?.valueWithUnit
                 AlarmType.AQI -> sensorState.latestMeasurement.aqi?.value?.roundHalfUp(0)?.toInt().toString()
+                AlarmType.MOULD_INDEX -> unitsConverter.getMouldRiskEnvironmentValue(
+                    sensorState.latestMeasurement.temperature?.original,
+                    sensorState.latestMeasurement.humidity?.original,
+                ).takeIf { it.isAvailable }?.valueWithoutUnit
                 else -> null
             }
             if (latestValue != null) {

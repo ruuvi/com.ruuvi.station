@@ -1,6 +1,7 @@
 package com.ruuvi.station.tagdetails.ui
 
 import com.ruuvi.station.tag.domain.ruuviTagPreview
+import com.ruuvi.station.tagdetails.ui.popup.sheetInputs
 import com.ruuvi.station.units.model.Accuracy
 import com.ruuvi.station.units.model.EnvironmentValue
 import com.ruuvi.station.units.model.UnitType
@@ -63,6 +64,37 @@ class SensorCardHelpersTest {
         )
 
         assertEquals(co2, resolveCurrentSheetValue(sensor, UnitType.CO2.Ppm))
+    }
+
+    @Test
+    fun `sheet lookup finds the mould index inputs when they are hidden from the card`() {
+        val temperature = environmentValue(UnitType.TemperatureUnit.Celsius)
+        val humidity = environmentValue(UnitType.HumidityUnit.Relative)
+        val sensor = ruuviTagPreview.copy(
+            valuesToDisplay = listOf(environmentValue(UnitType.MouldRisk.Index)),
+            latestMeasurement = ruuviTagPreview.latestMeasurement?.copy(
+                temperature = temperature,
+                humidity = humidity,
+            ),
+        )
+
+        assertEquals(temperature, resolveCurrentSheetValue(sensor, UnitType.TemperatureUnit.Celsius))
+        assertEquals(humidity, resolveCurrentSheetValue(sensor, UnitType.HumidityUnit.Relative))
+    }
+
+    @Test
+    fun `mould index sheet lists temperature and humidity as its inputs`() {
+        val temperature = environmentValue(UnitType.TemperatureUnit.Celsius)
+        val humidity = environmentValue(UnitType.HumidityUnit.Relative)
+        val sensor = ruuviTagPreview.copy(
+            latestMeasurement = ruuviTagPreview.latestMeasurement?.copy(
+                temperature = temperature,
+                humidity = humidity,
+            ),
+        )
+
+        assertEquals(listOf(temperature, humidity), sheetInputs(sensor, UnitType.MouldRisk.Index))
+        assertEquals(emptyList<EnvironmentValue>(), sheetInputs(sensor, UnitType.TemperatureUnit.Celsius))
     }
 
     private fun environmentValue(unitType: UnitType) = EnvironmentValue(

@@ -330,6 +330,7 @@ class VisibleMeasurementsViewModel(
             is UnitType.HumidityUnit -> alarms.firstOrNull { it.type == AlarmType.HUMIDITY }
             is UnitType.PressureUnit -> alarms.firstOrNull { it.type == AlarmType.PRESSURE }
             UnitType.AirQuality.AqiIndex -> alarms.firstOrNull { it.type == AlarmType.AQI }
+            UnitType.MouldRisk.Index -> alarms.firstOrNull { it.type == AlarmType.MOULD_INDEX }
             UnitType.CO2.Ppm -> alarms.firstOrNull { it.type == AlarmType.CO2 }
             UnitType.Luminosity.Lux -> alarms.firstOrNull { it.type == AlarmType.LUMINOSITY }
             UnitType.MovementUnit.MovementsCount -> alarms.firstOrNull { it.type == AlarmType.MOVEMENT }

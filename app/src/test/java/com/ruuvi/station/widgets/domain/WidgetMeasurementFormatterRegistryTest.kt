@@ -117,6 +117,8 @@ class WidgetMeasurementFormatterRegistryTest {
             WidgetType.PM100 to "pm10",
             WidgetType.VOC to "voc",
             WidgetType.PRESSURE_INHG to "pressure-inhg",
+            // 20 °C and 50% RH is far below the reference humidity: the score clamps to 0.
+            WidgetType.MOULD_INDEX to "0/100",
         )
 
         val formatted = registry.format(WidgetType.entries, fullSnapshot())
@@ -141,7 +143,7 @@ class WidgetMeasurementFormatterRegistryTest {
         val formatted = registry.format(WidgetType.entries, emptySnapshot())
 
         formatted.forEach { measurement ->
-            val expectedValue = if (measurement.type == WidgetType.AIR_QUALITY) {
+            val expectedValue = if (measurement.type == WidgetType.AIR_QUALITY || measurement.type == WidgetType.MOULD_INDEX) {
                 "-/100"
             } else {
                 "-"
@@ -157,6 +159,25 @@ class WidgetMeasurementFormatterRegistryTest {
                 measurement.unit,
             )
         }
+    }
+
+    @Test
+    fun `mould risk index uses calibrated inputs and the card's rounding out of one hundred`() {
+        fun format(temperature: Double?, humidity: Double?) = registry.format(
+            WidgetType.MOULD_INDEX,
+            emptySnapshot(temperatureCelsius = temperature, relativeHumidityPercent = humidity),
+        ).sensorValue
+
+        // At 20 °C the reference humidity is 80%: 50 + 2.5 * (RH - 80).
+        assertEquals("75/100", format(20.0, 90.0))
+        assertEquals("50/100", format(20.0, 80.0))
+        // An exact half rounds up like the card: 52.5 shows as 53.
+        assertEquals("53/100", format(20.0, 81.0))
+        // Outside 0–50 °C, or without humidity, the index is unavailable, never 0.
+        assertEquals("-/100", format(0.0, 95.0))
+        assertEquals("-/100", format(50.0, 95.0))
+        assertEquals("-/100", format(20.0, null))
+        assertEquals("-/100", format(Double.NaN, 90.0))
     }
 
     @Test
