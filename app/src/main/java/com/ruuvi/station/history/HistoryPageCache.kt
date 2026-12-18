@@ -248,9 +248,17 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
             expired.forEach { file(it).discard() }
         }
     }
+    /** Whether any downloaded history, current or awaiting import, is on this device. */
+    fun exists() = root.isDirectory || legacyRoot?.isDirectory == true
     /** Delete every other session's archive and, in [scope], every sensor not listed.
-     * Nothing is opened or imported: a device without an archive has nothing to sweep. */
+     * Pages still waiting in the old cache are imported first so the same rule reaches
+     * them, and the old copy, which nothing reads after the import, is removed.
+     * A device without any archive has nothing to sweep and nothing is created. */
     suspend fun retain(scope: String?, sensors: Set<String>) = mutex.withLock {
+        if (legacyRoot?.isDirectory == true) {
+            open()
+            if (!legacyRoot.deleteRecursively()) throw IOException("History storage removal failed")
+        }
         if (!root.isDirectory) return@withLock
         val session = scope?.let(::hash); val keys = sensors.map(::hash).toSet()
         for (directory in root.listFiles().orEmpty()) {

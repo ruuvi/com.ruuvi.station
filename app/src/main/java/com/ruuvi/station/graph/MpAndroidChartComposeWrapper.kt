@@ -387,8 +387,11 @@ fun ChartViewPrototype(
                     (view.marker as ChartMarkerView).getFrom = { from }
                     (view.renderer as HistoryLineChartRenderer).renderedStyle = drawingStyle
                     view.invalidate()
-                } else if (history == null && (view.data == null || view.highestVisibleX >= view.data.xMax)) {
+                } else if (history == null && (renderer != null || view.data == null || view.highestVisibleX >= view.data.xMax)) {
+                    // A chart reused from the cloud graph always takes the local data, wherever
+                    // it was zoomed: its old readings and viewport belong to another timeline.
                     addDataToChart(context, chartData, view, "", graphDrawDots, limits, from, to)
+                    if (renderer != null) view.fitScreen()
                     (view.marker as ChartMarkerView).getFrom = { from }
                 }
 

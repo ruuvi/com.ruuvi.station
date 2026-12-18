@@ -114,12 +114,29 @@ class HistoryDatabaseTest {
         TagSensorReading(ruuviTagId = "local", createdAt = Date(phone - 9 * day)).save()
         TagSensorReading(ruuviTagId = "cloud", createdAt = Date(server - 91 * day)).save()
         TagSensorReading(ruuviTagId = "cloud", createdAt = Date(server - 93 * day)).save()
+        // Readings whose settings row is gone, or that name no sensor, are local readings.
+        TagSensorReading(ruuviTagId = "removed", createdAt = Date(phone - 11 * day)).save()
+        TagSensorReading(ruuviTagId = null, createdAt = Date(phone - 11 * day)).save()
+        TagSensorReading(ruuviTagId = "removed", createdAt = Date(phone - 9 * day)).save()
         val repository = SensorHistoryRepository()
         fun remaining(id: String) = repository.getHistory(id, Date(0)).size
         // Bluetooth cleanup knows only the phone clock, here more than a plan ahead.
         repository.pruneExpired(phone, null)
         assertEquals(1, remaining("local"))
         assertEquals(2, remaining("cloud"))
+        assertEquals(1, remaining("removed"))
+        assertEquals(4L, repository.countAll()) // Two cloud, one local, one removed.
+        // Each batch is found through the sensor-and-date index, never by scanning the table.
+        for (query in listOf(SensorHistoryRepository.expiredReadingsQuery(false).replace("= ?", "= 'cloud'"),
+            SensorHistoryRepository.expiredReadingsQuery(true))) {
+            FlowManager.getDatabase(LocalDatabase::class.java).writableDatabase
+                .rawQuery("EXPLAIN QUERY PLAN " + query.replace("< ?", "< 1"), null).use { cursor ->
+                    val details = mutableListOf<String>()
+                    while (cursor.moveToNext()) details += cursor.getString(cursor.getColumnIndex("detail"))
+                    assertTrue(details.toString(), details.any { it.contains("INDEX") })
+                    assertFalse(details.toString(), details.any { it.contains("SCAN TagSensorReading") && !it.contains("INDEX") })
+                }
+        }
         // Server time expires the cloud sensor and, alone, leaves local sensors untouched.
         TagSensorReading(ruuviTagId = "local", createdAt = Date(server - 20 * day)).save()
         repository.pruneExpired(null, server)
@@ -195,6 +212,25 @@ class HistoryDatabaseTest {
         org.mockito.kotlin.whenever(fixture.tokens.getTokenInfo()).thenReturn(null)
         fixture.repository.removeObsolete()
         assertTrue(fixture.archive.walkTopDown().none { it.name == "index.json" })
+    }
+    @Test fun `clear by sensor deletes saved pages with the feature off and creates nothing without an archive`() = kotlinx.coroutines.runBlocking {
+        val fixture = Fixture(enabled = false); val window = HistoryWindow(100, 200)
+        fixture.repository.remove(cloudSensor)
+        assertFalse(java.io.File(fixture.archive, "RuuviGraphHistory-v4").exists())
+        fixture.pages().save(HistoryPage(cloudSensor, listOf(HistoryReading(200, "00", null))),
+            HistoryQuery(cloudSensor, window, HistoryMode.DENSE), window, sessionScope, 1000)
+        // A sensor that is not a cloud sensor has no archive to clear or mark.
+        fixture.repository.remove("FA:00:00:00:00:09")
+        assertEquals(1, fixture.archive.walkTopDown().count { it.name == "index.json" })
+        fixture.repository.remove(cloudSensor)
+        assertTrue(fixture.pages().candidates(sessionScope, cloudSensor, 1000).isEmpty())
+    }
+    @Test fun `allowance is stored under the session that asked for it`() = kotlinx.coroutines.runBlocking {
+        val fixture = Fixture()
+        val next = com.ruuvi.station.network.data.NetworkTokenInfo("other@example.invalid", "other-token")
+        // The account changes between two reads of the session.
+        org.mockito.kotlin.whenever(fixture.tokens.getTokenInfo()).thenReturn(session, next)
+        assertEquals(sessionScope, fixture.repository.access(cloudSensor, cachedFirst = true).scope)
     }
     @Test fun `cloud readings wait for server time whether or not longer history is enabled`() {
         for (enabled in listOf(true, false)) {

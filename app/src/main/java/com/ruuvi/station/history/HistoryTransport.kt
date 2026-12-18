@@ -97,7 +97,9 @@ class HistoryTransport(private val client: OkHttpClient = OkHttpClient.Builder()
                     val result = runCatching {
                         response.use {
                             clock.observe(endpoint, it.header("Date"))
-                            if (it.code != 200) throw HistoryFailure.Http(it.code, retryAfter(it.header("Retry-After")))
+                            // A date is the server's: measure it against the clock this response just set.
+                            if (it.code != 200) throw HistoryFailure.Http(it.code, retryAfter(it.header("Retry-After"),
+                                clock.serverMillis(endpoint) ?: System.currentTimeMillis()))
                             val body = it.body ?: throw HistoryFailure.Invalid()
                             if (body.contentLength() > MAX_BYTES) throw HistoryFailure.Invalid()
                             body.byteStream().use { input ->

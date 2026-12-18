@@ -187,7 +187,7 @@ class ExportDataPreparator(
                 row.add(humidityConverter.toDewCelsius?.roundHalfUp(2))
                 row.add(humidityConverter.toDewFahrenheit?.roundHalfUp(2))
                 row.add(humidityConverter.toDewKelvin?.roundHalfUp(2))
-            }
+            } else repeat(3) { row.add(null) } // Keep later cells under their headers.
         }
 
         // Pressure
@@ -213,7 +213,7 @@ class ExportDataPreparator(
                         UnitType.PressureUnit.InchHg
                     )
                 ) // inHg
-            }
+            } else repeat(4) { row.add(null) }
         }
 
         // Movements (format 5)

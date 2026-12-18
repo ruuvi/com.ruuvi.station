@@ -86,6 +86,17 @@ class HistoryClockTest {
         assertEquals(backend.now * 1000, clock.serverMillis(endpoint))
     }
 
+    @Test fun `a retry date is measured against the server clock even when the phone is a day ahead`() = runBlocking {
+        val server = 1_800_000_000L
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(429).message("fixture")
+                .header("Date", date(server)).header("Retry-After", date(server + 30)).body("{}".toResponseBody()).build()
+        }.build()
+        val transport = HistoryTransport(client, HistoryClock({ 0 }, { (server + 86400) * 1000 }))
+        try { transport.allowance(sensor, endpoint, "synthetic"); fail("Expected the throttled response") }
+        catch (error: HistoryFailure.Http) { assertEquals(30_000L, error.retryAfterMillis) }
+    }
+
     @Test fun `HTTP date parsing is independent of Buddhist locale and timezone`() {
         val oldLocale = Locale.getDefault(); val oldZone = TimeZone.getDefault()
         try {

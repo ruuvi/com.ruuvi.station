@@ -160,7 +160,9 @@ class SensorCardViewModel(
                     historySetupFailed.value = sensorId
                     HistoryDiagnostics.failure("access", error)
                     if (error is HistoryFailure.Access || error is HistoryFailure.Http && error.status in listOf(401, 403)) {
-                        historyAccess?.let { repository.remove(it) }
+                        // After a swipe the last access may still be another sensor's.
+                        historyAccess?.takeIf { it.sensor == sensorId }?.let { repository.remove(it) }
+                            ?: repository.remove(sensorId)
                         historyController.stop(clear = true)
                         historyExportJob?.cancel()
                         historyAccess = null; _historyDays.value = 0
@@ -423,7 +425,8 @@ class SensorCardViewModel(
     }
 
     fun historyUpdater(sensorId: String): Flow<MutableList<ChartContainer>> = historyDays.flatMapLatest { days ->
-        val sensor = tagDetailsInteractor.getTagById(sensorId)
+        // The graph collects on the main thread; the lookup reads the database.
+        val sensor = withContext(Dispatchers.IO) { tagDetailsInteractor.getTagById(sensorId) }
         if (days > 0 && sensor != null && usesLongerHistory(sensor)) progressiveChartData(sensorId)
         else legacyHistoryUpdater(sensorId)
     }
@@ -804,8 +807,10 @@ class SensorCardViewModel(
                 // A cancelled export may still be saving its last page: wait before deleting.
                 export?.join()
                 if (historyState.value.sensor == sensorId) historyController.clear()
-                access?.let { progressiveHistory?.remove(it) }
-                sensorHistoryRepository.removeForSensor(sensorId)
+                // Also without an allowance or with the feature off: pages saved earlier must go too.
+                access?.let { progressiveHistory?.remove(it) } ?: progressiveHistory?.remove(sensorId)
+                // Wait for the delete: an export or redraw right after must not read these rows.
+                withContext(Dispatchers.IO) { sensorHistoryRepository.deleteForSensor(sensorId) }
                 tagDetailsInteractor.clearLastSync(sensorId)
                 preferencesRepository.clearLastAutomaticGattSyncAttempt(sensorId)
                 historySetupFailed.value = null

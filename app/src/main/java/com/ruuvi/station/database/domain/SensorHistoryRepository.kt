@@ -10,6 +10,7 @@ import com.raizlabs.android.dbflow.structure.database.DatabaseWrapper
 import com.ruuvi.station.database.tables.SensorSettings
 import com.ruuvi.station.database.tables.TagSensorReading
 import com.ruuvi.station.database.tables.TagSensorReading_Table
+import com.ruuvi.station.history.HistoryRetention
 import timber.log.Timber
 import java.util.*
 import kotlinx.coroutines.*
@@ -42,29 +43,53 @@ class SensorHistoryRepository(
         }
     }
 
-    /** One bounded write transaction per batch; resolve the current owner allowance inside every delete.
-     * A null clock leaves that kind of sensor untouched: SQL never finds a reading older than NULL. */
+    /** Each sensor's cutoff is resolved first; every delete then seeks on the
+     * (ruuviTagId, createdAt) index in bounded batches, one write transaction each. A pass
+     * with nothing to delete never scans the table, however much history the plans keep.
+     * A null clock or an unknown cloud allowance leaves that sensor's readings untouched. */
     internal suspend fun pruneExpired(deviceMillis: Long?, serverMillis: Long?) {
         val database = FlowManager.getDatabase(LocalDatabase::class.java).writableDatabase
+        val day = 86_400_000L
+        val localCutoff = deviceMillis?.minus(HistoryRetention.LOCAL_DAYS * day)
+        val cutoffs = mutableMapOf<String, Long?>()
+        database.rawQuery("SELECT id, networkSensor, maxHistoryDays FROM SensorSettings", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val cloud = cursor.getInt(1) == 1
+                val days = HistoryRetention.days(cloud, if (cursor.isNull(2)) null else cursor.getInt(2))
+                val now = if (cloud) serverMillis else deviceMillis
+                cutoffs[cursor.getString(0)] = if (days != null && now != null) now - days * day else null
+            }
+        }
+        // Readings can outlive their settings row or lack a sensor: list who has readings,
+        // one index seek per sensor, and treat the unknown ones as local.
+        val sensors = mutableListOf<String?>(null)
         while (true) {
-            currentCoroutineContext().ensureActive()
-            var deleted = 0
-            database.beginTransaction()
-            try {
-                database.execSQL("""DELETE FROM TagSensorReading WHERE id IN (
-                    SELECT r.id FROM TagSensorReading r LEFT JOIN SensorSettings s ON s.id = r.ruuviTagId
-                    WHERE r.createdAt < CASE
-                        WHEN s.networkSensor = 1 THEN ${serverMillis ?: "NULL"} - 86400000 * CASE
-                            WHEN s.maxHistoryDays > 0 THEN s.maxHistoryDays
-                            WHEN s.maxHistoryDays = 0 THEN 10 ELSE NULL END
-                        ELSE ${deviceMillis ?: "NULL"} - 86400000 * 10 END LIMIT 5000)""")
-                database.rawQuery("SELECT changes()", null).use { cursor ->
-                    if (cursor.moveToFirst()) deleted = cursor.getInt(0)
-                }
-                database.setTransactionSuccessful()
-            } finally { database.endTransaction() }
-            if (deleted < 5000) return
-            yield()
+            val after = sensors.last()
+            val next = database.rawQuery("SELECT MIN(ruuviTagId) FROM TagSensorReading" +
+                if (after == null) "" else " WHERE ruuviTagId > ?", after?.let { arrayOf(it) }).use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
+            } ?: break
+            sensors += next
+        }
+        for (sensor in sensors) {
+            val cutoff = (if (sensor != null && sensor in cutoffs) cutoffs[sensor] else localCutoff) ?: continue
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                var deleted = 0L
+                database.beginTransaction()
+                try {
+                    val statement = database.compileStatement("DELETE FROM TagSensorReading WHERE id IN (" +
+                        expiredReadingsQuery(sensor == null) + ")")
+                    try {
+                        if (sensor != null) statement.bindString(1, sensor)
+                        statement.bindLong(if (sensor != null) 2 else 1, cutoff)
+                        deleted = statement.executeUpdateDelete()
+                    } finally { statement.close() }
+                    database.setTransactionSuccessful()
+                } finally { database.endTransaction() }
+                if (deleted < PRUNE_BATCH) break
+                yield()
+            }
         }
     }
 
@@ -152,6 +177,14 @@ class SensorHistoryRepository(
             .orderBy(TagSensorReading_Table.createdAt, false)
             .limit(limit)
             .queryList()
+
+    /** Returns after the readings are gone; [removeForSensor] only queues the delete. */
+    fun deleteForSensor(sensorId: String) {
+        SQLite.delete()
+            .from(TagSensorReading::class.java)
+            .where(TagSensorReading_Table.ruuviTagId.eq(sensorId))
+            .execute()
+    }
 
     fun removeForSensor(sensorId: String) {
         SQLite.delete()
@@ -249,6 +282,10 @@ class SensorHistoryRepository(
     }
 
     companion object {
+        private const val PRUNE_BATCH = 5000
+        /** One batch of a sensor's readings older than its cutoff, found through the index. */
+        internal fun expiredReadingsQuery(withoutSensor: Boolean) = "SELECT id FROM TagSensorReading WHERE ruuviTagId " +
+            (if (withoutSensor) "IS NULL" else "= ?") + " AND createdAt < ? LIMIT $PRUNE_BATCH"
         const val POINT_THRESHOLD = 1000
         const val HIGH_DENSITY_INTERVAL_MINUTES = 15
         // Rows per insert statement: about 300 bytes each, far below SQLite's 1 MB statement limit.

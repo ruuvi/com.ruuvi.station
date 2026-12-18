@@ -126,6 +126,24 @@ class HistoryPersistenceTest {
         assertFalse(absent.exists())
     }
 
+    @Test fun `sweep reaches pages still waiting in the old cache and removes the old copy`() = runBlocking {
+        val legacy = folder.newFolder(); val root = File(folder.newFolder(), "never-opened")
+        val signedOut = HistoryPageCache.hash("signed-out-session")
+        val raw = Gson().toJson(HistoryPageCache.Cached(page))
+        val entries = listOf(scope, signedOut).map { session ->
+            val id = UUID.randomUUID().toString()
+            File(legacy, "$id.json").writeText(raw)
+            HistoryPageCache.Entry(id, session, HistoryPageCache.hash(sensor), HistoryMode.DENSE, 100, 200, 1000, raw.toByteArray().size.toLong())
+        }
+        File(legacy, "index.json").writeText(Gson().toJson(entries))
+        HistoryPageCache(root, legacyRoot = legacy).retain(scope, setOf(sensor))
+        assertFalse(legacy.exists())
+        val reopened = HistoryPageCache(root, legacyRoot = legacy)
+        assertEquals(page, reopened.read(reopened.candidates(scope, sensor, 1000).single(), sensor)!!.page)
+        assertTrue(reopened.candidates(signedOut, sensor, 1000).isEmpty())
+        assertEquals(1, root.walkTopDown().count { it.name == "index.json" })
+    }
+
     @Test fun `clear keeps selected graph empty through polling gestures and timers until explicit sync`() = runTest {
         val controller = HistoryController(this, clock = { 200_000 + testScheduler.currentTime })
         var requests = 0

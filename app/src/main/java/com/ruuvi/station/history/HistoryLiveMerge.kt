@@ -1,16 +1,28 @@
 package com.ruuvi.station.history
 
-/** Timer updates may read only the new tail. An evicted raw archive must not erase the retained plot. */
+/** Timer updates may read only the new tail. An evicted raw archive must not erase the retained plot.
+ * This load wins wherever it checked, which includes the unsettled overlap before the previous
+ * window's end, so a reading that arrived late is drawn; the previous plot fills only the rest. */
 fun HistoryPlot.preservingLoadedHistory(previous: HistoryPlot): HistoryPlot {
     if (!statisticsPartial) return this
     val combinedCoverage = HistoryRanges()
     (previous.coverage + coverage).mapNotNull { it.intersect(window) }.forEach(combinedCoverage::insert)
     val merged = (previous.samples.keys + samples.keys).associateWith { metric ->
-        val old = previous.samples[metric].orEmpty().filter { it.timestamp in window }
-        val tail = samples[metric].orEmpty().filter { it.timestamp > previous.window.until }
-        val offset = if (old.isEmpty() || tail.isEmpty()) 0 else
-            old.last().segment + (if (tail.first().timestamp - old.last().timestamp > 3600) 1 else 0) - tail.first().segment
-        reduceLiveSamples(old + tail.map { it.copy(segment = it.segment + offset) }, window)
+        val old = previous.samples[metric].orEmpty().filter { row -> row.timestamp in window && coverage.none { row.timestamp in it } }
+        val points = (old.map { it to false } + samples[metric].orEmpty().map { it to true }).sortedBy { it.first.timestamp }
+        // Segment numbers are local to each plot: keep each plot's own breaks, and join the
+        // two plots where their neighbouring readings are at most an hour apart.
+        var segment = 0
+        val stitched = points.mapIndexed { index, (sample, fresh) ->
+            if (index > 0) {
+                val (before, beforeFresh) = points[index - 1]
+                val joins = if (beforeFresh == fresh) before.segment == sample.segment
+                    else sample.timestamp - before.timestamp <= 3600
+                if (!joins) segment++
+            }
+            sample.copy(segment = segment)
+        }
+        reduceLiveSamples(stitched, window)
     }
     return copy(samples = merged, coverage = combinedCoverage.ranges)
 }

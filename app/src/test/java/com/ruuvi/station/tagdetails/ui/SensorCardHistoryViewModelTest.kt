@@ -82,6 +82,8 @@ class SensorCardHistoryViewModelTest {
     private val gattInteractor = mock<BluetoothGattInteractor>()
     private val repository = mock<ProgressiveHistoryRepository>()
     private val exporter = mock<HistoryRecordExporter>()
+    private val details = mock<TagDetailsInteractor>()
+    private val localHistory = mock<SensorHistoryRepository>()
     private val gatt = MutableStateFlow<GattSyncStatus?>(null)
     private val viewModels = mutableListOf<SensorCardViewModel>()
     private val requests = AtomicInteger()
@@ -121,7 +123,6 @@ class SensorCardHistoryViewModelTest {
 
     private fun viewModel(savedHours: Int = 24): SensorCardViewModel {
         whenever(appSettings.getGraphViewPeriod()).thenReturn(savedHours)
-        val details = mock<TagDetailsInteractor>()
         whenever(details.getTagById(sensor.id)).thenReturn(sensor)
         val sync = mock<NetworkDataSyncInteractor>()
         whenever(sync.syncInProgressFlow).thenReturn(MutableStateFlow(false))
@@ -131,7 +132,7 @@ class SensorCardHistoryViewModelTest {
         val alarms = mock<AlarmRepository>()
         whenever(alarms.getActiveAlarms(any())).thenReturn(emptyList())
         return SensorCardViewModel(SensorCardViewModelArguments(sensor.id), tags, details, sync, appSettings,
-            mock<PreferencesRepository>(), gattInteractor, mock<SensorHistoryRepository>(), mock<CsvExporter>(),
+            mock<PreferencesRepository>(), gattInteractor, localHistory, mock<CsvExporter>(),
             mock<XlsxExporter>(), mock<NfcResultInteractor>(), alarms, mock<UnitsConverter>(), repository, exporter)
             .also(viewModels::add)
     }
@@ -158,6 +159,31 @@ class SensorCardHistoryViewModelTest {
         observer.cancelAndJoin(); collector.cancelAndJoin()
     }
 
+    @Test fun `refused first check after a swipe deletes that sensor's archive, never the previous sensor's`() = runBlocking {
+        val other = sensor.copy(id = "FA:00:00:00:00:02")
+        whenever(details.getTagById(other.id)).thenReturn(other)
+        whenever(gattInteractor.getSyncStatusFlow(other.id)).thenReturn(MutableStateFlow(null))
+        whenever(repository.access(eq(other.id), any(), any())) doAnswer { throw HistoryFailure.Access() }
+        val viewModel = viewModel()
+        val first = launch(main) { viewModel.observeLongerHistory(sensor.id) }
+        await { viewModel.historyState.value.overview?.complete == true }
+        first.cancelAndJoin()
+        val second = launch(main) { viewModel.observeLongerHistory(other.id) }
+        verifyBlocking(repository, timeout(5000)) { remove(other.id) }
+        verifyBlocking(repository, never()) { remove(any<ProgressiveHistoryRepository.Access>()) }
+        second.cancelAndJoin()
+    }
+
+    @Test fun `clear without an allowance deletes saved pages by sensor and waits for the local delete`() = runBlocking {
+        val viewModel = viewModel()
+        val cleared = launch(main) { viewModel.getChartCleared(sensor.id).collect { } }
+        withContext(main) { viewModel.removeTagData(sensor.id) }
+        verifyBlocking(repository, timeout(5000)) { remove(sensor.id) }
+        verify(localHistory, timeout(5000)).deleteForSensor(sensor.id)
+        verify(localHistory, never()).removeForSensor(any())
+        cleared.cancelAndJoin()
+    }
+
     @Test fun `shorter plan limits the requested window without replacing the saved duration`() = runBlocking {
         val viewModel = viewModel(savedHours = 26304)
         val observer = launch(main) { viewModel.observeLongerHistory(sensor.id) }
@@ -176,7 +202,7 @@ class SensorCardHistoryViewModelTest {
             started.complete(Unit)
             try { awaitCancellation() } finally { withContext(NonCancellable) { delay(300); exportFinished.set(true) } }
         }
-        whenever(repository.remove(any())) doSuspendableAnswer {
+        whenever(repository.remove(any<ProgressiveHistoryRepository.Access>())) doSuspendableAnswer {
             removedAfterExport.set(exportFinished.get()); removing.complete(Unit); delay(400)
         }
         val viewModel = viewModel()

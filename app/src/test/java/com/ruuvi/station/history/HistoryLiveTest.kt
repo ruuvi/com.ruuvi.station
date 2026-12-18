@@ -52,7 +52,7 @@ class HistoryLiveTest {
                 println("Live synthetic request failure: ${error.javaClass.simpleName}; status=${(error as? HistoryFailure.Http)?.status}")
                 throw error
             } finally { networkMillis += (System.nanoTime() - start) / 1_000_000 }
-        }, { now })
+        }, { now }, settleSeconds = 0) // Archive fidelity, not recency: the warm run must need no HTTP.
         val scope = HistoryPageCache.hash("live-synthetic-verification")
         val decode: HistoryDecode = { row ->
             val value = TagSensorReading(BluetoothLibrary.decode(sensor, row.data, row.rssi ?: 0), Date(row.timestamp * 1000))

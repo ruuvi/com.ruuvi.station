@@ -89,21 +89,24 @@ class ProgressiveHistoryRepository(
     fun enabled() = flags.isFeatureEnabled(FeatureFlag.LONGER_HISTORY)
     fun presets() = flags.isFeatureEnabled(FeatureFlag.HISTORY_DURATION_PRESETS)
     private fun endpoint() = if (preferences.isDevServerEnabled()) "https://testnet.ruuvi.com/" else "https://network.ruuvi.com/"
-    private fun scope(): String? = tokens.getTokenInfo()?.let { HistoryPageCache.hash("${it.email.lowercase()}|${it.token}|${endpoint()}") }
+    private fun scope(session: com.ruuvi.station.network.data.NetworkTokenInfo? = tokens.getTokenInfo(), endpoint: String = endpoint()): String? =
+        session?.let { HistoryPageCache.hash("${it.email.lowercase()}|${it.token}|$endpoint") }
     private fun authorize(access: Access) {
         if (!enabled() || scope() != access.scope || settings.getSensorSettings(access.sensor)?.networkSensor != true) throw HistoryFailure.Access()
     }
     suspend fun access(sensor: String, cachedFirst: Boolean = false, fresh: Boolean = false): Access = withContext(Dispatchers.IO) {
         if (!enabled()) throw HistoryFailure.Access()
+        // One snapshot of the session: the token that asks and the scope that stores must match.
         val token = tokens.getTokenInfo() ?: throw HistoryFailure.Access()
-        val scope = scope() ?: throw HistoryFailure.Access()
+        val endpoint = endpoint()
+        val scope = scope(token, endpoint) ?: throw HistoryFailure.Access()
         var configuration = settings.getSensorSettings(sensor)?.takeIf { it.networkSensor } ?: throw HistoryFailure.Access()
         val key = HistoryPageCache.hash("$scope|$sensor")
         var days = configuration.maxHistoryDays
         val now = nowMillis()
         if (days == null || fresh || (!cachedFirst && (!hasServerTime() || now - (lastAllowanceCheck[key] ?: 0) >= 60000))) {
             try {
-                val latest = transport.allowance(sensor, endpoint(), token.token)
+                val latest = transport.allowance(sensor, endpoint, token.token)
                 if (scope() != scope) throw HistoryFailure.Access()
                 days = latest
                 SQLite.update(SensorSettings::class.java).set(SensorSettings_Table.maxHistoryDays.eq(latest))
@@ -119,7 +122,7 @@ class ProgressiveHistoryRepository(
             lastAllowanceCheck[key] = nowMillis()
         }
         if (!cachedFirst && hasServerTime()) { pruneCache(); local.schedulePruning(nowMillis()) }
-        Access(sensor, scope, endpoint(), (days ?: 0).coerceIn(0, HistoryWindow.MAX_DAYS),
+        Access(sensor, scope, endpoint, (days ?: 0).coerceIn(0, HistoryWindow.MAX_DAYS),
             configuration.temperatureOffset ?: 0.0, configuration.humidityOffset ?: 0.0, configuration.pressureOffset ?: 0.0)
     }
     private fun stream(access: Access, reanchorPreview: Boolean = false): HistoryStream = HistoryStream(cache, { query ->
@@ -181,4 +184,11 @@ class ProgressiveHistoryRepository(
         HistoryWindow(maxOf(0, now - (window.until - window.since)), now)
     }
     suspend fun remove(access: Access) = withContext(Dispatchers.IO) { cache.remove(access.scope, access.sensor) }
+    /** Delete a cloud sensor's downloaded pages and previews in the current session. It needs
+     * neither the feature switched on nor an allowance: Clear and refused access also apply
+     * to history downloaded earlier. Without any archive on the device nothing is created. */
+    suspend fun remove(sensor: String) = withContext(Dispatchers.IO) {
+        val scope = scope() ?: return@withContext
+        if (cache.exists() && settings.getSensorSettings(sensor)?.networkSensor == true) cache.remove(scope, sensor)
+    }
 }

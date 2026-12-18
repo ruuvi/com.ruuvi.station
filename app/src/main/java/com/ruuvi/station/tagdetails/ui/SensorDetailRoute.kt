@@ -807,7 +807,9 @@ private fun ColumnScope.SensorHistoryContent(
         HistoryStatus(
             failed = cloudHistoryStatus && (historySetupError == sensor.id || historyState.failureFor(sensor.id)),
             exporting = exporting,
-            custom = historyCustom.takeIf { cloudHistoryStatus },
+            // The dates this sensor really shows: a selection is clipped to its plan.
+            custom = historyCustom?.let { historyState.timeline.takeIf { historyState.sensor == sensor.id } ?: it }
+                .takeIf { cloudHistoryStatus },
             retry = viewModel::retryLongerHistory,
             cancel = viewModel::cancelHistoryExport)
     }

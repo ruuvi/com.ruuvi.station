@@ -158,6 +158,25 @@ class HistoryPipelineTest {
         }
     }
 
+    @Test fun `partial refresh draws a late reading from the rechecked overlap and keeps older points`() {
+        fun plot(window: HistoryWindow, coverage: HistoryWindow, partial: Boolean, vararg times: Long) = HistoryPlot(window,
+            samples = mapOf("t" to times.map { HistorySample(it, 20.0, 0) }), coverage = listOf(coverage),
+            complete = true, statisticsPartial = partial)
+        val previous = plot(HistoryWindow(0, 1000), HistoryWindow(0, 1000), false, 100, 900)
+        // The archive below 401 is gone; the request rechecked 401..1060 and found 950, stored late.
+        val next = plot(HistoryWindow(60, 1060), HistoryWindow(401, 1060), true, 900, 950, 1050)
+        val merged = next.preservingLoadedHistory(previous)
+        assertEquals(listOf(100L, 900L, 950L, 1050L), merged.samples.getValue("t").map { it.timestamp })
+        assertEquals(setOf(0), merged.samples.getValue("t").map { it.segment }.toSet())
+        assertEquals(listOf(HistoryWindow(60, 1060)), merged.coverage)
+        // A reading the server no longer returns inside the rechecked range is not kept.
+        val corrected = plot(HistoryWindow(60, 1060), HistoryWindow(401, 1060), true, 1050).preservingLoadedHistory(previous)
+        assertEquals(listOf(100L, 1050L), corrected.samples.getValue("t").map { it.timestamp })
+        // Plots more than an hour apart stay separate lines.
+        val far = plot(HistoryWindow(60, 9000), HistoryWindow(5000, 9000), true, 8000).preservingLoadedHistory(previous)
+        assertEquals(listOf(0, 0, 1), far.samples.getValue("t").map { it.segment })
+    }
+
     @Test fun `minute refresh reuses archive and queries only unsettled tail or moving mode boundary`() = runBlocking {
         var now = 2_000_000L
         val queries = mutableListOf<HistoryQuery>()
