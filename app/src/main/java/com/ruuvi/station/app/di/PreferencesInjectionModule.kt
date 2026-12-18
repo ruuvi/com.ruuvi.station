@@ -12,7 +12,7 @@ object PreferencesInjectionModule {
         bind<Preferences>() with singleton { Preferences(instance()) }
 
         bind<PreferencesRepository>() with singleton {
-            PreferencesRepository(instance())
+            PreferencesRepository(instance(), localeInteractor = instance())
         }
     }
 }
