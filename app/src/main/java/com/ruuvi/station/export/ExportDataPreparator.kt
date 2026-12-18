@@ -72,12 +72,18 @@ class ExportDataPreparator(
         val name = sensorSettingsRepository.getSensorSettings(sensorId)?.name.orEmpty()
         val air = dataFormatIsAir(tag.dataFormat)
         val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-        return StreamingSchema(name, buildColumns(tag, tag.dataFormat, air)) {
-            buildRow(tag, it, tag.dataFormat, air, formatter)
+        // The latest reading alone may lack a value that older rows have. A column is left
+        // out only when no stored reading has it either, as for a sensor without that probe.
+        val humidity = tag.humidity != null || sensorHistoryRepository.hasHumidity(sensorId)
+        val pressure = tag.pressure != null || sensorHistoryRepository.hasPressure(sensorId)
+        return StreamingSchema(name, buildColumns(tag, tag.dataFormat, air, humidity, pressure)) {
+            buildRow(tag, it, tag.dataFormat, air, formatter, humidity, pressure)
         }
     }
 
-    private fun buildColumns(tagEntity: RuuviTagEntity, dataFormat: Int, isAir: Boolean): List<ExportColumn> {
+    private fun buildColumns(tagEntity: RuuviTagEntity, dataFormat: Int, isAir: Boolean,
+                             humidity: Boolean = tagEntity.humidity != null,
+                             pressure: Boolean = tagEntity.pressure != null): List<ExportColumn> {
         val columns = mutableListOf<ExportColumn>()
 
         // Date
@@ -100,7 +106,7 @@ class ExportDataPreparator(
         columns.add(ExportColumn("${context.getString(R.string.temperature)} (${context.getString(R.string.temperature_fahrenheit_unit)})"))
         columns.add(ExportColumn("${context.getString(R.string.temperature)} (${context.getString(R.string.temperature_kelvin_unit)})"))
 
-        if (tagEntity.humidity != null) {
+        if (humidity) {
             // Humidity
             columns.add(ExportColumn("${context.getString(R.string.rel_humidity)} (${context.getString(R.string.humidity_relative_unit)})"))
             columns.add(ExportColumn("${context.getString(R.string.abs_humidity)} (${context.getString(R.string.humidity_absolute_unit)})"))
@@ -111,7 +117,7 @@ class ExportDataPreparator(
             columns.add(ExportColumn("${context.getString(R.string.dewpoint)} (${context.getString(R.string.temperature_kelvin_unit)})"))
         }
 
-        if (tagEntity.pressure != null) {
+        if (pressure) {
             // Pressure in all units
             columns.add(ExportColumn("${context.getString(R.string.pressure)} (${context.getString(R.string.pressure_hpa_unit)})"))
             columns.add(ExportColumn("${context.getString(R.string.pressure)} (${context.getString(R.string.pressure_pa_unit)})"))
@@ -147,7 +153,9 @@ class ExportDataPreparator(
         return columns
     }
 
-    private fun buildRow(tagEntity: RuuviTagEntity, reading: TagSensorReading, dataFormat: Int, isAir: Boolean, formatter: SimpleDateFormat = dateFormat): List<Any?> {
+    private fun buildRow(tagEntity: RuuviTagEntity, reading: TagSensorReading, dataFormat: Int, isAir: Boolean, formatter: SimpleDateFormat = dateFormat,
+                         humidity: Boolean = tagEntity.humidity != null,
+                         pressure: Boolean = tagEntity.pressure != null): List<Any?> {
         val row = mutableListOf<Any?>()
 
         // Date
@@ -171,7 +179,7 @@ class ExportDataPreparator(
         row.add(tempC?.let { celsiusToFahrenheit(it).roundHalfUp(2) })
         row.add(tempC?.let { celsiusToKelvin(it).roundHalfUp(2) })
 
-        if (tagEntity.humidity != null) {
+        if (humidity) {
             // Humidity
             val relHumidity = reading.humidity
             row.add(relHumidity?.roundHalfUp(2))
@@ -191,7 +199,7 @@ class ExportDataPreparator(
         }
 
         // Pressure
-        if (tagEntity.pressure != null) {
+        if (pressure) {
             val pressurePa = reading.pressure
             if (pressurePa != null) {
                 row.add(

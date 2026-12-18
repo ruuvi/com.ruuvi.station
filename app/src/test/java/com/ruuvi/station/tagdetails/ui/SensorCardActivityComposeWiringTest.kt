@@ -54,7 +54,7 @@ class SensorCardActivityComposeWiringTest {
         whenever(viewModel.sensorsFlow).thenReturn(MutableStateFlow(emptyList()))
         whenever(viewModel.selectedSensor).thenReturn(MutableStateFlow(null))
         whenever(viewModel.chartViewPeriod).thenReturn(MutableStateFlow(Period.Day1))
-        whenever(viewModel.historyDays).thenReturn(MutableStateFlow(0))
+        whenever(viewModel.historyAllowances).thenReturn(MutableStateFlow<Map<String, Int>>(emptyMap()))
         whenever(viewModel.historyState).thenReturn(MutableStateFlow(com.ruuvi.station.history.HistoryController.State()))
         whenever(viewModel.historySetupError).thenReturn(MutableStateFlow<String?>(null))
         whenever(viewModel.customHistorySelection).thenReturn(MutableStateFlow<com.ruuvi.station.history.HistoryWindow?>(null))

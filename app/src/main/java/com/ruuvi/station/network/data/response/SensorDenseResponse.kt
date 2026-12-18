@@ -26,12 +26,16 @@ data class SensorsDenseInfo (
 )
 
 data class SensorSubscription(
-    val maxHistoryDays: Int,
+    // Nullable: Gson leaves an omitted or null primitive at 0, which retention reads as the free plan.
+    val maxHistoryDays: Int?,
     val maxResolutionMinutes: Int,
     val emailAlertAllowed: Boolean,
     val pushAlertAllowed: Boolean,
     val subscriptionName: String
-)
+) {
+    /** Retention deletes by this number: one the server did not send, or a negative one, is unknown. */
+    val historyDays get() = maxHistoryDays?.takeIf { it >= 0 }
+}
 
 data class SensorSettings(
     val displayOrder: String?,

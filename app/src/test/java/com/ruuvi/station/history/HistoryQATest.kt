@@ -38,6 +38,38 @@ class HistoryQATest {
         } finally { controller.stop() }
     }
 
+    @Test fun `only the first overview load of an opened graph rechecks the last archived hour`() = runTest {
+        var now = 1_000_000_000L
+        val full = HistoryWindow(now / 1000 - 864000, now / 1000)
+        val controller = HistoryController(this, clock = { now })
+        val policies = mutableListOf<HistoryRefresh>()
+        var offline = true
+        fun open() = controller.start(sensor, "rolling", full) { range, policy -> flow {
+            policies += policy
+            if (offline) throw java.io.IOException("offline")
+            emit(HistoryProgress(HistoryPlot(range, mapOf("t" to listOf(HistorySample(range.until, 20.0, 0))),
+                coverage = listOf(range), complete = true), 1f, 0, 0))
+        } }
+        fun rechecks(policy: HistoryRefresh) = policy.networkSince == null && policy.since != Long.MAX_VALUE
+        try {
+            open(); runCurrent()
+            assertEquals(now / 1000 - HistoryRefresh.RECHECK_SECONDS, policies.single().since); assertTrue(rechecks(policies.single()))
+            // A failed opening load has rechecked nothing yet: its retry still does.
+            offline = false; now += 60_000; advanceTimeBy(60001); runCurrent()
+            assertEquals(2, policies.size); assertTrue(rechecks(policies.last()))
+            assertTrue(controller.state.value.overview!!.complete)
+            // Zooming, its drawing contexts and the minute timer trust the archive.
+            controller.move(full.since.toDouble(), (full.since + 3600).toDouble()); advanceTimeBy(1000); runCurrent()
+            controller.move(full.since.toDouble(), full.until.toDouble()); runCurrent()
+            now += 60_000; advanceTimeBy(60001); runCurrent()
+            assertTrue(policies.size > 3); assertTrue(policies.drop(2).none(::rechecks))
+            assertNotNull(policies.last().networkSince)
+            // Leaving and returning opens the graph again.
+            controller.stop(); val before = policies.size; open(); runCurrent()
+            assertTrue(rechecks(policies[before]))
+        } finally { controller.stop() }
+    }
+
     @Test fun `a fixed historical window stays quiet after returning from zoom`() = runTest {
         var now = 1_000_000_000L
         val full = HistoryWindow(now / 1000 - 864000, now / 1000 - 3600)

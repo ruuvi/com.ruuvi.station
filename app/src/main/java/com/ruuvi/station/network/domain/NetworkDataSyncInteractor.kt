@@ -198,7 +198,7 @@ class NetworkDataSyncInteractor (
                 // History is downloaded per sensor when its graph opens: see syncSensorHistory.
                 // As on iOS, only for sensors that have a latest measurement.
                 cloudHistorySensorIds = sensorsInfo.data.sensors
-                    .filter { it.subscription.maxHistoryDays > 0 && it.measurements.isNotEmpty() }
+                    .filter { (it.subscription.historyDays ?: 0) > 0 && it.measurements.isNotEmpty() }
                     .map { it.sensor }
                     .toSet()
                 if (networkInteractor.signedIn) {
@@ -522,7 +522,7 @@ class NetworkDataSyncInteractor (
                     !sensorSettings.networkSensor ||
                     sensorSettings.canShare != sensor.canShare ||
                     sensorSettings.subscriptionName != subscriptionName ||
-                    sensorSettings.maxHistoryDays != sensor.subscription.maxHistoryDays
+                    sensorSettings.maxHistoryDays != sensor.subscription.historyDays
 
         if (!hasChanges) return
 
@@ -531,7 +531,7 @@ class NetworkDataSyncInteractor (
             networkSensor = true
             canShare = sensor.canShare
             this.subscriptionName = subscriptionName
-            maxHistoryDays = sensor.subscription.maxHistoryDays
+            maxHistoryDays = sensor.subscription.historyDays
 
             update()
         }

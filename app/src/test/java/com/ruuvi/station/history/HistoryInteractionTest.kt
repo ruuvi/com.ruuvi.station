@@ -132,6 +132,20 @@ class HistoryInteractionTest {
         assertEquals(listOf(listOf(100L), listOf(160L)), separate.map { group -> group.map { it.timestamp } })
     }
 
+    @Test fun `a context older than the advanced three year overview is clipped to it when zooming back in`() {
+        val span = HistoryWindow.MAX_SPAN; val start = 1_000_000_000L
+        fun plot(range: HistoryWindow, vararg times: Long) = HistoryPlot(range,
+            mapOf("t" to times.map { HistorySample(it, 20.0, 0) }), coverage = listOf(range), complete = true)
+        // Prepared at the left edge of the overview that ended a minute earlier.
+        val context = plot(HistoryWindow(start, start + 7200), start, start + 30, start + 3600)
+        val overview = plot(HistoryWindow(start + 60, start + 60 + span), start + 3600, start + 60 + span)
+        val zoom = HistoryWindow(start + 60, start + 3660)
+        val state = HistoryController.State(overview = overview, contexts = listOf(context), visible = zoom,
+            detail = plot(zoom, start + 3600))
+        val points = state.groups("t").flatten().map { it.timestamp }
+        assertEquals(listOf(start + 3600, start + 60 + span), points)
+    }
+
     @Test fun `returning to a completed overview cancels pending detail without another download`() = runTest {
         var starts = 0
         var cancellations = 0

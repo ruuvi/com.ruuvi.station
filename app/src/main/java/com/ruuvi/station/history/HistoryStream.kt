@@ -42,19 +42,27 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
         savedPreview?.let { emit(HistoryProgress(it, 0f, 0, 0, preview = true)) }
         val now = clock(); val split = now / 1000 - 86400
         val candidates = cache.candidates(scope, sensor, now)
-        val localPreview = if (savedPreview == null && candidates.none { it.window.intersect(window) != null })
-            HistoryDiagnostics.measure("local_preview") { initialLocal?.invoke() } else null
+        // Local readings also fill what the archive lacks: a partly downloaded window opened
+        // offline, or the time since the last download. The index decides before any page is
+        // read. A finished drawing context and a tail refresh of a drawn plot show no preview.
+        val archived = HistoryRanges().also { all -> candidates.forEach { entry -> entry.window.intersect(window)?.let(all::insert) } }
+        val previewing = savedPreview == null && refresh?.cacheOnly != true && refresh?.networkSince == null
+        suspend fun loadLocal() = HistoryDiagnostics.measure("local_preview") { initialLocal?.invoke() }
+        var localPreview = if (previewing && archived.missing(window).isNotEmpty()) loadLocal() else null
         localPreview?.let { emit(HistoryProgress(it, 0f, 0, 0)) }
         val run = Run(sensor, window, metrics, split, local, decode, refresh?.renderPoints ?: 400)
-        val revalidate = refresh != null && refresh.networkSince == null && refresh.since != Long.MAX_VALUE
-        val preview = if (revalidate) Run(sensor, window, metrics, split, local, decode, refresh?.renderPoints ?: 400) else run
-        var staleRecent = false
+        // Archive that is asked for again stays drawn from [recent] until the answer arrives,
+        // and never enters [run], whose coverage decides what is requested and saved.
+        val recheck = refresh?.takeIf { it.networkSince == null && it.since <= window.until }
+        val recent = recheck?.let { Run(sensor, window, metrics, split, local, decode, it.renderPoints) }
+        fun loaded() = run.combinedCoverage().also { all -> recent?.combinedCoverage()?.ranges?.forEach(all::insert) }
         var lastPublish = 0L
-        suspend fun publish(state: Run, force: Boolean = false, complete: Boolean = false) {
+        suspend fun publish(force: Boolean = false, complete: Boolean = false) {
             if (!force && clock() - lastPublish < 250) return
             lastPublish = clock()
-            val raw = state.progress(complete)
-            val update = if (localPreview != null) raw.copy(plot = raw.plot.withLocalPreview(localPreview)) else raw
+            var update = run.progress(complete)
+            if (recent != null && recent.cachedPages > 0) update = update.copy(plot = update.plot.withLocalPreview(recent.progress(false).plot))
+            localPreview?.let { update = update.copy(plot = update.plot.withLocalPreview(it)) }
             // Conflation must never replace the ready preview with a half-rebuilt graph.
             emit(if (savedPreview != null && !complete) update.copy(plot = savedPreview, preview = true) else update)
         }
@@ -62,21 +70,24 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
             currentCoroutineContext().ensureActive()
             // A downloaded second remains available when it ages past the 24-hour split.
             val range = entry.window.intersect(window) ?: continue
-            val loaded = preview.combinedCoverage()
-            val missing = loaded.missing(range)
+            val missing = loaded().missing(range)
             if (missing.isEmpty()) continue
             val cached = cache.read(entry, sensor) ?: continue
             val prepared = cached.values.takeIf { cached.decoderKey == decoderKey }
-            val values = preview.include(cached.page, missing, entry.mode, prepared)
-            preview.cachedPages++
-            val reusable = if (revalidate && refresh != null && entry.created < refresh.startedMillis) {
-                if (missing.any { it.until >= refresh.since }) staleRecent = true
-                missing.mapNotNull { if (it.since < refresh.since) HistoryWindow(it.since, min(it.until, refresh.since - 1)) else null }
-            } else missing
-            if (preview !== run) { run.include(cached.page, reusable, entry.mode, values); run.cachedPages++ }
-            publish(preview)
+            val stale = recheck?.takeIf { entry.created < it.startedMillis }?.since
+            val values = run.include(cached.page, if (stale == null) missing else missing.mapNotNull {
+                if (it.since < stale) HistoryWindow(it.since, min(it.until, stale - 1)) else null }, entry.mode, prepared)
+            run.cachedPages++
+            if (stale != null && recent != null && missing.any { it.until >= stale }) {
+                recent.include(cached.page, missing.mapNotNull {
+                    if (it.until >= stale) HistoryWindow(max(it.since, stale), it.until) else null }, entry.mode, values)
+                recent.cachedPages++
+            }
+            publish()
         }
-        publish(preview, force = true)
+        // An entry whose file is gone covered nothing after all.
+        if (previewing && archived.missing(window).isEmpty() && loaded().missing(window).isNotEmpty()) localPreview = loadLocal()
+        publish(force = true)
         val loader = HistoryPageLoader(load)
         val stored = run.combinedCoverage()
         val requests = (if (refresh?.cacheOnly == true) emptyList() else HistoryMode.entries).flatMap { mode ->
@@ -88,16 +99,16 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
         run.networkTotal = requests.sumOf { it.window.seconds }
         for (request in requests) {
             run.downloading = true
-            publish(run, force = true)
+            publish(force = true)
             loader.pages(request) { page, query, checked ->
                 val values = run.include(page, listOf(checked), query.mode, null)
                 run.networkPages++; run.networkCovered += checked.seconds
                 HistoryDiagnostics.measure("archive_write") { persist(page, query, checked, scope, decoderKey, values) }
-                if (!(staleRecent && refresh != null && checked.since >= refresh.since)) publish(run, force = run.networkPages == 1)
+                publish(force = run.networkPages == 1)
             }
         }
         if (previewKey != null && refresh?.cacheOnly != true && (refresh?.renderPoints ?: 400) == 400) cache.previews.save(scope, sensor, previewKey, run.progress(true).plot, permit)
-        publish(run, force = true, complete = true)
+        publish(force = true, complete = true)
     }.flowOn(Dispatchers.IO).buffer(Channel.CONFLATED)
 
     private class Run(val sensor: String, val window: HistoryWindow, metrics: List<String>, val split: Long,

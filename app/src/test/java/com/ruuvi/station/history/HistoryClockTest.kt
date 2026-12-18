@@ -144,6 +144,23 @@ class HistoryClockTest {
         assertEquals(listOf(HistoryWindow(backend.now - HistoryRefresh.SETTLE_SECONDS + 1, backend.now)), backend.requests)
     }
 
+    @Test fun `a response earlier than the clock estimate archives nothing past its own settled time`() = runBlocking {
+        val backend = Backend(); val clock = HistoryClock({ 0 }, { 0 })
+        // The estimate runs two seconds ahead of the server that answers the page.
+        clock.observe(endpoint, date(backend.now + 2))
+        val transport = HistoryTransport(OkHttpClient.Builder().addInterceptor(backend).build(), clock)
+        val cache = HistoryPageCache(folder.newFolder())
+        fun stream() = HistoryStream(cache, { transport.load(it, endpoint, "synthetic") }, { clock.nowMillis(endpoint) })
+        val window = HistoryWindow(backend.now - 1000, backend.now + 2)
+        stream().snapshots(sensor, window, listOf("t"), scope, "v", null, local, decode).last()
+        // The response moved the clock back before anything was saved.
+        val settled = backend.now - HistoryRefresh.SETTLE_SECONDS
+        assertEquals(settled, cache.candidates(scope, sensor, clock.nowMillis(endpoint)).maxOf { it.upper })
+        backend.requests.clear()
+        stream().snapshots(sensor, window, listOf("t"), scope, "v", null, local, decode).last()
+        assertEquals(listOf(HistoryWindow(settled + 1, backend.now)), backend.requests)
+    }
+
     @Test fun `missing server Date refuses GET without trusting phone time`() = runBlocking {
         val backend = Backend().apply { includeDate = false }
         val transport = HistoryTransport(OkHttpClient.Builder().addInterceptor(backend).build(), HistoryClock({ 0 }, { 0 }))

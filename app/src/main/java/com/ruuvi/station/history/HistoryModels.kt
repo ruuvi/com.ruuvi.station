@@ -73,7 +73,14 @@ data class HistoryRefresh(val since: Long, val startedMillis: Long,
          * uploads and ingestion is asynchronous. Seconds newer than this are shown
          * but never saved as checked, so every later load asks the server again. */
         const val SETTLE_SECONDS = 300L
+        /** A gateway that was offline uploads its readings long after that margin, into
+         * seconds already saved as checked. Opening a graph asks for this much of the newest
+         * archive again; the minute timer does not. A reading stored even later is found only
+         * after the archive is cleared. */
+        const val RECHECK_SECONDS = 3600L
         fun opening(nowMillis: Long) = HistoryRefresh(Long.MAX_VALUE, nowMillis)
+        /** As [opening], and archive saved before now is not trusted from [RECHECK_SECONDS] ago. */
+        fun reopening(nowMillis: Long) = HistoryRefresh(maxOf(0, nowMillis / 1000 - RECHECK_SECONDS), nowMillis)
         fun live(nowMillis: Long) = HistoryRefresh.opening(nowMillis)
     }
 }
@@ -106,6 +113,7 @@ class HistoryRanges {
 
 sealed class HistoryFailure(message: String) : Exception(message) {
     /** Internal restart signal after an offline preview obtains its first server clock. */
+    /** Restart with a rebuilt window: server time became known, or the plan got shorter. */
     class ClockChanged : HistoryFailure("Cloud history clock became available.")
     class Invalid : HistoryFailure("Invalid cloud history response.")
     class Access : HistoryFailure("Cloud history access is no longer available.")

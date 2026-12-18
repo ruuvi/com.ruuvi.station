@@ -91,8 +91,24 @@ class ProgressiveHistoryRepository(
     private fun endpoint() = if (preferences.isDevServerEnabled()) "https://testnet.ruuvi.com/" else "https://network.ruuvi.com/"
     private fun scope(session: com.ruuvi.station.network.data.NetworkTokenInfo? = tokens.getTokenInfo(), endpoint: String = endpoint()): String? =
         session?.let { HistoryPageCache.hash("${it.email.lowercase()}|${it.token}|$endpoint") }
-    private fun authorize(access: Access) {
-        if (!enabled() || scope() != access.scope || settings.getSensorSettings(access.sensor)?.networkSensor != true) throw HistoryFailure.Access()
+    /** Returns the session that passed: only its token may go on a request for [access]. */
+    private fun authorize(access: Access): com.ruuvi.station.network.data.NetworkTokenInfo {
+        val session = tokens.getTokenInfo()
+        if (!enabled() || session == null || scope(session) != access.scope) throw HistoryFailure.Access()
+        val current = settings.getSensorSettings(access.sensor)?.takeIf { it.networkSensor } ?: throw HistoryFailure.Access()
+        // A plan shortened by an account sync is not lost access: the graph restarts with the
+        // window rebuilt for it, and an export of the longer window stops.
+        if (current.maxHistoryDays?.let { it.coerceIn(0, HistoryWindow.MAX_DAYS) < access.days } == true) throw HistoryFailure.ClockChanged()
+        return session
+    }
+    /** The server's allowance, stored for the session that asked: after an account switch it
+     * is neither used nor written. */
+    private suspend fun refreshAllowance(sensor: String, endpoint: String, token: String, scope: String): Int {
+        val latest = transport.allowance(sensor, endpoint, token)
+        if (scope() != scope) throw HistoryFailure.Access()
+        SQLite.update(SensorSettings::class.java).set(SensorSettings_Table.maxHistoryDays.eq(latest))
+            .where(SensorSettings_Table.id.eq(sensor)).execute()
+        return latest
     }
     suspend fun access(sensor: String, cachedFirst: Boolean = false, fresh: Boolean = false): Access = withContext(Dispatchers.IO) {
         if (!enabled()) throw HistoryFailure.Access()
@@ -106,11 +122,7 @@ class ProgressiveHistoryRepository(
         val now = nowMillis()
         if (days == null || fresh || (!cachedFirst && (!hasServerTime() || now - (lastAllowanceCheck[key] ?: 0) >= 60000))) {
             try {
-                val latest = transport.allowance(sensor, endpoint, token.token)
-                if (scope() != scope) throw HistoryFailure.Access()
-                days = latest
-                SQLite.update(SensorSettings::class.java).set(SensorSettings_Table.maxHistoryDays.eq(latest))
-                    .where(SensorSettings_Table.id.eq(sensor)).execute()
+                days = refreshAllowance(sensor, endpoint, token.token, scope)
                 configuration = settings.getSensorSettings(sensor)?.takeIf { it.networkSensor } ?: throw HistoryFailure.Access()
             } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
@@ -126,10 +138,11 @@ class ProgressiveHistoryRepository(
             configuration.temperatureOffset ?: 0.0, configuration.humidityOffset ?: 0.0, configuration.pressureOffset ?: 0.0)
     }
     private fun stream(access: Access, reanchorPreview: Boolean = false): HistoryStream = HistoryStream(cache, { query ->
-        authorize(access)
-        val token = tokens.getTokenInfo()?.token ?: throw HistoryFailure.Access()
+        val token = authorize(access).token
         if (reanchorPreview && transport.clock.serverMillis(access.endpoint) == null) {
-            transport.allowance(access.sensor, access.endpoint, token)
+            // The answer that brings server time also carries the plan: store it, so the
+            // restart does not reuse a limit from before a failed allowance check.
+            refreshAllowance(access.sensor, access.endpoint, token, access.scope)
             // The cached preview has already been published. Rebuild its rolling
             // window with server time before making any measurement request.
             if (transport.clock.serverMillis(access.endpoint) != null) throw HistoryFailure.ClockChanged()
@@ -164,7 +177,7 @@ class ProgressiveHistoryRepository(
 
     suspend fun records(access: Access, window: HistoryWindow, consume: suspend (List<TagSensorReading>) -> Unit) = withContext(Dispatchers.IO) {
         authorize(access)
-        stream(access).read(access.sensor, window, access.scope, HistoryRefresh.opening(nowMillis())) { page, range ->
+        stream(access).read(access.sensor, window, access.scope, HistoryRefresh.reopening(nowMillis())) { page, range ->
             authorize(access); currentCoroutineContext().ensureActive()
             val cloud = page.readings.map { decode(access.sensor, it) }
             HistoryLocalMerger.merge(cloud, range, { it.createdAt.time / 1000 }, local = { bounds, cursor ->
@@ -175,10 +188,9 @@ class ProgressiveHistoryRepository(
     /** The same duration ending at server time. Offline with no known server time the given
      * window is kept; its newest, unsettled seconds still need the network to export. */
     suspend fun rollingWindow(access: Access, window: HistoryWindow): HistoryWindow = withContext(Dispatchers.IO) {
-        authorize(access)
+        val token = authorize(access).token
         if (transport.clock.serverMillis(access.endpoint) == null) try {
-            val token = tokens.getTokenInfo()?.token ?: throw HistoryFailure.Access()
-            transport.allowance(access.sensor, access.endpoint, token)
+            refreshAllowance(access.sensor, access.endpoint, token, access.scope)
         } catch (_: java.io.IOException) { currentCoroutineContext().ensureActive() }
         val now = transport.clock.serverMillis(access.endpoint)?.div(1000) ?: return@withContext window
         HistoryWindow(maxOf(0, now - (window.until - window.since)), now)

@@ -1232,6 +1232,28 @@ class NetworkDataSyncInteractorTest {
         verify(sensorSettingsRepository, never()).updateNetworkHistoryLastSync(any(), any())
     }
 
+    @Test
+    fun `an allowance the server did not send is stored as unknown and only an explicit zero as the free plan`() = runBlocking<Unit> {
+        // Parsed as the API client parses it: Gson leaves an omitted or null primitive at zero.
+        fun parsed(allowance: String) = com.google.gson.Gson().fromJson("""{"sensor":"$SYNC_SENSOR_ID","owner":"$SYNC_USER_EMAIL",
+            "name":"Cloud sensor","picture":"","public":false,"canShare":true,"offsetTemperature":0,"offsetHumidity":0,
+            "offsetPressure":0,"measurements":[],"alerts":[],"lastUpdated":200,"sharedTo":[],"sharedToPending":[],
+            "subscription":{"maxResolutionMinutes":1,"emailAlertAllowed":true,"pushAlertAllowed":true,"subscriptionName":"pro"$allowance}}""",
+            SensorsDenseInfo::class.java)
+        for ((allowance, expected) in listOf("" to null, ""","maxHistoryDays":null""" to null, ""","maxHistoryDays":-1""" to null,
+            ""","maxHistoryDays":0""" to 0, ""","maxHistoryDays":731""" to 731)) {
+            // Stored as a paid plan: retention would cut it to ten days on a zero.
+            val settings = stubSensor(parsed(allowance), localSettings().copy(maxHistoryDays = 92))
+            syncAndJoin()
+            assertEquals(allowance, expected, settings.maxHistoryDays)
+            // The other settings write, taken when the cloud copy is newer.
+            val newer = spy(localSettings().copy(maxHistoryDays = 92))
+            doReturn(true).whenever(newer).update()
+            newer.updateFromNetwork(parsed(allowance))
+            assertEquals(allowance, expected, newer.maxHistoryDays)
+        }
+    }
+
     private suspend fun syncAndJoin(expectSuccess: Boolean = true) {
         val job = interactor.syncNetworkData()
         try {

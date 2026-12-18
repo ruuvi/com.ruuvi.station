@@ -8,6 +8,7 @@ import com.ruuvi.station.bluetooth.model.GattSyncStatus
 import com.ruuvi.station.bluetooth.model.SyncProgress
 import com.ruuvi.station.database.domain.AlarmRepository
 import com.ruuvi.station.database.domain.SensorHistoryRepository
+import com.ruuvi.station.database.tables.TagSensorReading
 import com.ruuvi.station.export.CsvExporter
 import com.ruuvi.station.export.HistoryRecordExporter
 import com.ruuvi.station.export.XlsxExporter
@@ -63,6 +64,7 @@ import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyBlocking
 import org.mockito.kotlin.whenever
+import java.util.Date
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -141,7 +143,7 @@ class SensorCardHistoryViewModelTest {
         page = { request, window -> flow { if (request == 1) emit(complete(window)) else throw HistoryFailure.Http(403) } }
         val viewModel = viewModel()
         val observer = launch(main) { viewModel.observeLongerHistory(sensor.id) }
-        await { viewModel.historyDays.value > 0 && viewModel.historyState.value.overview?.complete == true }
+        await { (viewModel.historyAllowances.value[sensor.id] ?: 0) > 0 && viewModel.historyState.value.overview?.complete == true }
         val charts = CopyOnWriteArrayList<List<ChartContainer>>()
         val collector = launch(main) { viewModel.historyUpdater(sensor.id).collect { charts += it.toList() } }
         await { charts.any { drawn -> drawn.any { !it.data.isNullOrEmpty() } } }
@@ -172,6 +174,53 @@ class SensorCardHistoryViewModelTest {
         verifyBlocking(repository, timeout(5000)) { remove(other.id) }
         verifyBlocking(repository, never()) { remove(any<ProgressiveHistoryRepository.Access>()) }
         second.cancelAndJoin()
+    }
+
+    @Test fun `local readings are drawn only for a sensor whose own plan is confirmed to have no cloud history`() = runBlocking {
+        val free = sensor.copy(id = "FA:00:00:00:00:02")
+        whenever(details.getTagById(free.id)).thenReturn(free)
+        whenever(gattInteractor.getSyncStatusFlow(free.id)).thenReturn(MutableStateFlow(null))
+        val stored = listOf(TagSensorReading(createdAt = Date(now * 1000 - 60_000), temperature = 1.0))
+        whenever(details.getTagReadings(any())).thenReturn(stored)
+        val answered = CompletableDeferred<Unit>()
+        whenever(repository.access(eq(sensor.id), any(), any())) doSuspendableAnswer { answered.await(); access }
+        whenever(repository.access(eq(free.id), any(), any())).thenReturn(access.copy(sensor = free.id, days = 0))
+        val viewModel = viewModel()
+        val charts = CopyOnWriteArrayList<List<ChartContainer>>()
+        val collector = launch(main) { viewModel.historyUpdater(sensor.id).collect { charts += it.toList() } }
+        val observer = launch(main) { viewModel.observeLongerHistory(sensor.id) }
+        delay(800)
+        // The plan has not answered: neither the stored readings nor an empty graph, still loading.
+        assertTrue(charts.isEmpty()); assertTrue(viewModel.historyAllowances.value.isEmpty())
+        answered.complete(Unit)
+        await { charts.any { drawn -> drawn.any { !it.data.isNullOrEmpty() } } }
+        assertTrue(charts.flatten().all { it.history != null })
+        observer.cancelAndJoin(); collector.cancelAndJoin()
+        // Swiped to a sensor without cloud history: its answer is not the previous sensor's.
+        val next = CopyOnWriteArrayList<List<ChartContainer>>()
+        val nextCollector = launch(main) { viewModel.historyUpdater(free.id).collect { next += it.toList() } }
+        val nextObserver = launch(main) { viewModel.observeLongerHistory(free.id) }
+        await { next.any { drawn -> drawn.any { !it.data.isNullOrEmpty() } } }
+        assertTrue(next.flatten().all { it.history == null })
+        assertEquals(mapOf(sensor.id to 90, free.id to 0), viewModel.historyAllowances.value)
+        nextObserver.cancelAndJoin(); nextCollector.cancelAndJoin()
+    }
+
+    @Test fun `a refused allowance empties the graph instead of drawing stored readings`() = runBlocking {
+        whenever(details.getTagReadings(any())).thenReturn(listOf(TagSensorReading(createdAt = Date(now * 1000 - 60_000), temperature = 1.0)))
+        val refused = AtomicBoolean()
+        whenever(repository.access(any(), any(), any())) doAnswer { if (refused.get()) throw HistoryFailure.Access() else access }
+        val viewModel = viewModel()
+        val charts = CopyOnWriteArrayList<List<ChartContainer>>()
+        val collector = launch(main) { viewModel.historyUpdater(sensor.id).collect { charts += it.toList() } }
+        val observer = launch(main) { viewModel.observeLongerHistory(sensor.id) }
+        await { charts.any { drawn -> drawn.any { !it.data.isNullOrEmpty() } } }
+        refused.set(true)
+        await { viewModel.historySetupError.value == sensor.id && charts.last().isEmpty() }
+        assertTrue(viewModel.historyAllowances.value.isEmpty())
+        delay(800) // Long enough for the local graph's first emission.
+        assertTrue(charts.last().isEmpty()); assertTrue(charts.flatten().all { it.history != null })
+        observer.cancelAndJoin(); collector.cancelAndJoin()
     }
 
     @Test fun `clear without an allowance deletes saved pages by sensor and waits for the local delete`() = runBlocking {

@@ -84,7 +84,7 @@ data class SensorSettings(
         temperatureOffset = sensor.offsetTemperature
         networkSensor = true
         subscriptionName = sensor.subscription.subscriptionName
-        maxHistoryDays = sensor.subscription.maxHistoryDays
+        maxHistoryDays = sensor.subscription.historyDays
         lastUpdated = sensor.lastUpdated
         update()
     }

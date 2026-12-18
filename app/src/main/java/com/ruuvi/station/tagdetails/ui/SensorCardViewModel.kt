@@ -78,8 +78,11 @@ class SensorCardViewModel(
         progressiveHistory?.nowMillis() ?: System.currentTimeMillis()
     }
     val historyState = historyController.state
-    private val _historyDays = MutableStateFlow(0)
-    val historyDays: StateFlow<Int> = _historyDays
+    private val _historyAllowances = MutableStateFlow<Map<String, Int>>(emptyMap())
+    /** Days of cloud history by sensor, for each one whose plan has answered. The pager also
+     * composes neighbours and a sensor just swiped to has no answer yet: neither may use
+     * another sensor's days, and zero days is an answer, not the absence of one. */
+    val historyAllowances: StateFlow<Map<String, Int>> = _historyAllowances
     private val customHistory = MutableStateFlow<HistoryWindow?>(null)
     val customHistorySelection: StateFlow<HistoryWindow?> = customHistory
     private val _historyExporting = MutableStateFlow(false)
@@ -128,7 +131,7 @@ class SensorCardViewModel(
                     firstAccess = false
                     if (historyAccess != access) historyExportJob?.cancel()
                     historyAccess = access
-                    _historyDays.value = access.days
+                    _historyAllowances.update { it + (sensorId to access.days) }
                     // The saved duration belongs to the user. A sensor with a shorter plan
                     // only limits what is requested and shown for it; see historyDisplayPeriod().
                     historySetupFailed.value = null
@@ -165,7 +168,8 @@ class SensorCardViewModel(
                             ?: repository.remove(sensorId)
                         historyController.stop(clear = true)
                         historyExportJob?.cancel()
-                        historyAccess = null; _historyDays.value = 0
+                        // Refused is not a zero-day plan: nothing permits the local graph either.
+                        historyAccess = null; _historyAllowances.update { it - sensorId }
                     }
                     waitMillis = 30000L
                 }
@@ -424,12 +428,21 @@ class SensorCardViewModel(
         return entryValue?.toDouble()
     }
 
-    fun historyUpdater(sensorId: String): Flow<MutableList<ChartContainer>> = historyDays.flatMapLatest { days ->
-        // The graph collects on the main thread; the lookup reads the database.
-        val sensor = withContext(Dispatchers.IO) { tagDetailsInteractor.getTagById(sensorId) }
-        if (days > 0 && sensor != null && usesLongerHistory(sensor)) progressiveChartData(sensorId)
-        else legacyHistoryUpdater(sensorId)
-    }
+    /** A cloud sensor draws its local readings only on a confirmed zero-day plan. Until its own
+     * allowance has answered the graph keeps loading; if asking failed it is empty. */
+    fun historyUpdater(sensorId: String): Flow<MutableList<ChartContainer>> =
+        combine(historyAllowances, historySetupError) { allowances, failed ->
+            allowances[sensorId] ?: if (failed == sensorId) HISTORY_DAYS_FAILED else null
+        }.distinctUntilChanged().flatMapLatest { days ->
+            // The graph collects on the main thread; the lookup reads the database.
+            val sensor = withContext(Dispatchers.IO) { tagDetailsInteractor.getTagById(sensorId) }
+            when {
+                sensor == null || !usesLongerHistory(sensor) || days == 0 -> legacyHistoryUpdater(sensorId)
+                days == null -> emptyFlow()
+                days > 0 -> progressiveChartData(sensorId)
+                else -> flowOf(mutableListOf())
+            }
+        }
 
     private fun legacyHistoryUpdater(sensorId: String): Flow<MutableList<ChartContainer>> =
         flow<MutableList<ChartContainer>> {
@@ -846,6 +859,7 @@ class SensorCardViewModel(
 
     companion object {
         private const val AUTO_SYNC_COOLDOWN_MS = 5 * 60 * 1000L
+        private const val HISTORY_DAYS_FAILED = -1
     }
 
 }

@@ -57,10 +57,13 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
             val coverage = HistoryRanges()
             val points = mutableMapOf<Long, Located>()
             val plots = (listOf(overview) + (if (zoomed) contexts else emptyList()) + listOfNotNull(detail)).sortedByDescending { it.window.seconds }
+            // A context kept from before the rolling overview advanced starts before it. Only the
+            // overview's span is drawn, and coverage joined beyond it no longer fits one window.
+            val bounds = overview.window
             plots.forEachIndexed { source, plot ->
-                plot.coverage.forEach(coverage::insert)
+                plot.coverage.forEach { range -> range.intersect(bounds)?.let(coverage::insert) }
                 plot.samples[metric].orEmpty().forEach { sample ->
-                    if (plot.coverage.any { sample.timestamp in it } &&
+                    if (sample.timestamp in bounds && plot.coverage.any { sample.timestamp in it } &&
                         plots.drop(source + 1).none { later -> later.coverage.any { sample.timestamp in it } }) {
                         // Detail wins equal timestamps, but never removes undownloaded overview context.
                         points[sample.timestamp] = Located(sample, source)
@@ -110,6 +113,8 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
     private var identity: String? = null
     private var source: ((HistoryWindow, HistoryRefresh) -> Flow<HistoryProgress>)? = null
     private var refresh = HistoryRefresh.opening(clock())
+    /** Until the opened graph's overview has loaded once: that load also rechecks recent archive. */
+    private var reopening: HistoryRefresh? = null
     private var retryNotBefore = 0L
     private var rolling = true
     private var contextTask: Job? = null
@@ -188,7 +193,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
         stop(clear = true)
         if (changedSensor) retryNotBefore = 0
         identity = key; this.source = source; this.rolling = rolling
-        refresh = HistoryRefresh.opening(clock())
+        refresh = HistoryRefresh.opening(clock()); reopening = HistoryRefresh.reopening(clock())
         val saved = previewScope?.let { previews?.peek(it, sensor, previewKey, window) } ?: retained
         mutable.value = State(sensor, saved ?: HistoryPlot(window), visible = window, progress = null,
             retainedStatistics = saved?.statistics.orEmpty())
@@ -279,7 +284,8 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
         // The archive's end follows the server clock, whose estimate may step back a second
         // with each response: a wider range costs nothing where the archive already reaches.
         val policy = if (incremental) HistoryRefresh(previousPlot!!.window.until + 1, clock(),
-            networkSince = maxOf(0, previousPlot.window.until + 1 - 2 * HistoryRefresh.SETTLE_SECONDS)) else refresh
+            networkSince = maxOf(0, previousPlot.window.until + 1 - 2 * HistoryRefresh.SETTLE_SECONDS))
+            else reopening?.takeUnless { detail } ?: refresh
         task?.cancel(); timer?.cancel()
         pendingPlot = null; runningWindow = window
         val generation = generation; val run = ++runId
@@ -328,7 +334,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
                 currentCoroutineContext().ensureActive()
                 if (generation != this@HistoryController.generation || run != runId) return@launch
                 task = null; runningWindow = null; schedule()
-                if (detail) prepareContext(network = true)
+                if (detail) prepareContext(network = true) else reopening = null
             } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
                 if (generation != this@HistoryController.generation || run != runId) return@launch

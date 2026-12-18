@@ -734,7 +734,9 @@ private fun ColumnScope.SensorHistoryContent(
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val longerHistory = viewModel.usesLongerHistory(sensor)
-    val historyDays by viewModel.historyDays.collectAsStateWithLifecycle()
+    val historyAllowances by viewModel.historyAllowances.collectAsStateWithLifecycle()
+    // Until this sensor's own plan is known it offers no cloud durations, never another sensor's.
+    val historyDays = historyAllowances[sensor.id] ?: 0
     val historyState by viewModel.historyState.collectAsStateWithLifecycle()
     val historySetupError by viewModel.historySetupError.collectAsStateWithLifecycle()
     val historyCustom by viewModel.customHistorySelection.collectAsStateWithLifecycle()

@@ -126,6 +126,88 @@ class HistoryArchiveTest {
         assertEquals(listOf(HistoryWindow(51, 100), HistoryWindow(0, 9)), requests.map { it.window })
     }
 
+    @Test fun `reopening finds a reading uploaded late into the archived last hour and keeps that hour drawn while asking`() = runBlocking {
+        var now = 2_000_000L
+        val cloud = mutableListOf(now - 7000, now - 1200)
+        val requests = mutableListOf<HistoryQuery>()
+        var gate: CompletableDeferred<Unit>? = null
+        val stream = HistoryStream(HistoryPageCache(folder.newFolder()), { q ->
+            synchronized(requests) { requests += q }; gate?.await()
+            page(q.sensor, cloud.filter { it in q.window }.sortedDescending())
+        }, { now * 1000 })
+        fun load(refresh: HistoryRefresh?) = stream.snapshots(sensor, HistoryWindow(now - 10000, now), listOf("t"), scope, "v", refresh, local, decode)
+        assertEquals(2L, load(null).last().plot.readings)
+        // A gateway back online uploads a reading into seconds the archive already holds as checked.
+        val synced = now; cloud += now - 1800; now += 1200
+        val tail = HistoryRefresh(synced + 1, now * 1000, networkSince = synced + 1 - 2 * HistoryRefresh.SETTLE_SECONDS)
+        assertEquals(2L, load(tail).last().plot.readings)
+        synchronized(requests) { requests.clear() }
+        gate = CompletableDeferred()
+        val updates = mutableListOf<HistoryProgress>()
+        withTimeout(10000) { load(HistoryRefresh.reopening(now * 1000)).collect { updates += it; if (it.downloading) gate!!.complete(Unit) } }
+        // The hour being asked for again is still drawn from the archive, without the late reading.
+        val asking = updates.first { it.downloading }.plot
+        assertEquals(listOf(synced - 7000, synced - 1200), asking.samples.getValue("t").map { it.timestamp })
+        assertFalse(asking.complete)
+        val reopened = updates.last().plot
+        assertEquals(3L, reopened.readings); assertTrue(reopened.complete); assertFalse(reopened.statisticsPartial)
+        assertEquals(listOf(synced - 7000, synced - 1800, synced - 1200), reopened.samples.getValue("t").map { it.timestamp })
+        // One hour, continued below each answered page as for any range.
+        assertEquals(HistoryWindow(now - HistoryRefresh.RECHECK_SECONDS, now), requests.first().window)
+        assertTrue(requests.all { it.window.since == now - HistoryRefresh.RECHECK_SECONDS })
+        // The answer is archived: the next tail refresh draws it without asking for that hour.
+        gate = null; synchronized(requests) { requests.clear() }; val before = now; now += 60
+        val next = load(HistoryRefresh(before + 1, now * 1000, networkSince = before + 1 - 2 * HistoryRefresh.SETTLE_SECONDS)).last().plot
+        assertEquals(3L, next.readings); assertTrue(requests.all { it.window.since > before - 2 * HistoryRefresh.SETTLE_SECONDS })
+        // An export with the same policy rechecks the same hour of an archive saved before it began.
+        val late = now - 2000; cloud += late; now += 60; requests.clear()
+        val exported = mutableListOf<Long>()
+        stream.read(sensor, HistoryWindow(now - 10000, now), scope, HistoryRefresh.reopening(now * 1000)) { page, _ -> exported += page.readings.map { it.timestamp } }
+        assertEquals(listOf(late, synced - 1200, synced - 1800, synced - 7000), exported)
+        assertTrue(requests.isNotEmpty()); assertTrue(requests.all { it.window.since >= now - HistoryRefresh.RECHECK_SECONDS })
+    }
+
+    @Test fun `a partly archived window opened offline also draws the local readings the archive lacks`() = runBlocking {
+        val root = folder.newFolder(); val archive = HistoryPageCache(root)
+        val now = 2_000_000L; val window = HistoryWindow(now - 20000, now - 10000)
+        val covered = HistoryWindow(window.since, window.since + 4000)
+        archive.save(page(sensor, listOf(covered.since + 100)), HistoryQuery(sensor, covered, HistoryMode.DENSE), covered, scope, now * 1000)
+        val stored = listOf(window.since + 50, window.until - 500)
+        val phone: HistoryLocalLoad = { range, _ ->
+            HistoryLocalPage(stored.filter { it in range }.sortedDescending().map { HistoryValues(it, mapOf("t" to 5.0)) }, null)
+        }
+        var online = false
+        val requests = mutableListOf<HistoryQuery>()
+        // The request fails only once the graph has received what was drawn before it.
+        var drawn = CompletableDeferred<Unit>()
+        val stream = HistoryStream(archive, { q ->
+            if (!online) { drawn.await(); throw javax.net.ssl.SSLException("offline") }
+            requests += q; page(q.sensor, emptyList())
+        }, { now * 1000 })
+        fun load(id: String, range: HistoryWindow) = stream.snapshots(id, range, listOf("t"), scope, "v", HistoryRefresh.opening(now * 1000),
+            phone, decode, null) { HistoryLocalPreview.load(range, listOf("t"), phone) }
+        suspend fun offline(id: String, range: HistoryWindow): HistoryPlot {
+            val shown = mutableListOf<HistoryProgress>(); drawn = CompletableDeferred()
+            try { withTimeout(10000) { load(id, range).collect { shown += it; if (it.downloading) drawn.complete(Unit) } }; fail("Expected the offline failure") }
+            catch (_: javax.net.ssl.SSLException) { }
+            return shown.last().plot
+        }
+        val partly = offline(sensor, window)
+        assertEquals(listOf(window.since + 50, covered.since + 100, window.until - 500), partly.samples.getValue("t").map { it.timestamp })
+        assertFalse(partly.complete)
+        // An archived range whose file is gone covers nothing either.
+        val whole = HistoryWindow(window.since, window.until)
+        archive.save(page(other, listOf(whole.since + 100)), HistoryQuery(other, whole, HistoryMode.DENSE), whole, scope, now * 1000)
+        val entry = archive.candidates(scope, other, now * 1000).single()
+        root.walkTopDown().single { it.name == "${entry.id}.json" }.delete()
+        assertEquals(stored, offline(other, whole).samples.getValue("t").map { it.timestamp })
+        // Local readings never count as downloaded: everything outside the archive is still requested.
+        online = true
+        val complete = load(sensor, window).last().plot
+        assertTrue(complete.complete); assertFalse(complete.statisticsPartial)
+        assertEquals(listOf(HistoryWindow(covered.until + 1, window.until)), requests.map { it.window })
+    }
+
     @Test fun `damaged index never deletes stored page files`() = runBlocking {
         val root = folder.newFolder(); val archive = HistoryPageCache(root); val window = HistoryWindow(0, 100)
         archive.save(page(sensor, listOf(100, 0)), HistoryQuery(sensor, window, HistoryMode.SPARSE), window, scope, 0)

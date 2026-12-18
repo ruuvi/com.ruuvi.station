@@ -6,6 +6,8 @@ import com.raizlabs.android.dbflow.sql.language.SQLite
 import com.ruuvi.station.database.domain.LocalDatabase
 import com.ruuvi.station.database.domain.SensorHistoryRepository
 import com.ruuvi.station.database.tables.TagSensorReading
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -105,6 +107,21 @@ class HistoryDatabaseTest {
         repository.pruneExpired(now, now)
         assertEquals(1, remaining("business"))
         assertEquals(2, remaining("unknown"))
+    }
+    @Test fun `a plan that grows between two batches of a pass keeps the readings it now covers`() = kotlinx.coroutines.runBlocking {
+        val now = 1_800_000_000_000L; val day = 86_400_000L
+        val database = FlowManager.getDatabase(LocalDatabase::class.java).writableDatabase
+        database.beginTransaction()
+        try {
+            com.ruuvi.station.database.tables.SensorSettings(id = "upgraded", networkSensor = true, maxHistoryDays = 0).save()
+            repeat(5001) { TagSensorReading(ruuviTagId = "upgraded", createdAt = Date(now - 20 * day)).save() }
+            database.setTransactionSuccessful()
+        } finally { database.endTransaction() }
+        val repository = SensorHistoryRepository()
+        // Runs when the pass yields after its first full batch, as an account sync could.
+        launch { database.execSQL("UPDATE SensorSettings SET maxHistoryDays = 92 WHERE id = 'upgraded'") }
+        repository.pruneExpired(now, now)
+        assertEquals(1, repository.getHistory("upgraded", Date(0)).size)
     }
     @Test fun `cloud readings expire by server time only and a phone clock ahead cannot delete them`() = kotlinx.coroutines.runBlocking {
         val server = 1_800_000_000_000L; val day = 86_400_000L; val phone = server + 400 * day
@@ -231,6 +248,65 @@ class HistoryDatabaseTest {
         // The account changes between two reads of the session.
         org.mockito.kotlin.whenever(fixture.tokens.getTokenInfo()).thenReturn(session, next)
         assertEquals(sessionScope, fixture.repository.access(cloudSensor, cachedFirst = true).scope)
+    }
+    @Test fun `a history request carries the token of the session that passed its scope check`() = kotlinx.coroutines.runBlocking {
+        val fixture = Fixture(); val sent = mutableListOf<String>()
+        val access = fixture.repository.access(cloudSensor, cachedFirst = true)
+        org.mockito.kotlin.whenever(fixture.transport.load(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.any())) doAnswer {
+            sent += it.getArgument<String>(2); HistoryPage(cloudSensor, emptyList())
+        }
+        val next = com.ruuvi.station.network.data.NetworkTokenInfo("other@example.invalid", "other-token")
+        // The account changes right after the page request's check; the export's own check was the first read.
+        org.mockito.kotlin.whenever(fixture.tokens.getTokenInfo()).thenReturn(session, session, next)
+        try { fixture.repository.records(access, HistoryWindow(1_699_996_400, 1_700_000_000)) { }; fail("The response belongs to no current session") }
+        catch (_: HistoryFailure.Access) { }
+        assertEquals(listOf(session.token), sent)
+    }
+    @Test fun `the request that gives a preview its server time also stores the plan it reports`() = kotlinx.coroutines.runBlocking {
+        val server = 1_700_000_000L
+        val fixture = Fixture(wallMillis = server * 1000); var online = false; var checks = 0
+        org.mockito.kotlin.whenever(fixture.local.readHistoryPage(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.anyOrNull()))
+            .thenReturn(HistoryLocalPage(emptyList(), null))
+        org.mockito.kotlin.whenever(fixture.transport.allowance(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.any())) doAnswer {
+            checks++
+            if (!online) throw java.io.IOException("offline")
+            fixture.clock.observe(endpoint, httpDate(server)); 30
+        }
+        // The periodic check fails offline, so the saved plan opens the cached preview.
+        val access = fixture.repository.access(cloudSensor)
+        assertEquals(92, access.days)
+        online = true
+        try {
+            fixture.repository.snapshots(access, HistoryWindow(server - 3600, server), listOf("t"),
+                HistoryRefresh.opening(server * 1000)) { emptyMap() }.collect()
+            fail("The preview must restart with server time")
+        } catch (_: HistoryFailure.ClockChanged) { }
+        // Inside the polling minute the restart asks nothing: it must already know the plan.
+        assertEquals(30, fixture.repository.access(cloudSensor).days)
+        assertEquals(2, checks)
+    }
+    @Test fun `a plan shortened by sync restarts the graph and stops the export without ending access`() = kotlinx.coroutines.runBlocking {
+        val fixture = Fixture(); val window = HistoryWindow(1_699_996_400, 1_700_000_000)
+        org.mockito.kotlin.whenever(fixture.local.readHistoryPage(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.anyOrNull()))
+            .thenReturn(HistoryLocalPage(emptyList(), null))
+        org.mockito.kotlin.whenever(fixture.transport.load(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.any())) doAnswer {
+            HistoryPage(cloudSensor, emptyList())
+        }
+        val access = fixture.repository.access(cloudSensor, cachedFirst = true)
+        val database = FlowManager.getDatabase(LocalDatabase::class.java).writableDatabase
+        // A longer or an unknown plan than the one in use changes nothing.
+        for (days in listOf("731", "NULL")) {
+            database.execSQL("UPDATE SensorSettings SET maxHistoryDays = $days WHERE id = '$cloudSensor'")
+            fixture.repository.records(access, window) { }
+        }
+        database.execSQL("UPDATE SensorSettings SET maxHistoryDays = 30 WHERE id = '$cloudSensor'")
+        // Not HistoryFailure.Access: that reports lost access and deletes the sensor's archive.
+        try { fixture.repository.records(access, window) { }; fail("An export of the longer window must stop") }
+        catch (_: HistoryFailure.ClockChanged) { }
+        try {
+            fixture.repository.snapshots(access, window, listOf("t"), HistoryRefresh.opening(0)) { emptyMap() }.collect()
+            fail("The graph must restart with the shorter window")
+        } catch (_: HistoryFailure.ClockChanged) { }
     }
     @Test fun `cloud readings wait for server time whether or not longer history is enabled`() {
         for (enabled in listOf(true, false)) {

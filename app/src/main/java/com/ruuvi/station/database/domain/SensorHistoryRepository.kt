@@ -43,25 +43,22 @@ class SensorHistoryRepository(
         }
     }
 
-    /** Each sensor's cutoff is resolved first; every delete then seeks on the
-     * (ruuviTagId, createdAt) index in bounded batches, one write transaction each. A pass
-     * with nothing to delete never scans the table, however much history the plans keep.
-     * A null clock or an unknown cloud allowance leaves that sensor's readings untouched. */
+    /** Every delete seeks on the (ruuviTagId, createdAt) index in bounded batches, one write
+     * transaction each. A pass with nothing to delete never scans the table, however much
+     * history the plans keep. A null clock or an unknown cloud allowance leaves that sensor's
+     * readings untouched. */
     internal suspend fun pruneExpired(deviceMillis: Long?, serverMillis: Long?) {
         val database = FlowManager.getDatabase(LocalDatabase::class.java).writableDatabase
-        val day = 86_400_000L
-        val localCutoff = deviceMillis?.minus(HistoryRetention.LOCAL_DAYS * day)
-        val cutoffs = mutableMapOf<String, Long?>()
-        database.rawQuery("SELECT id, networkSensor, maxHistoryDays FROM SensorSettings", null).use { cursor ->
-            while (cursor.moveToNext()) {
-                val cloud = cursor.getInt(1) == 1
-                val days = HistoryRetention.days(cloud, if (cursor.isNull(2)) null else cursor.getInt(2))
-                val now = if (cloud) serverMillis else deviceMillis
-                cutoffs[cursor.getString(0)] = if (days != null && now != null) now - days * day else null
+        // Readings can outlive their settings row or lack a sensor: those are local readings.
+        fun cutoff(sensor: String?): Long? {
+            var cloud = false; var allowance: Int? = null
+            if (sensor != null) database.rawQuery("SELECT networkSensor, maxHistoryDays FROM SensorSettings WHERE id = ?",
+                arrayOf(sensor)).use { cursor ->
+                if (cursor.moveToFirst()) { cloud = cursor.getInt(0) == 1; allowance = if (cursor.isNull(1)) null else cursor.getInt(1) }
             }
+            return (if (cloud) serverMillis else deviceMillis)?.let { HistoryRetention.cutoffMillis(it, cloud, allowance) }
         }
-        // Readings can outlive their settings row or lack a sensor: list who has readings,
-        // one index seek per sensor, and treat the unknown ones as local.
+        // List who has readings, one index seek per sensor.
         val sensors = mutableListOf<String?>(null)
         while (true) {
             val after = sensors.last()
@@ -72,19 +69,24 @@ class SensorHistoryRepository(
             sensors += next
         }
         for (sensor in sensors) {
-            val cutoff = (if (sensor != null && sensor in cutoffs) cutoffs[sensor] else localCutoff) ?: continue
+            if (cutoff(sensor) == null) continue // Nothing to delete: no write transaction either.
             while (true) {
                 currentCoroutineContext().ensureActive()
                 var deleted = 0L
                 database.beginTransaction()
                 try {
-                    val statement = database.compileStatement("DELETE FROM TagSensorReading WHERE id IN (" +
-                        expiredReadingsQuery(sensor == null) + ")")
-                    try {
-                        if (sensor != null) statement.bindString(1, sensor)
-                        statement.bindLong(if (sensor != null) 2 else 1, cutoff)
-                        deleted = statement.executeUpdateDelete()
-                    } finally { statement.close() }
+                    // Resolved again in each batch's own transaction: a plan that grew while the
+                    // pass ran, even between two batches, keeps the readings it now covers.
+                    val cutoff = cutoff(sensor)
+                    if (cutoff != null) {
+                        val statement = database.compileStatement("DELETE FROM TagSensorReading WHERE id IN (" +
+                            expiredReadingsQuery(sensor == null) + ")")
+                        try {
+                            if (sensor != null) statement.bindString(1, sensor)
+                            statement.bindLong(if (sensor != null) 2 else 1, cutoff)
+                            deleted = statement.executeUpdateDelete()
+                        } finally { statement.close() }
+                    }
                     database.setTransactionSuccessful()
                 } finally { database.endTransaction() }
                 if (deleted < PRUNE_BATCH) break
@@ -177,6 +179,14 @@ class SensorHistoryRepository(
             .orderBy(TagSensorReading_Table.createdAt, false)
             .limit(limit)
             .queryList()
+
+    /** Whether any stored reading of the sensor has the value. Read through the sensor index
+     * and stopped at the first hit: only a sensor that never had it is read through once. */
+    fun hasHumidity(sensorId: String) = hasValue(sensorId, "humidity")
+    fun hasPressure(sensorId: String) = hasValue(sensorId, "pressure")
+    private fun hasValue(sensorId: String, column: String) = FlowManager.getDatabase(LocalDatabase::class.java).writableDatabase
+        .rawQuery("SELECT 1 FROM TagSensorReading WHERE ruuviTagId = ? AND $column IS NOT NULL LIMIT 1", arrayOf(sensorId))
+        .use { it.moveToFirst() }
 
     /** Returns after the readings are gone; [removeForSensor] only queues the delete. */
     fun deleteForSensor(sensorId: String) {

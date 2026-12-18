@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -73,7 +74,7 @@ class SensorDetailRouteComposeTest {
         on { sensorsFlow } doReturn sensors
         on { selectedSensor } doReturn selectedSensorFlow
         on { chartViewPeriod } doReturn MutableStateFlow(Period.Day1)
-        on { historyDays } doReturn MutableStateFlow(0)
+        on { historyAllowances } doReturn MutableStateFlow<Map<String, Int>>(emptyMap())
         on { historyState } doReturn MutableStateFlow(com.ruuvi.station.history.HistoryController.State())
         on { historySetupError } doReturn MutableStateFlow<String?>(null)
         on { customHistorySelection } doReturn MutableStateFlow<com.ruuvi.station.history.HistoryWindow?>(null)
@@ -358,7 +359,7 @@ class SensorDetailRouteComposeTest {
         val secondSensor = sensor("two", "Sensor Two")
         val collected = mutableListOf<String>()
         whenever(viewModel.usesLongerHistory(org.mockito.kotlin.any())).thenReturn(true)
-        whenever(viewModel.historyDays).thenReturn(MutableStateFlow(1096))
+        whenever(viewModel.historyAllowances).thenReturn(MutableStateFlow(mapOf(firstSensor.id to 1096)))
         whenever { viewModel.observeLongerHistory(org.mockito.kotlin.any()) } doSuspendableAnswer { invocation ->
             collected += invocation.getArgument<String>(0)
             kotlinx.coroutines.awaitCancellation()
@@ -373,9 +374,12 @@ class SensorDetailRouteComposeTest {
         }
         settleAnimations()
         compose.runOnIdle { assertEquals(listOf(firstSensor.id), collected) }
+        compose.onAllNodes(hasTestTag("historyCalendar")).assertCountEquals(1)
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.next_sensor)).performClick()
         settleAnimations()
         compose.runOnIdle { assertEquals(listOf(firstSensor.id, secondSensor.id), collected) }
+        // Only the first sensor's plan has answered: the second offers no cloud durations from it.
+        compose.onAllNodes(hasTestTag("historyCalendar")).assertCountEquals(0)
         compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         settleAnimations()
