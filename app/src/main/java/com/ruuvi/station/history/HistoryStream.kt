@@ -15,7 +15,20 @@ typealias HistoryDecode = (HistoryReading) -> Map<String, Double>
 typealias HistoryLocalLoad = suspend (HistoryWindow, String?) -> HistoryLocalPage<HistoryValues>
 
 class HistoryStream(private val cache: HistoryPageCache, private val load: suspend (HistoryQuery) -> HistoryPage,
-                    private val clock: () -> Long = System::currentTimeMillis) {
+                    private val clock: () -> Long = System::currentTimeMillis,
+                    private val settleSeconds: Long = HistoryRefresh.SETTLE_SECONDS) {
+    /** Save only the part of a checked range old enough that late readings have arrived. */
+    private suspend fun persist(page: HistoryPage, query: HistoryQuery, checked: HistoryWindow, scope: String,
+                                decoderKey: String? = null, values: List<Map<String, Double>>? = null) {
+        val now = clock()
+        val upper = min(checked.until, now / 1000 - settleSeconds)
+        if (upper < checked.since) return
+        if (upper == checked.until) { cache.save(page, query, checked, scope, now, decoderKey, values); return }
+        val keep = page.readings.indices.filter { page.readings[it].timestamp <= upper }
+        cache.save(page.copy(readings = keep.map { page.readings[it] }), query, HistoryWindow(checked.since, upper),
+            scope, now, decoderKey, values?.let { all -> keep.map { all[it] } })
+    }
+
     fun snapshots(sensor: String, window: HistoryWindow, metrics: List<String>, scope: String, decoderKey: String,
                   refresh: HistoryRefresh?, local: HistoryLocalLoad, decode: HistoryDecode): Flow<HistoryProgress> =
         snapshots(sensor, window, metrics, scope, decoderKey, refresh, local, decode, null)
@@ -77,7 +90,7 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
             loader.pages(request) { page, query, checked ->
                 val values = run.include(page, listOf(checked), query.mode, null)
                 run.networkPages++; run.networkCovered += checked.seconds
-                HistoryDiagnostics.measure("archive_write") { cache.save(page, query, checked, scope, clock(), decoderKey, values) }
+                HistoryDiagnostics.measure("archive_write") { persist(page, query, checked, scope, decoderKey, values) }
                 if (!(staleRecent && refresh != null && checked.since >= refresh.since)) publish(run, force = run.networkPages == 1)
             }
         }
@@ -156,7 +169,7 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
                     val upper = min(cursor, page.checkedUntil ?: cursor)
                     if (upper < start) { cursor = start - 1; continue }
                     val checked = HistoryWindow(page.readings.lastOrNull()?.timestamp ?: start, upper)
-                    cache.save(page, query, checked, scope, clock())
+                    persist(page, query, checked, scope)
                     reusable = candidates()
                     consume(page, checked); cursor = checked.since - 1
                 }

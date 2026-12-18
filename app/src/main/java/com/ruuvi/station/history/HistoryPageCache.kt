@@ -11,6 +11,12 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
 
+/** Best-effort removal of a file nothing refers to any more. One that stays only wastes
+ * space: indexes and exact names decide what is read, so it is reported and left. */
+internal fun File.discard() {
+    if (!delete() && exists()) timber.log.Timber.w("History storage could not remove an unreferenced file")
+}
+
 /** Persistent, backup-excluded history pages. Retention, not other sensors, removes history. */
 class HistoryPageCache(private val root: File, private val maximumBytes: Long? = null,
                        private val legacyRoot: File? = null) {
@@ -47,7 +53,7 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         try {
             FileOutputStream(temporary).use { it.write(bytes) }
             if (!temporary.renameTo(file)) throw IOException("History storage replacement failed")
-        } finally { temporary.delete() }
+        } finally { temporary.discard() }
     }
     private fun decodeIndex(index: File): List<Entry> {
         if (!index.exists()) return emptyList()
@@ -88,7 +94,10 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         check(root.isDirectory || root.mkdirs())
         val marker = File(root, "imported-v3")
         if (legacyRoot != null && !marker.exists()) {
-            val old = decodeIndex(File(legacyRoot, "index.json"))
+            // The old cache is disposable. An index that cannot be read, parsed or validated
+            // is skipped for good, with its files left alone, and must not block v4.
+            val old = try { decodeIndex(File(legacyRoot, "index.json")) }
+                catch (_: RuntimeException) { emptyList() } catch (_: IOException) { emptyList() }
             for ((key, group) in old.groupBy { it.scope to it.sensor }) {
                 if (File(directory(key.first, key.second), "cleared-v3").exists()) continue
                 val current = entries(key.first, key.second).toMutableList()
@@ -96,7 +105,7 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
                     if (current.any { it.id == entry.id }) continue
                     val source = File(legacyRoot, "${entry.id}.json")
                     if (!source.isFile || source.length() != entry.bytes) continue
-                    atomic(file(entry), source.readBytes())
+                    atomic(file(entry), try { source.readBytes() } catch (_: IOException) { continue })
                     current += entry
                 }
                 commit(key.first, key.second, current)
@@ -125,7 +134,7 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
             }
         }
         commit(scope, key, repaired)
-        removed.forEach { file(it).delete() }
+        removed.forEach { file(it).discard() }
         return repaired
     }
     suspend fun candidates(scope: String, sensor: String, nowMillis: Long): List<Entry> = mutex.withLock {
@@ -156,7 +165,7 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         val cached = load(entry, sensor)
         if (cached == null) {
             commit(entry.scope, entry.sensor, current.filterNot { it.id == entry.id })
-            file(entry).delete()
+            file(entry).discard()
         }
         cached
     }
@@ -212,7 +221,7 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         val entry = Entry(UUID.randomUUID().toString(), scope, sensorKey, query.mode, bounds.since, bounds.until, created, bytes.size.toLong())
         atomic(file(entry), bytes)
         commit(scope, sensorKey, remaining + entry)
-        replaced.forEach { file(it).delete() }
+        replaced.forEach { file(it).discard() }
     }
     /** Trim raw rows, prepared values and coverage together, across saved session scopes. */
     suspend fun prune(sensor: String, cutoff: Long) = mutex.withLock {
@@ -236,8 +245,24 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
                 atomic(file(next), bytes); updated += next
             }
             commit(expired.first().scope, sensorKey, updated)
-            expired.forEach { file(it).delete() }
+            expired.forEach { file(it).discard() }
         }
+    }
+    /** Delete every other session's archive and, in [scope], every sensor not listed.
+     * Nothing is opened or imported: a device without an archive has nothing to sweep. */
+    suspend fun retain(scope: String?, sensors: Set<String>) = mutex.withLock {
+        if (!root.isDirectory) return@withLock
+        val session = scope?.let(::hash); val keys = sensors.map(::hash).toSet()
+        for (directory in root.listFiles().orEmpty()) {
+            if (!directory.isDirectory || !directory.name.matches(Regex("[0-9a-f]{64}"))) continue
+            val obsolete = if (directory.name != session) listOf(directory)
+                else directory.listFiles().orEmpty().filter { it.isDirectory && it.name !in keys }
+            for (target in obsolete) {
+                buckets.keys.removeAll { it == target || it.parentFile == target }
+                if (!target.deleteRecursively()) throw IOException("History storage removal failed")
+            }
+        }
+        if (!previews.retain(session, keys)) throw IOException("History storage removal failed")
     }
     suspend fun remove(scope: String, sensor: String) = mutex.withLock {
         require(scope.matches(Regex("[0-9a-f]{64}")))

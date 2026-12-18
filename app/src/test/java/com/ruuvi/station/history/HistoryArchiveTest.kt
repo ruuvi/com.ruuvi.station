@@ -19,7 +19,7 @@ class HistoryArchiveTest {
     private val decode: HistoryDecode = { mapOf("t" to 20.0) }
     private fun page(sensor: String, times: List<Long>) = HistoryPage(sensor, times.map { HistoryReading(it, "00", null) })
 
-    @Test fun `three year A B A navigation and app restart reuse archive then request only new tail`() = runBlocking {
+    @Test fun `three year A B A navigation and app restart reuse archive then request only the unsettled tail`() = runBlocking {
         val root = folder.newFolder()
         var now = 1_800_000_000L
         val duration = 1096 * 86400L
@@ -45,18 +45,23 @@ class HistoryArchiveTest {
             synchronized(requests) { requests.clear() }
             val began = System.nanoTime()
             open(sensor)
-            assertTrue(requests.isEmpty()); assertNull(controller.state.value.progress)
-            println("Synthetic three-year A/B/A archive reopen: ${(System.nanoTime() - began) / 1_000_000}ms; readings=${duration / 900 + 1}; HTTP=0")
-            controller.stop()
+            // Only the newest seconds, where a late reading may still arrive, are asked for again.
+            fun unsettledOnly(since: Long = now) = synchronized(requests) {
+                requests.isNotEmpty() && requests.all { it.window.since > since - HistoryRefresh.SETTLE_SECONDS }
+            }
+            assertTrue(unsettledOnly()); assertNull(controller.state.value.progress)
+            println("Synthetic three-year A/B/A archive reopen: ${(System.nanoTime() - began) / 1_000_000}ms; readings=${duration / 900 + 1}; HTTP=${requests.size}")
+            controller.stop(); requests.clear()
             archive = HistoryPageCache(root); controller = HistoryController(owner) { now * 1000 }
-            open(sensor); assertTrue(requests.isEmpty()); controller.stop()
+            open(sensor); assertTrue(unsettledOnly()); controller.stop(); requests.clear()
             val synced = now; now += 2 * 86400 // dense readings have now aged into the sparse lane
             open(sensor)
-            assertTrue(requests.isNotEmpty()); assertTrue(requests.all { it.window.since > synced })
-            controller.stop(); requests.clear(); open(sensor); assertTrue(requests.isEmpty())
+            assertTrue(requests.isNotEmpty()); assertTrue(requests.all { it.window.since > synced - HistoryRefresh.SETTLE_SECONDS })
+            controller.stop(); requests.clear(); open(sensor); assertTrue(unsettledOnly())
+            requests.clear()
             var exported = 0L
             stream().read(sensor, HistoryWindow(now - duration, now), scope, HistoryRefresh.opening(now * 1000)) { page, _ -> exported += page.readings.size }
-            assertEquals(duration / 900 + 1, exported); assertTrue(requests.isEmpty())
+            assertEquals(duration / 900 + 1, exported); assertTrue(unsettledOnly())
         } finally { controller.stop(); owner.cancel() }
     }
 

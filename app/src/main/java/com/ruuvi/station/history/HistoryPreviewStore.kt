@@ -50,7 +50,7 @@ class HistoryPreviewStore(private val root: File) {
                 val item = gson.fromJson(file.readText(), Snapshot::class.java)
                 require(item.key == id && item.scope == HistoryPageCache.hash(scope) && item.sensor == HistoryPageCache.hash(sensor) && valid(item.plot))
                 remember(item); preview(item, window)
-            } catch (_: Exception) { file.delete(); null }
+            } catch (_: Exception) { file.discard(); null }
         }
     }
     fun save(scope: String, sensor: String, key: String, plot: HistoryPlot) = synchronized(diskLock) {
@@ -67,9 +67,22 @@ class HistoryPreviewStore(private val root: File) {
             check(temporary.renameTo(file))
             var size = 0L
             root.listFiles().orEmpty().filter { it.extension == "json" }.sortedByDescending { it.lastModified() }
-                .forEachIndexed { index, path -> size += path.length(); if (index >= 64 || size > 32L * 1024 * 1024) path.delete() }
+                .forEachIndexed { index, path -> size += path.length(); if (index >= 64 || size > 32L * 1024 * 1024) path.discard() }
         } catch (_: Exception) { /* The in-memory preview is still useful. */ }
         remember(item)
+    }
+    /** Keep only the previews of one session's listed sensors; both arguments are hashes.
+     * False when a preview that had to go is still on disk, so the caller can try again. */
+    fun retain(scope: String?, sensors: Set<String>): Boolean = synchronized(diskLock) {
+        fun kept(item: Snapshot) = item.scope == scope && item.sensor in sensors
+        synchronized(memoryLock) { memory.values.removeAll { !kept(it) } }
+        root.listFiles().orEmpty().filter { it.extension == "json" }.count { file ->
+            val keep = try {
+                file.name.substringBefore('.') in sensors && file.length() <= 2 * 1024 * 1024 &&
+                    kept(gson.fromJson(file.readText(), Snapshot::class.java))
+            } catch (_: Exception) { false }
+            !keep && !file.delete() && file.exists()
+        } == 0
     }
     fun remove(scope: String, sensor: String) = discard(HistoryPageCache.hash(sensor), HistoryPageCache.hash(scope), null)
     fun prune(sensor: String, cutoff: Long) = discard(HistoryPageCache.hash(sensor), null, cutoff)
@@ -92,15 +105,15 @@ class HistoryPreviewStore(private val root: File) {
         }
         root.listFiles().orEmpty().filter { it.extension == "json" && it.name.startsWith("$sensor.") }.forEach { file ->
             try {
-                if (file.length() > 2 * 1024 * 1024) { file.delete(); return@forEach }
+                if (file.length() > 2 * 1024 * 1024) { file.discard(); return@forEach }
                 val item = gson.fromJson(file.readText(), Snapshot::class.java)
                 if (!matches(item)) return@forEach
                 val clipped = retained(item)
-                if (clipped == null) file.delete() else {
+                if (clipped == null) file.discard() else {
                     val temporary = File(file.parentFile, file.name + ".tmp")
                     temporary.writeText(gson.toJson(clipped)); check(temporary.renameTo(file))
                 }
-            } catch (_: Exception) { file.delete() }
+            } catch (_: Exception) { file.discard() }
         }
     }
 }

@@ -93,6 +93,7 @@ import com.ruuvi.station.app.ui.theme.RuuviTheme
 import com.ruuvi.station.app.ui.theme.Titan70
 import com.ruuvi.station.graph.ChartControlElement2
 import com.ruuvi.station.graph.ChartsView
+import com.ruuvi.station.graph.historyDisplayPeriod
 import com.ruuvi.station.nfc.ui.NfcInteractor
 import com.ruuvi.station.tag.domain.RuuviTag
 import com.ruuvi.station.tag.domain.isAir
@@ -738,6 +739,10 @@ private fun ColumnScope.SensorHistoryContent(
     val historySetupError by viewModel.historySetupError.collectAsStateWithLifecycle()
     val historyCustom by viewModel.customHistorySelection.collectAsStateWithLifecycle()
     val exporting by viewModel.historyExporting.collectAsStateWithLifecycle()
+    // One instance per input: an unequal Period would refit every chart on each recomposition.
+    val shownPeriod = remember(viewPeriod, longerHistory, historyDays) {
+        historyDisplayPeriod(viewPeriod, longerHistory, historyDays)
+    }
     LaunchedEffect(sensor.id, selected, longerHistory, lifecycleOwner) {
         if (selected && longerHistory) lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             viewModel.observeLongerHistory(sensor.id)
@@ -769,7 +774,7 @@ private fun ColumnScope.SensorHistoryContent(
     ChartControlElement2(
         sensorId = sensor.id,
         showChartStats = showChartStats,
-        viewPeriod = if (!longerHistory || historyDays == 0) Period.getInstance(viewPeriod.value.coerceIn(0, 240)) else viewPeriod,
+        viewPeriod = shownPeriod,
         syncStatus = viewModel.getGattEvents(sensor.id),
         disconnectGattAction = viewModel::disconnectGatt,
         shouldSkipGattSyncDialog = viewModel::shouldSkipGattSyncDialog,
@@ -813,7 +818,7 @@ private fun ColumnScope.SensorHistoryContent(
         unitsConverter = unitsConverter,
         graphDrawDots = viewModel.graphDrawDots,
         selected = selected,
-        viewPeriod = if (!longerHistory || historyDays == 0) Period.getInstance(viewPeriod.value.coerceIn(0, 240)) else viewPeriod,
+        viewPeriod = shownPeriod,
         chartCleared = viewModel.getChartCleared(sensor.id),
         showChartStats = showChartStats,
         historyUpdater = viewModel::historyUpdater,

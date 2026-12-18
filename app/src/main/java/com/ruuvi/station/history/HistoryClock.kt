@@ -33,4 +33,13 @@ class HistoryClock(
 
     /** Offline previews can use the phone clock; network requests require an anchor. */
     fun nowMillis(endpoint: String): Long = serverMillis(endpoint) ?: wallMillis()
+
+    /** Lets the app's ordinary requests to [endpoints] keep the anchor current, so expiry
+     * does not wait for a history request. Other hosts never move it. */
+    fun interceptor(vararg endpoints: String) = okhttp3.Interceptor { chain ->
+        chain.proceed(chain.request()).also { response ->
+            val origin = "${response.request.url.scheme}://${response.request.url.host}/"
+            if (origin in endpoints) observe(origin, response.header("Date"))
+        }
+    }
 }

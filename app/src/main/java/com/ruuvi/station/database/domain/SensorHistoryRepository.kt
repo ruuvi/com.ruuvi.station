@@ -1,5 +1,6 @@
 package com.ruuvi.station.database.domain
 
+import android.os.SystemClock
 import com.raizlabs.android.dbflow.config.FlowManager
 import com.raizlabs.android.dbflow.kotlinextensions.from
 import com.raizlabs.android.dbflow.sql.language.Method
@@ -14,22 +15,36 @@ import java.util.*
 import kotlinx.coroutines.*
 import java.util.concurrent.atomic.AtomicBoolean
 
-class SensorHistoryRepository {
-    private val pruningScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+class SensorHistoryRepository(
+    private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime,
+    private val pruningScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+) {
     private val pruning = AtomicBoolean(false)
-    @Volatile private var lastPrunedAt = 0L
+    @Volatile private var localPrunedAt: Long? = null
+    @Volatile private var cloudPrunedAt: Long? = null
 
-    fun schedulePruning(nowMillis: Long = System.currentTimeMillis()) {
-        if (nowMillis - lastPrunedAt < 3_600_000 || !pruning.compareAndSet(false, true)) return
+    /** Local sensors expire by the phone clock that stamped their readings. A cloud sensor's
+     * plan window is counted in server time: without [serverMillis] its readings are kept.
+     * Each kind runs hourly by a monotonic clock, which clock edits cannot stall or hurry. */
+    fun schedulePruning(serverMillis: Long? = null) {
+        val elapsed = elapsedMillis()
+        fun due(last: Long?) = last == null || elapsed - last >= 3_600_000
+        val local = due(localPrunedAt); val cloud = serverMillis != null && due(cloudPrunedAt)
+        if (!local && !cloud || !pruning.compareAndSet(false, true)) return
         pruningScope.launch {
-            try { pruneExpired(nowMillis); lastPrunedAt = nowMillis }
+            try {
+                pruneExpired(System.currentTimeMillis().takeIf { local }, serverMillis.takeIf { cloud })
+                if (local) localPrunedAt = elapsed
+                if (cloud) cloudPrunedAt = elapsed
+            }
             catch (_: Exception) { currentCoroutineContext().ensureActive(); Timber.w("History cleanup failed; will retry") }
             finally { pruning.set(false) }
         }
     }
 
-    /** One bounded write transaction per batch; resolve the current owner allowance inside every delete. */
-    internal suspend fun pruneExpired(nowMillis: Long) {
+    /** One bounded write transaction per batch; resolve the current owner allowance inside every delete.
+     * A null clock leaves that kind of sensor untouched: SQL never finds a reading older than NULL. */
+    internal suspend fun pruneExpired(deviceMillis: Long?, serverMillis: Long?) {
         val database = FlowManager.getDatabase(LocalDatabase::class.java).writableDatabase
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -38,11 +53,11 @@ class SensorHistoryRepository {
             try {
                 database.execSQL("""DELETE FROM TagSensorReading WHERE id IN (
                     SELECT r.id FROM TagSensorReading r LEFT JOIN SensorSettings s ON s.id = r.ruuviTagId
-                    WHERE r.createdAt < $nowMillis - 86400000 * CASE
-                        WHEN s.networkSensor = 1 THEN CASE
+                    WHERE r.createdAt < CASE
+                        WHEN s.networkSensor = 1 THEN ${serverMillis ?: "NULL"} - 86400000 * CASE
                             WHEN s.maxHistoryDays > 0 THEN s.maxHistoryDays
                             WHEN s.maxHistoryDays = 0 THEN 10 ELSE NULL END
-                        ELSE 10 END LIMIT 5000)""")
+                        ELSE ${deviceMillis ?: "NULL"} - 86400000 * 10 END LIMIT 5000)""")
                 database.rawQuery("SELECT changes()", null).use { cursor ->
                     if (cursor.moveToFirst()) deleted = cursor.getInt(0)
                 }

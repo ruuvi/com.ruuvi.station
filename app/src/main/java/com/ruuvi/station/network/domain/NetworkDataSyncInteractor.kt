@@ -189,7 +189,7 @@ class NetworkDataSyncInteractor (
                 Timber.d("updateSensors")
                 val sensorForBackgroundUpdate = updateSensors(sensorsInfo.data)
                 updateSensorSettings(sensorsInfo.data)
-                sensorHistoryRepository.schedulePruning()
+                sensorHistoryRepository.schedulePruning(progressiveHistory?.pruningMillis())
                 progressiveHistory?.pruneCache()
                 sendSyncEvent(NetworkSyncEvent.SensorsSynced)
                 firebaseInteractor.logSync(userEmail, sensorsInfo.data)

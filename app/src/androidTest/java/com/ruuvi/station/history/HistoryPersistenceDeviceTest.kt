@@ -32,8 +32,10 @@ class HistoryPersistenceDeviceTest {
             assertEquals(page, cache.read(entry, sensor)!!.page)
             cache.save(page, HistoryQuery(sensor, window, HistoryMode.DENSE), window, scope, 1000)
             val index = JsonParser.parseString(File(dir, "index.json").readText()).asJsonArray[0].asJsonObject
-            assertEquals(setOf("id", "scope", "sensor", "mode", "lower", "upper", "created", "bytes"), index.keySet())
+            assertEquals(setOf("id", "scope", "sensor", "mode", "lower", "upper", "created", "bytes", "coverageVersion"), index.keySet())
             assertEquals("DENSE", index["mode"].asString)
+            // The legacy fixture has no version; a new write records confirmed coverage.
+            assertEquals(1, index["coverageVersion"].asInt)
             val saved = JsonParser.parseString(File(dir, "${index["id"].asString}.json").readText()).asJsonObject
             assertEquals(setOf("page"), saved.keySet())
             assertEquals(setOf("sensor", "readings"), saved["page"].asJsonObject.keySet())

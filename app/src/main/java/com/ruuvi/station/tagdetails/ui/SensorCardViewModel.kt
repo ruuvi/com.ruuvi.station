@@ -41,6 +41,7 @@ import com.ruuvi.station.graph.HistoryChartData
 import com.ruuvi.station.graph.HistoryChartProjection
 import com.ruuvi.station.export.HistoryRecordExporter
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
@@ -95,9 +96,18 @@ class SensorCardViewModel(
     fun useHistoryDurationPresets() = progressiveHistory?.presets() ?: true
 
     /** Collected only by the selected, RESUMED history screen. Cancels on navigation/background. */
-    suspend fun observeLongerHistory(sensorId: String) {
-        val repository = progressiveHistory ?: return
+    suspend fun observeLongerHistory(sensorId: String): Unit = coroutineScope {
+        val repository = progressiveHistory ?: return@coroutineScope
         activeHistorySensor = sensorId
+        // A finished Bluetooth download has saved its readings: draw them now. This is
+        // also the explicit sync that ends the empty graph left by Clear.
+        launch {
+            gattInteractor.getSyncStatusFlow(sensorId).map { it?.syncProgress }.distinctUntilChanged().drop(1)
+                .filter { it == SyncProgress.DONE }.collect {
+                    historyClearJob?.join()
+                    historyController.refresh()
+                }
+        }
         var serverTimedAtStart: Boolean? = null
         var firstAccess = true
         try {
@@ -109,14 +119,18 @@ class SensorCardViewModel(
                     val sensor = withContext(Dispatchers.IO) { tagDetailsInteractor.getTagById(sensorId) }
                         ?: throw HistoryFailure.Access()
                     if (!usesLongerHistory(sensor)) throw HistoryFailure.Access()
+                    // A refused page proves the cached allowance stale: ask the server before
+                    // drawing the archive again, and retry slowly while pages stay refused.
+                    val denied = historyState.value.let { it.sensor == sensorId && it.lostAccess }
+                    if (denied) waitMillis = 30000L
                     // Display locally authorized history before a periodic allowance check.
-                    val access = repository.access(sensorId, cachedFirst = firstAccess)
+                    val access = repository.access(sensorId, cachedFirst = firstAccess && !denied, fresh = denied)
                     firstAccess = false
                     if (historyAccess != access) historyExportJob?.cancel()
                     historyAccess = access
                     _historyDays.value = access.days
-                    val selectableHours = (if (access.days > 0) access.days else GlobalSettings.historyLengthDays) * 24
-                    if (chartViewPeriod.value.value > selectableHours) setViewPeriod(selectableHours)
+                    // The saved duration belongs to the user. A sensor with a shorter plan
+                    // only limits what is requested and shown for it; see historyDisplayPeriod().
                     historySetupFailed.value = null
                     if (access.days > 0) {
                         val now = repository.nowMillis() / 1000
@@ -175,8 +189,10 @@ class SensorCardViewModel(
 
     private fun progressiveChartData(sensorId: String): Flow<MutableList<ChartContainer>> = flow {
         val projection = HistoryChartProjection()
-        emitAll(historyState.filter { it.sensor == sensorId && it.timeline != null }.map { state ->
-            projection.update(state) { buildProgressiveChartData(sensorId, state) }
+        emitAll(historyState.filter { it.sensor == sensorId && (it.timeline != null || it.lostAccess) }.map { state ->
+            // Refused access empties the graph: readings must not outlive the right to see them.
+            if (state.timeline == null) projection.withoutReadings(state)
+            else projection.update(state) { buildProgressiveChartData(sensorId, state) }
         })
     }.flowOn(Dispatchers.IO)
 
@@ -753,7 +769,7 @@ class SensorCardViewModel(
     suspend fun exportToXlsx(sensorId: String): Uri? = exportHistory(sensorId, true)
 
     private suspend fun exportHistory(sensorId: String, xlsx: Boolean): Uri? {
-        if (_historyExporting.value) return null
+        if (_historyExporting.value || historyClearJob?.isActive == true) return null
         val job = currentCoroutineContext()[Job]
         historyExportJob = job
         _historyExporting.value = true
@@ -761,7 +777,9 @@ class SensorCardViewModel(
             val access = historyAccess
             val window = historyState.value.timeline
             return if (access?.sensor == sensorId && window != null && access.days > 0 && progressiveHistory?.enabled() == true) {
-                historyExporter?.export(access, window, xlsx)
+                // A timeline drawn before the first server response follows the phone clock.
+                val bounds = if (customHistory.value == null) progressiveHistory.rollingWindow(access, window) else window
+                historyExporter?.export(access, bounds, xlsx)
             } else withContext(Dispatchers.IO) {
                 if (progressiveHistory?.enabled() == true && tagDetailsInteractor.getTagById(sensorId)?.networkSensor == true &&
                     !(access?.sensor == sensorId && access.days == 0)) throw HistoryFailure.Access()
@@ -778,10 +796,13 @@ class SensorCardViewModel(
 
     fun removeTagData(sensorId: String) {
         if (historyClearJob?.isActive == true) return
-        historyExportJob?.cancel()
+        val export = historyExportJob
+        export?.cancel()
         val access = historyAccess?.takeIf { it.sensor == sensorId }
         historyClearJob = viewModelScope.launch {
             try {
+                // A cancelled export may still be saving its last page: wait before deleting.
+                export?.join()
                 if (historyState.value.sensor == sensorId) historyController.clear()
                 access?.let { progressiveHistory?.remove(it) }
                 sensorHistoryRepository.removeForSensor(sensorId)

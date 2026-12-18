@@ -33,7 +33,7 @@ class HistoryQATest {
             assertEquals("Cached zoom-out makes no immediate request", 2, policies.size)
             now += 60_000; advanceTimeBy(60001); runCurrent()
             assertEquals("Rolling history must resume refreshing", 3, policies.size)
-            assertEquals(full.until + 1, policies.last().networkSince)
+            assertEquals(full.until + 1 - 2 * HistoryRefresh.SETTLE_SECONDS, policies.last().networkSince)
             assertNull(controller.state.value.progress)
         } finally { controller.stop() }
     }

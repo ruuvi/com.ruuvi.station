@@ -81,6 +81,51 @@ class HistoryPersistenceTest {
         assertTrue(File(legacy, "$id.json").exists())
     }
 
+    @Test fun `damaged legacy index is skipped without blocking the archive or touching old files`() = runBlocking {
+        val id = UUID.randomUUID().toString()
+        for (index in listOf("broken", "", "{}", """[{"id":"not-a-uuid"}]""",
+            """[{"id":"$id","scope":"$scope","sensor":"short","mode":"DENSE","lower":100,"upper":200,"created":1000,"bytes":1}]""")) {
+            val legacy = folder.newFolder(); val root = folder.newFolder()
+            File(legacy, "index.json").writeText(index); File(legacy, "$id.json").writeText("kept")
+            val cache = HistoryPageCache(root, legacyRoot = legacy)
+            cache.save(page, HistoryQuery(sensor, window, HistoryMode.DENSE), window, scope, 1000)
+            assertEquals(page, cache.read(cache.candidates(scope, sensor, 1000).single(), sensor)!!.page)
+            assertEquals(index, File(legacy, "index.json").readText()); assertEquals("kept", File(legacy, "$id.json").readText())
+            // The failed import is not attempted again by the next process.
+            assertTrue(File(root, "imported-v3").isFile)
+            assertEquals(1, HistoryPageCache(root, legacyRoot = legacy).candidates(scope, sensor, 1000).size)
+        }
+    }
+
+    @Test fun `sweep deletes other sessions and removed sensors with their previews and keeps the rest`() = runBlocking {
+        val root = folder.newFolder(); val cache = HistoryPageCache(root)
+        val otherSensor = "FA:00:00:00:00:02"; val otherScope = HistoryPageCache.hash("signed-out-session")
+        val plot = HistoryPlot(window, samples = mapOf("t" to listOf(HistorySample(200, 20.0, 0))),
+            statistics = mapOf("t" to HistoryStatistics(20.0, 20.0, 20.0)), coverage = listOf(window), complete = true, readings = 1)
+        for ((session, id) in listOf(scope to sensor, scope to otherSensor, otherScope to sensor)) {
+            cache.save(page.copy(sensor = id), HistoryQuery(id, window, HistoryMode.DENSE), window, session, 1000)
+            cache.previews.save(session, id, "key", plot)
+        }
+        File(root, "imported-v3").writeText("1")
+        cache.retain(scope, setOf(sensor))
+        for (archive in listOf(cache, HistoryPageCache(root))) {
+            assertEquals(page, archive.read(archive.candidates(scope, sensor, 1000).single(), sensor)!!.page)
+            assertTrue(archive.candidates(scope, otherSensor, 1000).isEmpty())
+            assertTrue(archive.candidates(otherScope, sensor, 1000).isEmpty())
+            assertNotNull(archive.previews.read(scope, sensor, "key", window))
+            assertNull(archive.previews.read(scope, otherSensor, "key", window))
+            assertNull(archive.previews.read(otherScope, sensor, "key", window))
+        }
+        assertEquals(1, root.walkTopDown().count { it.name == "index.json" })
+        assertTrue(File(root, "imported-v3").isFile)
+        // Signed out: nothing downloaded stays on the device.
+        cache.retain(null, setOf(sensor))
+        assertEquals(listOf("imported-v3"), root.walkTopDown().filter { it.isFile }.map { it.name }.toList())
+        val absent = File(folder.newFolder(), "never-created")
+        HistoryPageCache(absent).retain(scope, setOf(sensor))
+        assertFalse(absent.exists())
+    }
+
     @Test fun `clear keeps selected graph empty through polling gestures and timers until explicit sync`() = runTest {
         val controller = HistoryController(this, clock = { 200_000 + testScheduler.currentTime })
         var requests = 0

@@ -52,6 +52,7 @@ class HistoryPreviewTest {
                 assertEquals(expected.samples, controller.state.value.overview!!.samples)
                 assertTrue(requests.isEmpty())
                 gate!!.complete(Unit); complete(); controller.stop(clear = true)
+                synchronized(requests) { requests.clear() } // The warm run's unsettled tail.
                 archive = HistoryPageCache(root); controller = HistoryController(owner, archive.previews) { now * 1000 }
                 gate = CompletableDeferred(); entered = CompletableDeferred()
                 val coldStart = System.nanoTime(); start(sensor)
@@ -125,7 +126,7 @@ class HistoryPreviewTest {
         val repository = ProgressiveHistoryRepository(context, tokens, preferences, settings, local, flags, transport)
         assertEquals(1096, repository.access(sensor, cachedFirst = true).days)
         verify(transport, never()).allowance(any(), any(), any())
-        verify(local, never()).schedulePruning(any())
+        verify(local, never()).schedulePruning(anyOrNull())
     }
 
 }

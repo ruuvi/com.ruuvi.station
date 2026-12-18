@@ -52,7 +52,7 @@ class ProgressiveHistoryTest {
         assertEquals(rows.map { it.timestamp }, exported); assertEquals(firstRequests, requests)
     }
 
-    @Test fun `reopening reuses recent history and changed calibration only redecodes local pages`() = runBlocking {
+    @Test fun `reopening reuses settled history and changed calibration only redecodes local pages`() = runBlocking {
         val cache = cache(); val window = HistoryWindow(now - 300000, now)
         val queries = mutableListOf<HistoryQuery>(); var clock = now * 1000
         val rows = listOf(row(now - 10), row(now - 90000), row(now - 250000))
@@ -60,8 +60,37 @@ class ProgressiveHistoryTest {
         stream.snapshots(sensor, window, listOf("t"), scope, "v1", null, emptyLocal, decode).last()
         queries.clear(); clock++
         val result = stream.snapshots(sensor, window, listOf("t"), scope, "v2", HistoryRefresh.opening(clock), emptyLocal) { mapOf("t" to 1000.0) }.last()
-        assertTrue(queries.isEmpty())
+        // The reading inside the unsettled margin is asked for again; older pages are not.
+        assertTrue(queries.isNotEmpty()); assertTrue(queries.all { it.window.since == now - HistoryRefresh.SETTLE_SECONDS + 1 })
         assertEquals(1000.0, result.plot.statistics.getValue("t").average, 0.0)
+    }
+
+    @Test fun `a reading stored late is found by the next refresh and export and archived once settled`() = runBlocking {
+        val cache = cache(); var clock = now * 1000
+        val stored = mutableListOf(row(now - 400))
+        val queries = mutableListOf<HistoryWindow>()
+        val stream = HistoryStream(cache, { q ->
+            queries += q.window
+            HistoryPage(sensor, stored.filter { it.timestamp in q.window }.sortedByDescending { it.timestamp })
+        }, { clock })
+        val first = stream.snapshots(sensor, HistoryWindow(now - 3600, now), listOf("t"), scope, "v1", null, emptyLocal, decode).last()
+        assertEquals(1L, first.plot.readings)
+        // The gateway's batch reaches the cloud after the graph already asked about that second.
+        stored += row(now - 5); clock += 60_000
+        val window = HistoryWindow(now - 3540, now + 60)
+        val tail = HistoryRefresh(now + 1, clock, networkSince = now + 1 - 2 * HistoryRefresh.SETTLE_SECONDS)
+        for (refresh in listOf(tail, HistoryRefresh.opening(clock))) {
+            val plot = stream.snapshots(sensor, window, listOf("t"), scope, "v1", refresh, emptyLocal, decode).last().plot
+            assertEquals(2L, plot.readings); assertTrue(plot.complete); assertFalse(plot.statisticsPartial)
+        }
+        val exported = mutableListOf<Long>()
+        stream.read(sensor, window, scope, HistoryRefresh.opening(clock)) { page, _ -> exported += page.readings.map { it.timestamp } }
+        assertEquals(listOf(now - 5, now - 400), exported)
+        clock += 600_000; queries.clear()
+        val later = HistoryWindow(now - 2940, now + 660)
+        assertEquals(2L, stream.snapshots(sensor, later, listOf("t"), scope, "v1", HistoryRefresh.opening(clock), emptyLocal, decode).last().plot.readings)
+        assertEquals(2L, stream.snapshots(sensor, later, listOf("t"), scope, "v1", HistoryRefresh.opening(clock), emptyLocal, decode).last().plot.readings)
+        assertTrue(queries.isNotEmpty()); assertTrue(queries.last().since > now)
     }
 
     @Test fun `corrupt cache loses coverage and session scope cannot reuse another account`() = runBlocking {

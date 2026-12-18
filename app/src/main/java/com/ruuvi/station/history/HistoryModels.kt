@@ -69,6 +69,10 @@ data class HistoryProgress(val plot: HistoryPlot, val fraction: Float, val netwo
 data class HistoryRefresh(val since: Long, val startedMillis: Long,
                           val networkSince: Long? = null, val cacheOnly: Boolean = false, val renderPoints: Int = 400) {
     companion object {
+        /** The cloud stores a reading some time after its timestamp: gateways batch
+         * uploads and ingestion is asynchronous. Seconds newer than this are shown
+         * but never saved as checked, so every later load asks the server again. */
+        const val SETTLE_SECONDS = 300L
         fun opening(nowMillis: Long) = HistoryRefresh(Long.MAX_VALUE, nowMillis)
         fun live(nowMillis: Long) = HistoryRefresh.opening(nowMillis)
     }

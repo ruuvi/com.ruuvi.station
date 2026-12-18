@@ -158,7 +158,7 @@ class HistoryPipelineTest {
         }
     }
 
-    @Test fun `minute refresh reuses archive and queries only recent tail or moving mode boundary`() = runBlocking {
+    @Test fun `minute refresh reuses archive and queries only unsettled tail or moving mode boundary`() = runBlocking {
         var now = 2_000_000L
         val queries = mutableListOf<HistoryQuery>()
         val cache = HistoryPageCache(folder.newFolder())
@@ -170,7 +170,7 @@ class HistoryPipelineTest {
             queries.clear(); now += 60
             stream.snapshots(sensor, HistoryWindow(1, now), listOf("t"), scope, "v", HistoryRefresh.live(now * 1000), local) { emptyMap() }.last()
             assertTrue(queries.isNotEmpty())
-            assertTrue(queries.all { it.window.seconds <= 61 && it.window.since >= now - 86460 })
+            assertTrue(queries.all { it.window.seconds <= 61 + HistoryRefresh.SETTLE_SECONDS && it.window.since >= now - 86460 })
         }
     }
 }

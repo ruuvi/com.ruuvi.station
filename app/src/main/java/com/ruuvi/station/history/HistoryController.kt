@@ -275,8 +275,11 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
         val previousPlot = if (detail) mutable.value.detail else mutable.value.overview
         var holdingPreview = !detail && previousPlot?.samples?.values?.any { it.isNotEmpty() } == true
         val incremental = silent && previousPlot?.complete == true && !previousPlot.statisticsPartial
+        // The tail starts before the unsettled margin, which is never served from the archive.
+        // The archive's end follows the server clock, whose estimate may step back a second
+        // with each response: a wider range costs nothing where the archive already reaches.
         val policy = if (incremental) HistoryRefresh(previousPlot!!.window.until + 1, clock(),
-            networkSince = previousPlot.window.until + 1) else refresh
+            networkSince = maxOf(0, previousPlot.window.until + 1 - 2 * HistoryRefresh.SETTLE_SECONDS)) else refresh
         task?.cancel(); timer?.cancel()
         pendingPlot = null; runningWindow = window
         val generation = generation; val run = ++runId

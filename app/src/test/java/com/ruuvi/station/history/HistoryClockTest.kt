@@ -76,6 +76,16 @@ class HistoryClockTest {
         assertEquals(1_800_000_060_000L, clock.nowMillis(endpoint))
     }
 
+    @Test fun `ordinary requests to the cloud keep the server clock and other hosts never move it`() {
+        val backend = Backend(); val clock = HistoryClock({ 0 }, { 0 })
+        val client = OkHttpClient.Builder().addInterceptor(clock.interceptor(endpoint)).addInterceptor(backend).build()
+        fun get(url: String) = client.newCall(okhttp3.Request.Builder().url(url).build()).execute().close()
+        get("https://elsewhere.invalid/sensors-dense")
+        assertNull(clock.serverMillis(endpoint)); assertNull(clock.serverMillis("https://elsewhere.invalid/"))
+        get("${endpoint}sensors-dense")
+        assertEquals(backend.now * 1000, clock.serverMillis(endpoint))
+    }
+
     @Test fun `HTTP date parsing is independent of Buddhist locale and timezone`() {
         val oldLocale = Locale.getDefault(); val oldZone = TimeZone.getDefault()
         try {
@@ -101,26 +111,26 @@ class HistoryClockTest {
         assertEquals(calls, backend.requests.size)
     }
 
-    @Test fun `behind phone and later clock edits still fetch only the new tail`() = runBlocking {
+    @Test fun `behind phone and later clock edits still fetch only the unsettled tail`() = runBlocking {
         val backend = Backend(); var elapsed = 0L; var wall = (backend.now - 86400) * 1000
         val clock = HistoryClock({ elapsed }, { wall })
         val transport = HistoryTransport(OkHttpClient.Builder().addInterceptor(backend).build(), clock)
         transport.allowance(sensor, endpoint, "synthetic")
         val cache = HistoryPageCache(folder.newFolder())
         fun stream() = HistoryStream(cache, { transport.load(it, endpoint, "synthetic") }, { clock.nowMillis(endpoint) })
-        val first = HistoryWindow(backend.now - 10, clock.nowMillis(endpoint) / 1000)
+        val first = HistoryWindow(backend.now - 1000, clock.nowMillis(endpoint) / 1000)
         stream().snapshots(sensor, first, listOf("t"), scope, "v", null, local, decode).last()
         val oldEnd = backend.now; backend.requests.clear()
         backend.now += 60; elapsed += 60_000; wall += 10 * 365 * 86400_000L
         val next = HistoryWindow(first.since, clock.nowMillis(endpoint) / 1000)
         val result = stream().snapshots(sensor, next, listOf("t"), scope, "v", null, local, decode).last()
         assertTrue(result.plot.complete); assertFalse(result.plot.statisticsPartial)
-        assertEquals(71L, result.plot.readings)
-        assertTrue(backend.requests.all { it.since >= oldEnd && it.until <= backend.now })
-        assertEquals(oldEnd + 1, backend.requests.first().since)
+        assertEquals(1061L, result.plot.readings)
+        // The archive ends where readings had settled; neither phone clock moves that point.
+        assertEquals(listOf(HistoryWindow(oldEnd - HistoryRefresh.SETTLE_SECONDS + 1, backend.now)), backend.requests)
         backend.requests.clear()
         stream().snapshots(sensor, next, listOf("t"), scope, "v", null, local, decode).last()
-        assertTrue(backend.requests.isEmpty())
+        assertEquals(listOf(HistoryWindow(backend.now - HistoryRefresh.SETTLE_SECONDS + 1, backend.now)), backend.requests)
     }
 
     @Test fun `missing server Date refuses GET without trusting phone time`() = runBlocking {
@@ -222,7 +232,7 @@ class HistoryClockTest {
         val stream = HistoryStream(cache, { q ->
             calls += q.window
             HistoryPage(sensor, listOf(HistoryReading(q.window.since, "00", null)), q.window.until)
-        }, { 400_000 })
+        }, { 400_000 }, settleSeconds = 0)
         val result = stream.snapshots(sensor, HistoryWindow(1, 400), listOf("t"), scope, "v", null, local, decode).last()
         assertEquals(listOf(HistoryWindow(201, 400)), calls)
         assertEquals(5L, result.plot.readings)
@@ -255,7 +265,7 @@ class HistoryClockTest {
         val cache = HistoryPageCache(folder.newFolder())
         val stream = HistoryStream(cache, { q ->
             HistoryPage(sensor, if (q.window.since <= 200) listOf(HistoryReading(200, "00", null)) else emptyList(), 200)
-        }, { 200_000 })
+        }, { 200_000 }, settleSeconds = 0)
         val ranges = mutableListOf<HistoryWindow>()
         stream.read(sensor, HistoryWindow(200, 400), scope, null) { _, range -> ranges += range }
         assertEquals(listOf(HistoryWindow(200, 200)), ranges)

@@ -19,4 +19,13 @@ class HistoryChartProjection {
         previous = state
         return charts
     }
+
+    /** Refused access: the same chart frames with every reading gone. */
+    fun withoutReadings(state: HistoryController.State): MutableList<ChartContainer> {
+        charts = charts.map { chart ->
+            chart.copy(data = mutableListOf(), history = chart.history?.copy(state = state, groups = emptyList()))
+        }.toMutableList()
+        previous = state
+        return charts
+    }
 }

@@ -20,6 +20,16 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [35], qualifiers = "en-rUS-w411dp-h900dp-port")
 class HistoryControlsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @Test fun `a sensor shows at most its own history without changing the saved duration`() {
+        val saved = Period.getInstance(26304) // Three years, chosen on another sensor.
+        assertEquals(2160, historyDisplayPeriod(saved, longerHistory = true, days = 90).value)
+        assertEquals(240, historyDisplayPeriod(saved, longerHistory = true, days = 0).value)
+        assertEquals(240, historyDisplayPeriod(saved, longerHistory = false, days = 1096).value)
+        assertSame(saved, historyDisplayPeriod(saved, longerHistory = true, days = 1096))
+        assertSame(Period.Day1, historyDisplayPeriod(Period.Day1, longerHistory = true, days = 90))
+        assertSame(Period.All, historyDisplayPeriod(Period.All, longerHistory = true, days = 90))
+        assertEquals(26304, saved.value)
+    }
     @Test fun `ten days remains selectable for local and cloud preset limits`() {
         for (days in listOf(10, 1096)) {
             val options = historyDurationHours(days, true)

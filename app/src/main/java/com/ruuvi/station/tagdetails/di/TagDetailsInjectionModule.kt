@@ -30,8 +30,11 @@ object TagDetailsInjectionModule {
         }
 
         bind<com.ruuvi.station.history.ProgressiveHistoryRepository>() with singleton {
-            com.ruuvi.station.history.ProgressiveHistoryRepository(instance(), instance(), instance(), instance(), instance(), instance())
+            com.ruuvi.station.history.ProgressiveHistoryRepository(instance(), instance(), instance(), instance(), instance(), instance(),
+                com.ruuvi.station.history.HistoryTransport(clock = instance()))
         }
+        // One server clock for history requests and the app's ordinary API traffic.
+        bind<com.ruuvi.station.history.HistoryClock>() with singleton { com.ruuvi.station.history.HistoryClock() }
         bind<com.ruuvi.station.export.HistoryRecordExporter>() with singleton {
             com.ruuvi.station.export.HistoryRecordExporter(instance(), instance(), instance())
         }

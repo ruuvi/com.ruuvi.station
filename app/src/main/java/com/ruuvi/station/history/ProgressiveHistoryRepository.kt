@@ -46,12 +46,33 @@ class ProgressiveHistoryRepository(
     private val pruningMutex = kotlinx.coroutines.sync.Mutex()
     private var lastCachePrune = 0L
     private var lastRetention: Map<String, Int?> = emptyMap()
+    private var lastSwept: Pair<String?, Set<String>>? = null
+    /** Pages of a signed-out session or of a sensor no longer in the account can never be
+     * read again; retention would keep them for as long as the plan allows. */
+    suspend fun removeObsolete() = withContext(Dispatchers.IO) {
+        pruningMutex.lock()
+        try { sweep(SQLite.select().from(SensorSettings::class.java).queryList()) }
+        catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            timber.log.Timber.w("History archive cleanup failed; will retry")
+        } finally { pruningMutex.unlock() }
+    }
+    private suspend fun sweep(rows: List<SensorSettings>) {
+        val current = scope() to rows.filter { it.networkSensor }.map { it.id }.toSet()
+        if (current == lastSwept) return
+        cache.retain(current.first, current.second)
+        lastSwept = current
+    }
+    /** Server time for expiring cloud sensors' local readings; null until a response gave it. */
+    fun pruningMillis(): Long? = transport.clock.serverMillis(endpoint())
     suspend fun pruneCache() = withContext(Dispatchers.IO) {
-        if (!hasServerTime()) return@withContext
         pruningMutex.lock()
         try {
-            val policies = SQLite.select().from(SensorSettings::class.java).queryList()
-                .associate { it.id to HistoryRetention.days(it.networkSensor, it.maxHistoryDays) }
+            val rows = SQLite.select().from(SensorSettings::class.java).queryList()
+            sweep(rows)
+            // Unlike the sweep, expiry compares timestamps and needs the server's clock.
+            if (!hasServerTime()) return@withContext
+            val policies = rows.associate { it.id to HistoryRetention.days(it.networkSensor, it.maxHistoryDays) }
             val now = nowMillis()
             if (policies != lastRetention || now - lastCachePrune >= 3_600_000) {
                 for ((sensor, days) in policies) if (days != null)
@@ -72,7 +93,7 @@ class ProgressiveHistoryRepository(
     private fun authorize(access: Access) {
         if (!enabled() || scope() != access.scope || settings.getSensorSettings(access.sensor)?.networkSensor != true) throw HistoryFailure.Access()
     }
-    suspend fun access(sensor: String, cachedFirst: Boolean = false): Access = withContext(Dispatchers.IO) {
+    suspend fun access(sensor: String, cachedFirst: Boolean = false, fresh: Boolean = false): Access = withContext(Dispatchers.IO) {
         if (!enabled()) throw HistoryFailure.Access()
         val token = tokens.getTokenInfo() ?: throw HistoryFailure.Access()
         val scope = scope() ?: throw HistoryFailure.Access()
@@ -80,7 +101,7 @@ class ProgressiveHistoryRepository(
         val key = HistoryPageCache.hash("$scope|$sensor")
         var days = configuration.maxHistoryDays
         val now = nowMillis()
-        if (days == null || (!cachedFirst && (!hasServerTime() || now - (lastAllowanceCheck[key] ?: 0) >= 60000))) {
+        if (days == null || fresh || (!cachedFirst && (!hasServerTime() || now - (lastAllowanceCheck[key] ?: 0) >= 60000))) {
             try {
                 val latest = transport.allowance(sensor, endpoint(), token.token)
                 if (scope() != scope) throw HistoryFailure.Access()
@@ -90,7 +111,8 @@ class ProgressiveHistoryRepository(
                 configuration = settings.getSensorSettings(sensor)?.takeIf { it.networkSensor } ?: throw HistoryFailure.Access()
             } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
-                if (days == null || error is HistoryFailure.Access || error is HistoryFailure.Http && error.status in listOf(401, 403)) throw error
+                // After a refused page only the server's answer may reopen the archive.
+                if (days == null || fresh || error is HistoryFailure.Access || error is HistoryFailure.Http && error.status in listOf(401, 403)) throw error
                 // Existing owner allowance permits an offline cache preview; request authorization still applies to every page.
             }
             if (lastAllowanceCheck.size >= 500) lastAllowanceCheck.clear()
@@ -146,6 +168,17 @@ class ProgressiveHistoryRepository(
                 authorize(access); local.readHistoryPage(access.sensor, bounds, cursor)
             }) { readings -> authorize(access); consume(readings) }
         }
+    }
+    /** The same duration ending at server time. Offline with no known server time the given
+     * window is kept; its newest, unsettled seconds still need the network to export. */
+    suspend fun rollingWindow(access: Access, window: HistoryWindow): HistoryWindow = withContext(Dispatchers.IO) {
+        authorize(access)
+        if (transport.clock.serverMillis(access.endpoint) == null) try {
+            val token = tokens.getTokenInfo()?.token ?: throw HistoryFailure.Access()
+            transport.allowance(access.sensor, access.endpoint, token)
+        } catch (_: java.io.IOException) { currentCoroutineContext().ensureActive() }
+        val now = transport.clock.serverMillis(access.endpoint)?.div(1000) ?: return@withContext window
+        HistoryWindow(maxOf(0, now - (window.until - window.since)), now)
     }
     suspend fun remove(access: Access) = withContext(Dispatchers.IO) { cache.remove(access.scope, access.sensor) }
 }

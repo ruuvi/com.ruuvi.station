@@ -23,6 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.ruuvi.station.R
+import com.ruuvi.station.app.preferences.GlobalSettings
 import com.ruuvi.station.app.ui.theme.RuuviStationTheme
 import com.ruuvi.station.history.HistoryWindow
 import com.ruuvi.station.util.Period
@@ -37,6 +38,13 @@ internal fun historyDurationHours(days: Int, presets: Boolean): List<Int> {
     val values = if (presets) listOf(1, 2, 3, 6, 12, 24, 48, 72, 168, 240, 336, 720, 2160, 4320, 8760, 17520, 26304)
         else listOf(1, 2, 3, 6, 12) + (1..days.coerceIn(0, HistoryWindow.MAX_DAYS)).map { it * 24 }
     return listOf(0) + values.filter { it <= bound }
+}
+
+/** The saved duration as one sensor can show it: never longer than its history. The
+ * saved value itself changes only when the user picks a duration. */
+fun historyDisplayPeriod(period: Period, longerHistory: Boolean, days: Int): Period {
+    val hours = (if (longerHistory && days > 0) days.coerceAtMost(HistoryWindow.MAX_DAYS) else GlobalSettings.historyLengthDays) * 24
+    return if (period.value > hours) Period.getInstance(hours) else period
 }
 
 @Composable
