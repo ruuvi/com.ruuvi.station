@@ -53,7 +53,8 @@ class HistoryPreviewStore(private val root: File) {
             } catch (_: Exception) { file.discard(); null }
         }
     }
-    fun save(scope: String, sensor: String, key: String, plot: HistoryPlot) = synchronized(diskLock) {
+    fun save(scope: String, sensor: String, key: String, plot: HistoryPlot, permit: () -> Unit = {}) = synchronized(diskLock) {
+        permit() // Under the lock that also deletes, as for raw pages.
         if (!valid(plot) || plot.statisticsPartial) return@synchronized
         val id = id(scope, sensor, key)
         val item = Snapshot(id, HistoryPageCache.hash(scope), HistoryPageCache.hash(sensor), plot)
@@ -63,8 +64,8 @@ class HistoryPreviewStore(private val root: File) {
             if (bytes.size > 2 * 1024 * 1024) return@synchronized
             check(root.isDirectory || root.mkdirs())
             val file = File(root, "${HistoryPageCache.hash(sensor)}.$id.json"); val temporary = File(root, "${HistoryPageCache.hash(sensor)}.$id.tmp")
-            temporary.writeBytes(bytes)
-            check(temporary.renameTo(file))
+            try { temporary.writeBytes(bytes); check(temporary.renameTo(file)) }
+            finally { if (temporary.exists()) temporary.discard() }
             var size = 0L
             root.listFiles().orEmpty().filter { it.extension == "json" }.sortedByDescending { it.lastModified() }
                 .forEachIndexed { index, path -> size += path.length(); if (index >= 64 || size > 32L * 1024 * 1024) path.discard() }
@@ -76,9 +77,11 @@ class HistoryPreviewStore(private val root: File) {
     fun retain(scope: String?, sensors: Set<String>): Boolean = synchronized(diskLock) {
         fun kept(item: Snapshot) = item.scope == scope && item.sensor in sensors
         synchronized(memoryLock) { memory.values.removeAll { !kept(it) } }
-        root.listFiles().orEmpty().filter { it.extension == "json" }.count { file ->
+        // A crash or failed rename leaves a whole preview in a temporary file. Nothing reads
+        // those and the lock rules out a write in progress, so every one of them goes.
+        root.listFiles().orEmpty().filter { it.extension == "json" || it.extension == "tmp" }.count { file ->
             val keep = try {
-                file.name.substringBefore('.') in sensors && file.length() <= 2 * 1024 * 1024 &&
+                file.extension == "json" && file.name.substringBefore('.') in sensors && file.length() <= 2 * 1024 * 1024 &&
                     kept(gson.fromJson(file.readText(), Snapshot::class.java))
             } catch (_: Exception) { false }
             !keep && !file.delete() && file.exists()
@@ -111,7 +114,8 @@ class HistoryPreviewStore(private val root: File) {
                 val clipped = retained(item)
                 if (clipped == null) file.discard() else {
                     val temporary = File(file.parentFile, file.name + ".tmp")
-                    temporary.writeText(gson.toJson(clipped)); check(temporary.renameTo(file))
+                    try { temporary.writeText(gson.toJson(clipped)); check(temporary.renameTo(file)) }
+                    finally { if (temporary.exists()) temporary.discard() }
                 }
             } catch (_: Exception) { file.discard() }
         }

@@ -126,6 +126,44 @@ class HistoryPersistenceTest {
         assertFalse(absent.exists())
     }
 
+    @Test fun `sweep deletes interrupted preview writes of a kept sensor and keeps its preview`() = runBlocking {
+        val root = folder.newFolder(); val cache = HistoryPageCache(root)
+        val plot = HistoryPlot(window, samples = mapOf("t" to listOf(HistorySample(200, 20.0, 0))),
+            statistics = mapOf("t" to HistoryStatistics(20.0, 20.0, 20.0)), coverage = listOf(window), complete = true, readings = 1)
+        cache.previews.save(scope, sensor, "key", plot)
+        val saved = root.walkTopDown().single { it.isFile && it.extension == "json" }
+        // What a crash between writing and renaming leaves behind, in both naming forms.
+        val interrupted = listOf(File(saved.parentFile, saved.name.removeSuffix("json") + "tmp"), File(saved.parentFile, saved.name + ".tmp"))
+        interrupted.forEach { it.writeText(saved.readText()) }
+        val unrelated = File(saved.parentFile, "unrelated.bin").apply { writeText("untouched") }
+        cache.retain(scope, setOf(sensor))
+        assertTrue(interrupted.none { it.exists() })
+        assertEquals("untouched", unrelated.readText())
+        assertNotNull(HistoryPageCache(root).previews.read(scope, sensor, "key", window))
+    }
+
+    @Test fun `a write that outlives its access cannot recreate an archive the sweep removed`() = runBlocking {
+        val root = folder.newFolder(); val cache = HistoryPageCache(root)
+        val plot = HistoryPlot(window, samples = mapOf("t" to listOf(HistorySample(200, 20.0, 0))),
+            statistics = mapOf("t" to HistoryStatistics(20.0, 20.0, 20.0)), coverage = listOf(window), complete = true, readings = 1)
+        var signedIn = true
+        val permit = { if (!signedIn) throw HistoryFailure.Access() }
+        val query = HistoryQuery(sensor, window, HistoryMode.DENSE)
+        cache.save(page, query, window, scope, 1000, permit = permit)
+        cache.previews.save(scope, sensor, "key", plot, permit)
+        assertEquals(1, cache.candidates(scope, sensor, 1000).size)
+        // The page was fetched while signed in; sign-out and its sweep finish before the write.
+        val later = HistoryWindow(300, 400)
+        val stream = HistoryStream(cache, { signedIn = false; cache.retain(null, emptySet()); HistoryPage(sensor, listOf(HistoryReading(400, "00", -50))) },
+            clock = { 1_000_000L }, settleSeconds = 0, permit = permit)
+        try {
+            stream.read(sensor, later, scope, null) { _, _ -> }
+            fail()
+        } catch (_: HistoryFailure.Access) { }
+        try { cache.previews.save(scope, sensor, "key", plot, permit); fail() } catch (_: HistoryFailure.Access) { }
+        assertTrue(root.walkTopDown().none { it.isFile && it.extension == "json" })
+    }
+
     @Test fun `sweep reaches pages still waiting in the old cache and removes the old copy`() = runBlocking {
         val legacy = folder.newFolder(); val root = File(folder.newFolder(), "never-opened")
         val signedOut = HistoryPageCache.hash("signed-out-session")

@@ -136,7 +136,7 @@ class ProgressiveHistoryRepository(
         }
         val page = transport.load(query, access.endpoint, token)
         authorize(access); page
-    }, clock = { transport.clock.nowMillis(access.endpoint) })
+    }, clock = { transport.clock.nowMillis(access.endpoint) }, permit = { authorize(access) })
     fun decode(sensor: String, row: HistoryReading): TagSensorReading = try {
         TagSensorReading(BluetoothLibrary.decode(sensor, row.data, row.rssi ?: 0), Date(row.timestamp * 1000))
             .copy(rssi = row.rssi)

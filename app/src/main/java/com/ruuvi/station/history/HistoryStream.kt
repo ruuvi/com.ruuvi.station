@@ -16,17 +16,19 @@ typealias HistoryLocalLoad = suspend (HistoryWindow, String?) -> HistoryLocalPag
 
 class HistoryStream(private val cache: HistoryPageCache, private val load: suspend (HistoryQuery) -> HistoryPage,
                     private val clock: () -> Long = System::currentTimeMillis,
-                    private val settleSeconds: Long = HistoryRefresh.SETTLE_SECONDS) {
+                    private val settleSeconds: Long = HistoryRefresh.SETTLE_SECONDS,
+                    /** Throws once the caller may no longer store this history; asked at every write. */
+                    private val permit: () -> Unit = {}) {
     /** Save only the part of a checked range old enough that late readings have arrived. */
     private suspend fun persist(page: HistoryPage, query: HistoryQuery, checked: HistoryWindow, scope: String,
                                 decoderKey: String? = null, values: List<Map<String, Double>>? = null) {
         val now = clock()
         val upper = min(checked.until, now / 1000 - settleSeconds)
         if (upper < checked.since) return
-        if (upper == checked.until) { cache.save(page, query, checked, scope, now, decoderKey, values); return }
+        if (upper == checked.until) { cache.save(page, query, checked, scope, now, decoderKey, values, permit); return }
         val keep = page.readings.indices.filter { page.readings[it].timestamp <= upper }
         cache.save(page.copy(readings = keep.map { page.readings[it] }), query, HistoryWindow(checked.since, upper),
-            scope, now, decoderKey, values?.let { all -> keep.map { all[it] } })
+            scope, now, decoderKey, values?.let { all -> keep.map { all[it] } }, permit)
     }
 
     fun snapshots(sensor: String, window: HistoryWindow, metrics: List<String>, scope: String, decoderKey: String,
@@ -94,7 +96,7 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
                 if (!(staleRecent && refresh != null && checked.since >= refresh.since)) publish(run, force = run.networkPages == 1)
             }
         }
-        if (previewKey != null && refresh?.cacheOnly != true && (refresh?.renderPoints ?: 400) == 400) cache.previews.save(scope, sensor, previewKey, run.progress(true).plot)
+        if (previewKey != null && refresh?.cacheOnly != true && (refresh?.renderPoints ?: 400) == 400) cache.previews.save(scope, sensor, previewKey, run.progress(true).plot, permit)
         publish(run, force = true, complete = true)
     }.flowOn(Dispatchers.IO).buffer(Channel.CONFLATED)
 

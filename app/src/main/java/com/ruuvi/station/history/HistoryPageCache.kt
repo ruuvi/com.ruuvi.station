@@ -182,7 +182,11 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
             if (prepared) newer.decoderKey else null, if (prepared) ordered.map { it.second } else null)
     }
     suspend fun save(page: HistoryPage, query: HistoryQuery, covered: HistoryWindow, scope: String,
-                     nowMillis: Long, decoderKey: String? = null, values: List<Map<String, Double>>? = null) = mutex.withLock {
+                     nowMillis: Long, decoderKey: String? = null, values: List<Map<String, Double>>? = null,
+                     permit: () -> Unit = {}) = mutex.withLock {
+        // Asked under the lock that also deletes: a write that outlives its access cannot
+        // land after the sweep that removed the archive.
+        permit()
         query.validate(page)
         require(covered.intersect(query.window) == covered && scope.matches(Regex("[0-9a-f]{64}")))
         // Stored coverage must describe every stored reading, including a short final page.
