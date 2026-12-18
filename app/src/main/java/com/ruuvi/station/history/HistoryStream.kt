@@ -98,15 +98,33 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
             val range = entry.window.intersect(window) ?: return
             val missing = loaded().missing(range)
             if (missing.isEmpty()) return
+            val stale = recheck?.takeIf { entry.created < it.startedMillis }?.since
+            if (stale == null && run.cloudOnly(missing)) {
+                replaySummary(entry, missing)
+                return
+            }
             val cached = cache.read(entry, request.sensor) ?: return
             val prepared = cached.values.takeIf { cached.decoderKey == request.decoderKey }
-            val stale = recheck?.takeIf { entry.created < it.startedMillis }?.since
             val values = run.include(cached.page, if (stale == null) missing else before(missing, stale), entry.mode, prepared)
             run.cachedPages++
             if (stale != null && recent != null && missing.any { it.until >= stale }) {
                 recent.include(cached.page, from(missing, stale), entry.mode, values)
                 recent.cachedPages++
             }
+            publish()
+        }
+        private suspend fun replaySummary(entry: HistoryPageCache.Entry, ranges: List<HistoryWindow>) {
+            // Calibration, metrics, the drawing grid and clipped coverage all belong to
+            // this key. Expiry/compaction replaces the immutable page ID; missing or changed
+            // files invalidate the summary. Local readings are probed before every reuse.
+            val key = "${request.decoderKey}|${run.summaryKey}|$ranges"
+            val prepared = cache.summary(entry, key) ?: run {
+                val cached = cache.read(entry, request.sensor) ?: return
+                run.summarize(cached.page, ranges, cached.values.takeIf { cached.decoderKey == request.decoderKey })
+                    .also { cache.rememberSummary(entry, key, it, permit) }
+            }
+            run.include(prepared, ranges, entry.mode)
+            run.cachedPages++
             publish()
         }
         private fun before(ranges: List<HistoryWindow>, stale: Long) = ranges.mapNotNull {
@@ -141,7 +159,7 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
     }
 
     private class Run(val sensor: String, val window: HistoryWindow, metrics: List<String>, val split: Long,
-                      val local: HistoryLocalLoad, val decode: HistoryDecode, renderPoints: Int) {
+                      val local: HistoryLocalLoad, val decode: HistoryDecode, private val renderPoints: Int) {
         val coverage = HistoryMode.entries.associateWith { HistoryRanges() }
         private val summary = HistorySampler(window, metrics, renderPoints)
         var cachedPages = 0; var networkPages = 0
@@ -149,11 +167,33 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
         var networkTotal = 0L; var networkCovered = 0L
         fun combinedCoverage() = HistoryRanges().also { all -> coverage.values.flatMap { it.ranges }.forEach(all::insert) }
         fun lane(mode: HistoryMode): HistoryWindow? = laneOf(window, split, mode)
+        val summaryKey get() = summary.summaryKey
+        suspend fun cloudOnly(ranges: List<HistoryWindow>): Boolean {
+            for (range in ranges) {
+                val page = local(range, null)
+                if (page.rows.isNotEmpty() || page.next != null) return false
+            }
+            return true
+        }
+        fun include(prepared: HistorySampler.Summary, ranges: List<HistoryWindow>, mode: HistoryMode) {
+            prepared.addTo(summary)
+            ranges.forEach(coverage.getValue(mode)::insert)
+        }
+        suspend fun summarize(page: HistoryPage, ranges: List<HistoryWindow>, prepared: List<Map<String, Double>>?): HistorySampler.Summary {
+            val values = decoded(page, prepared)
+            val part = HistorySampler(window, summaryMetrics, renderPoints)
+            for (range in ranges) part.addPage(page.readings.mapIndexedNotNull { index, row ->
+                if (row.timestamp in range) HistoryValues(row.timestamp, values[index]) else null
+            })
+            return part.snapshot()
+        }
+        private val summaryMetrics = metrics
+        private suspend fun decoded(page: HistoryPage, prepared: List<Map<String, Double>>?) = prepared ?: HistoryDiagnostics.measure("decode") {
+            page.readings.map { currentCoroutineContext().ensureActive(); decode(it) }
+        }
         suspend fun include(page: HistoryPage, ranges: List<HistoryWindow>, mode: HistoryMode,
                             prepared: List<Map<String, Double>>?): List<Map<String, Double>> {
-            val values = prepared ?: HistoryDiagnostics.measure("decode") {
-                page.readings.map { currentCoroutineContext().ensureActive(); decode(it) }
-            }
+            val values = decoded(page, prepared)
             for (range in ranges) {
                 val rows = page.readings.mapIndexedNotNull { index, row ->
                     if (row.timestamp in range) HistoryValues(row.timestamp, values[index]) else null

@@ -25,13 +25,12 @@ class HistorySampler(private val window: HistoryWindow, private val metrics: Lis
         fun copy() = Gaps(maximumEdges, ends.toMutableList(), edges.toMutableList())
     }
     private class Reduction(private val maximumPoints: Int) {
-        private val buckets = (maximumPoints - 2) / 2
-        val low = mutableMapOf<Int, Point>()
-        val high = mutableMapOf<Int, Point>()
+        val low = mutableMapOf<Long, Point>()
+        val high = mutableMapOf<Long, Point>()
         var small: MutableList<Point>? = mutableListOf()
         val pieces = mutableListOf<Piece>()
         val gaps = Gaps(maximumPoints - 4)
-        fun add(points: List<Point>, window: HistoryWindow) {
+        fun add(points: List<Point>, bucketSeconds: Long) {
             val first = points.firstOrNull() ?: return
             val piece = Piece(first)
             points.forEachIndexed { index, point ->
@@ -39,17 +38,27 @@ class HistorySampler(private val window: HistoryWindow, private val metrics: Lis
                     gaps.add(piece.last, point)
                     piece.add(point)
                 }
-                bucket(point, window)
+                bucket(point, bucketSeconds)
                 keepSmall(point)
             }
             pieces += piece
         }
-        private fun bucket(point: Point, window: HistoryWindow) {
-            val bin = min(buckets - 1, ((point.time - window.since).toDouble() / window.seconds * buckets).toInt())
+        private fun bucket(point: Point, bucketSeconds: Long) {
+            // A UTC grid stays fixed while a rolling window advances. Boundary pages are
+            // clipped afresh; unchanged interior pages can reuse their exact reduction.
+            val bin = point.time / bucketSeconds
             val oldLow = low[bin]; val oldHigh = high[bin]
             if (oldLow == null || point.value < oldLow.value || point.value == oldLow.value && point.time < oldLow.time) low[bin] = point
             if (oldHigh == null || point.value > oldHigh.value || point.value == oldHigh.value && point.time > oldHigh.time) high[bin] = point
         }
+        fun merge(other: Reduction, bucketSeconds: Long) {
+            (other.low.values + other.high.values).forEach { bucket(it, bucketSeconds) }
+            if (other.small == null) small = null else other.small?.forEach(::keepSmall)
+            pieces += other.pieces
+            gaps.ends += other.gaps.ends
+            gaps.edges += other.gaps.edges.take((maximumPoints - 4 - gaps.edges.size).coerceAtLeast(0))
+        }
+        fun weight() = low.size + high.size + (small?.size ?: 0) + pieces.size * 4 + gaps.ends.size + gaps.edges.size
         private fun keepSmall(point: Point) {
             small?.let { if (it.size < maximumPoints) it += point else small = null }
         }
@@ -95,7 +104,23 @@ class HistorySampler(private val window: HistoryWindow, private val metrics: Lis
             return retained.values
         }
     }
-    private val reductions = metrics.associateWith { Reduction(maximumPoints.coerceIn(400, 1200)) }
+    private val pointLimit = maximumPoints.coerceIn(400, 1200)
+    private val bucketSeconds = kotlin.math.ceil(window.seconds.toDouble() / ((pointLimit - 2) / 2)).toLong().coerceAtLeast(1)
+    internal val summaryKey = "$bucketSeconds|$pointLimit|${metrics.sorted().joinToString()}"
+    private val reductions = metrics.associateWith { Reduction(pointLimit) }
+    /** Immutable page reduction: true extrema, integrals, endpoints and gaps, not every raw row. */
+    internal class Summary(val key: String, val weight: Int, private val append: (HistorySampler) -> Unit) {
+        fun addTo(target: HistorySampler) { require(key == target.summaryKey); append(target) }
+    }
+    internal fun snapshot(): Summary {
+        val count = readings
+        val interval = bucketSeconds
+        val saved = reductions.mapValues { (_, reduction) -> Reduction(pointLimit).also { it.merge(reduction, interval) } }
+        return Summary(summaryKey, saved.values.sumOf { it.weight() }) { target ->
+            saved.forEach { (metric, reduction) -> target.reductions.getValue(metric).merge(reduction, interval) }
+            target.readings += count
+        }
+    }
     var readings = 0L; private set
     fun addPage(rows: List<HistoryValues>) {
         val ordered = rows.filter { it.timestamp in window }.sortedBy { it.timestamp }
@@ -103,7 +128,7 @@ class HistorySampler(private val window: HistoryWindow, private val metrics: Lis
         metrics.forEach { metric ->
             reductions.getValue(metric).add(ordered.mapNotNull { row ->
                 row.values[metric]?.takeIf { it.isFinite() }?.let { Point(row.timestamp, it) }
-            }, window)
+            }, bucketSeconds)
         }
     }
     fun plot(coverage: List<HistoryWindow>, complete: Boolean): HistoryPlot {

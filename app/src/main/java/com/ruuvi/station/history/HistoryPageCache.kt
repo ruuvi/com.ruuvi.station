@@ -44,6 +44,35 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
     private val gson = Gson()
     private val mutex = Mutex()
     private val buckets = linkedMapOf<File, List<Entry>>()
+    private data class Summary(val modified: Long, val bytes: Long, val value: HistorySampler.Summary)
+    private val summaries = linkedMapOf<Pair<String, String>, Summary>()
+    private var summaryWeight = 0
+    internal suspend fun summary(entry: Entry, key: String): HistorySampler.Summary? = mutex.withLock {
+        if (entries(entry.scope, entry.sensor).none { it.id == entry.id }) return@withLock null
+        val id = entry.id to key
+        val saved = summaries.remove(id) ?: return@withLock null
+        val file = file(entry)
+        if (!file.isFile || file.length() != saved.bytes || file.lastModified() != saved.modified) {
+            summaryWeight -= saved.value.weight
+            return@withLock null
+        }
+        summaries[id] = saved
+        saved.value
+    }
+    internal suspend fun rememberSummary(entry: Entry, key: String, summary: HistorySampler.Summary, permit: () -> Unit) = mutex.withLock {
+        permit()
+        val file = file(entry)
+        if (entries(entry.scope, entry.sensor).none { it.id == entry.id } || !file.isFile || file.length() != entry.bytes) return@withLock
+        if (summary.weight > MAX_SUMMARY_WEIGHT) return@withLock
+        val id = entry.id to key
+        summaries.remove(id)?.let { summaryWeight -= it.value.weight }
+        summaries[id] = Summary(file.lastModified(), file.length(), summary)
+        summaryWeight += summary.weight
+        while (summaries.size > 2048 || summaryWeight > MAX_SUMMARY_WEIGHT) {
+            summaryWeight -= summaries.remove(summaries.keys.first())!!.value.weight
+        }
+    }
+    private fun clearSummaries() { summaries.clear(); summaryWeight = 0 }
     private var initialized = false
     private fun directory(scope: String, sensorKey: String) = File(File(root, hash(scope)), sensorKey)
     private fun file(entry: Entry) = File(directory(entry.scope, entry.sensor), "${entry.id}.json")
@@ -168,7 +197,7 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         open()
         val current = entries(entry.scope, entry.sensor)
         if (current.none { it.id == entry.id }) return@withLock null
-        val cached = load(entry, sensor)
+        val cached = HistoryDiagnostics.measure("archive_read") { load(entry, sensor) }
         if (cached == null) {
             commit(entry.scope, entry.sensor, current.filterNot { it.id == entry.id })
             file(entry).discard()
@@ -271,6 +300,7 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
      * them, and the old copy, which nothing reads after the import, is removed.
      * A device without any archive has nothing to sweep and nothing is created. */
     suspend fun retain(scope: String?, sensors: Set<String>) = mutex.withLock {
+        clearSummaries()
         if (legacyRoot?.isDirectory == true) {
             open()
             if (!legacyRoot.deleteRecursively()) throw IOException("History storage removal failed")
@@ -291,6 +321,7 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         }
     }
     suspend fun remove(scope: String, sensor: String) = mutex.withLock {
+        clearSummaries()
         require(scope.matches(Regex(HASH_PATTERN)))
         val key = hash(sensor)
         val dir = directory(scope, key)
@@ -304,6 +335,7 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         previews.remove(scope, sensor)
     }
     companion object {
+        private const val MAX_SUMMARY_WEIGHT = 100_000
         private const val HASH_PATTERN = "[0-9a-f]{64}"
         private const val INDEX_NAME = "index.json"
         const val MAX_PAGE_BYTES = 8L * 1024 * 1024
