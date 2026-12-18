@@ -117,7 +117,7 @@ class HistoryGraphJourneyTest {
         }
         compose.runOnIdle {
             controller.start(sensor, "synthetic-three-year", window) { bounds, refresh ->
-                stream.snapshots(sensor, bounds, listOf("t"), HistoryPageCache.hash("synthetic-emulator"), "v1", refresh,
+                stream.snapshots(HistoryRequest(sensor, bounds, listOf("t"), HistoryPageCache.hash("synthetic-emulator"), "v1"), refresh,
                     { _, _ -> HistoryLocalPage(emptyList(), null) }, decode)
             }
         }
@@ -150,7 +150,7 @@ class HistoryGraphJourneyTest {
             if (live) runBlocking(Dispatchers.IO) {
                 val callsBeforeWarm = requests.get()
                 val warmStart = SystemClock.elapsedRealtime()
-                val cached = stream.snapshots(sensor, window, listOf("t"), HistoryPageCache.hash("synthetic-emulator"), "v1", null,
+                val cached = stream.snapshots(HistoryRequest(sensor, window, listOf("t"), HistoryPageCache.hash("synthetic-emulator"), "v1"), null,
                     { _, _ -> HistoryLocalPage(emptyList(), null) }, decode).last()
                 assertEquals(count.toLong(), cached.plot.readings)
                 assertEquals(callsBeforeWarm, requests.get())

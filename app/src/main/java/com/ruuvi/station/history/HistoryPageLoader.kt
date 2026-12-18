@@ -46,29 +46,31 @@ class HistoryPageLoader(
     /** One request at a time, at most one page ahead of decoding/storage. */
     suspend fun pages(initial: HistoryQuery,
                       consume: suspend (HistoryPage, HistoryQuery, HistoryWindow) -> Unit) = coroutineScope {
-        fun fetch(query: HistoryQuery) = async {
-            try { Result.success(next(query)) }
-            catch (error: Exception) { currentCoroutineContext().ensureActive(); Result.failure(error) }
-        }
         var query = initial
-        var pending = fetch(query)
+        var pending = async { attempt(initial) }
         while (true) {
             val page = pending.await().getOrThrow()
             currentCoroutineContext().ensureActive()
-            val upper = minOf(query.window.until, page.checkedUntil ?: query.window.until)
-            if (upper < query.window.since) break // Future time has no confirmed coverage.
-            val lower = page.readings.lastOrNull()?.timestamp ?: query.window.since
-            val covered = HistoryWindow(lower, upper)
-            val following = if (lower > query.window.since)
-                query.copy(window = HistoryWindow(query.window.since, lower - 1)) else null
+            val covered = covered(query, page) ?: break // Future time has no confirmed coverage.
+            val following = following(query, covered.since)
             // Start the next HTTP request before decoding, merging or persisting this page.
-            val prefetched = following?.let(::fetch)
+            val prefetched = following?.let { async { attempt(it) } }
             consume(page, query, covered)
             currentCoroutineContext().ensureActive()
             if (following == null || prefetched == null) break
             query = following; pending = prefetched
         }
     }
+    private suspend fun attempt(query: HistoryQuery): Result<HistoryPage> =
+        try { Result.success(next(query)) }
+        catch (error: Exception) { currentCoroutineContext().ensureActive(); Result.failure(error) }
+    private fun covered(query: HistoryQuery, page: HistoryPage): HistoryWindow? {
+        val upper = minOf(query.window.until, page.checkedUntil ?: query.window.until)
+        if (upper < query.window.since) return null
+        return HistoryWindow(page.readings.lastOrNull()?.timestamp ?: query.window.since, upper)
+    }
+    private fun following(query: HistoryQuery, lower: Long) = if (lower > query.window.since)
+        query.copy(window = HistoryWindow(query.window.since, lower - 1)) else null
     companion object {
         fun retryDelay(error: Exception, attempt: Int, spacing: Long = 0, jitter: Double = 1.0): Long? {
             val header = when (error) {

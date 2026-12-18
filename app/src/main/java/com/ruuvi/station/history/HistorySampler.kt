@@ -13,72 +13,86 @@ class HistorySampler(private val window: HistoryWindow, private val metrics: Lis
             min = min(min, point.value); max = max(max, point.value); last = point; count++
         }
     }
+    /** Where neighbouring readings are over an hour apart, and the points either side to draw. */
+    private class Gaps(private val maximumEdges: Int, val ends: MutableList<Long> = mutableListOf(),
+                       val edges: MutableList<Point> = mutableListOf()) {
+        fun add(before: Point, after: Point) {
+            if (after.time - before.time > 3600) {
+                ends += after.time
+                if (edges.size < maximumEdges) edges += listOf(before, after)
+            }
+        }
+        fun copy() = Gaps(maximumEdges, ends.toMutableList(), edges.toMutableList())
+    }
     private class Reduction(private val maximumPoints: Int) {
         private val buckets = (maximumPoints - 2) / 2
         val low = mutableMapOf<Int, Point>()
         val high = mutableMapOf<Int, Point>()
         var small: MutableList<Point>? = mutableListOf()
         val pieces = mutableListOf<Piece>()
-        val gapEnds = mutableListOf<Long>()
-        val gapEdges = mutableListOf<Point>()
+        val gaps = Gaps(maximumPoints - 4)
         fun add(points: List<Point>, window: HistoryWindow) {
             val first = points.firstOrNull() ?: return
             val piece = Piece(first)
             points.forEachIndexed { index, point ->
                 if (index > 0) {
-                    if (point.time - piece.last.time > 3600) {
-                        gapEnds += point.time
-                        if (gapEdges.size < maximumPoints - 4) gapEdges += listOf(piece.last, point)
-                    }
+                    gaps.add(piece.last, point)
                     piece.add(point)
                 }
-                val bin = min(buckets - 1, ((point.time - window.since).toDouble() / window.seconds * buckets).toInt())
-                val oldLow = low[bin]; val oldHigh = high[bin]
-                if (oldLow == null || point.value < oldLow.value || point.value == oldLow.value && point.time < oldLow.time) low[bin] = point
-                if (oldHigh == null || point.value > oldHigh.value || point.value == oldHigh.value && point.time > oldHigh.time) high[bin] = point
-                small?.let { if (it.size < maximumPoints) it += point else small = null }
+                bucket(point, window)
+                keepSmall(point)
             }
             pieces += piece
+        }
+        private fun bucket(point: Point, window: HistoryWindow) {
+            val bin = min(buckets - 1, ((point.time - window.since).toDouble() / window.seconds * buckets).toInt())
+            val oldLow = low[bin]; val oldHigh = high[bin]
+            if (oldLow == null || point.value < oldLow.value || point.value == oldLow.value && point.time < oldLow.time) low[bin] = point
+            if (oldHigh == null || point.value > oldHigh.value || point.value == oldHigh.value && point.time > oldHigh.time) high[bin] = point
+        }
+        private fun keepSmall(point: Point) {
+            small?.let { if (it.size < maximumPoints) it += point else small = null }
         }
         fun finish(): Pair<List<HistorySample>, HistoryStatistics>? {
             val ordered = pieces.sortedBy { it.first.time }
             val first = ordered.firstOrNull()?.first ?: return null
             val last = ordered.last().last
-            val ends = gapEnds.toMutableList(); val edges = gapEdges.toMutableList()
+            val joined = gaps.copy()
             var area = 0.0; var minimum = Double.POSITIVE_INFINITY; var maximum = Double.NEGATIVE_INFINITY
             var previous: Point? = null
             for (piece in ordered) {
                 previous?.let {
                     area += (piece.first.time - it.time).toDouble() * (it.value + piece.first.value) / 2
-                    if (piece.first.time - it.time > 3600) {
-                        ends += piece.first.time
-                        if (edges.size < maximumPoints - 4) edges += listOf(it, piece.first)
-                    }
+                    joined.add(it, piece.first)
                 }
                 area += piece.area; minimum = min(minimum, piece.min); maximum = max(maximum, piece.max)
                 previous = piece.last
             }
-            val extrema = low.values + high.values
-            val retained = linkedMapOf<Long, Point>()
-            val smallPoints = small
-            if (smallPoints != null) smallPoints.forEach { retained[it.time] = it }
-            else {
-                val byValue = compareBy<Point> { it.value }.thenBy { it.time }
-                (listOf(first, last) + listOfNotNull(extrema.minWithOrNull(byValue), extrema.maxWithOrNull(byValue)))
-                    .forEach { retained[it.time] = it }
-                if (ends.size * 2 < maximumPoints - 4) edges.forEach { retained[it.time] = it }
-                val candidates = extrema.filter { !retained.containsKey(it.time) }.sortedBy { it.time }
-                val capacity = min(maximumPoints - retained.size, candidates.size)
-                repeat(capacity) { val point = candidates[it * candidates.size / capacity]; retained[point.time] = point }
-            }
-            ends.sort()
+            val retained = retained(first, last, joined)
+            val ends = joined.ends.sorted()
             var segment = 0
-            val samples = retained.values.sortedBy { it.time }.map {
+            val samples = retained.sortedBy { it.time }.map {
                 while (segment < ends.size && ends[segment] <= it.time) segment++
                 HistorySample(it.time, it.value, segment)
             }
             val average = if (last.time > first.time) area / (last.time - first.time) else last.value
             return samples to HistoryStatistics(minimum, maximum, average)
+        }
+        private fun retained(first: Point, last: Point, gaps: Gaps): Collection<Point> {
+            val extrema = low.values + high.values
+            val retained = linkedMapOf<Long, Point>()
+            val smallPoints: List<Point>? = small
+            if (smallPoints != null) smallPoints.forEach { retained[it.time] = it }
+            else {
+                val byValue = compareBy<Point> { it.value }.thenBy { it.time }
+                (listOf(first, last) + listOfNotNull(extrema.minWithOrNull(byValue), extrema.maxWithOrNull(byValue)))
+                    .forEach { retained[it.time] = it }
+                if (gaps.ends.size * 2 < maximumPoints - 4) gaps.edges.forEach { retained[it.time] = it }
+                val candidates = extrema.filter { !retained.containsKey(it.time) }.sortedBy { it.time }
+                val capacity = min(maximumPoints - retained.size, candidates.size)
+                repeat(capacity) { val point = candidates[it * candidates.size / capacity]; retained[point.time] = point }
+            }
+            return retained.values
         }
     }
     private val reductions = metrics.associateWith { Reduction(maximumPoints.coerceIn(400, 1200)) }

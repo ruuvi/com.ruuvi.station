@@ -20,7 +20,7 @@ class HistoryBufferedBrowsingTest {
         cache.save(HistoryPage(sensor,rows),HistoryQuery(sensor,cached,HistoryMode.DENSE),cached,scopeKey,now*1000)
         val stream = HistoryStream(cache,{ error("Drawing cache must not call the cloud") },{now*1000})
         val range = HistoryWindow(now-10800,now)
-        val final = stream.snapshots(sensor,range,listOf("t"),scopeKey,"v",HistoryRefresh.opening(now*1000).copy(cacheOnly=true,renderPoints=1200),
+        val final = stream.snapshots(HistoryRequest(sensor,range,listOf("t"),scopeKey,"v"),HistoryRefresh.opening(now*1000).copy(cacheOnly=true,renderPoints=1200),
             {_,_->HistoryLocalPage(emptyList(),null)},{mapOf("t" to 20.0)}).last()
         assertEquals(0,final.networkPages)
         assertEquals(listOf(cached),final.plot.coverage)
@@ -42,7 +42,7 @@ class HistoryBufferedBrowsingTest {
         suspend fun settled(check:()->Boolean) = withTimeout(10000) { while(!check()) delay(10) }
         try {
             controller.start(sensor,"three-years",full) { range,policy ->
-                stream.snapshots(sensor,range,listOf("t"),scopeKey,"v",policy,{_,_->HistoryLocalPage(emptyList(),null)},{mapOf("t" to 20.0)})
+                stream.snapshots(HistoryRequest(sensor,range,listOf("t"),scopeKey,"v"),policy,{_,_->HistoryLocalPage(emptyList(),null)},{mapOf("t" to 20.0)})
             }
             overviewBlocked.await()
             val beforeZoom = calls.size

@@ -122,7 +122,7 @@ class HistoryQATest {
         }, { 2000_000L })
         val updates = java.util.concurrent.CopyOnWriteArrayList<HistoryProgress>()
         val job = launch {
-            stream.snapshots(sensor, window, listOf("t"), scope, "v", null, local,
+            stream.snapshots(HistoryRequest(sensor, window, listOf("t"), scope, "v"), null, local,
                 { mapOf("t" to 30.0) }, null, { HistoryLocalPreview.load(window, listOf("t"), local) }).toList(updates)
         }
         try {

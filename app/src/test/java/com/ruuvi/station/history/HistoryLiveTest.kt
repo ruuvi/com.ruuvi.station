@@ -59,7 +59,7 @@ class HistoryLiveTest {
             mapOf("t" to requireNotNull(value.temperature), "h" to requireNotNull(value.humidity), "p" to requireNotNull(value.pressure))
         }
         val start = System.nanoTime()
-        val cold = stream.snapshots(sensor, window, listOf("t", "h", "p"), scope, "live-v1", null,
+        val cold = stream.snapshots(HistoryRequest(sensor, window, listOf("t", "h", "p"), scope, "live-v1"), null,
             { _, _ -> HistoryLocalPage(emptyList(), null) }, decode).last()
         val coldMillis = (System.nanoTime() - start) / 1_000_000
         println("Live synthetic coverage: expected=${expected.size}; observed=${observed.size}; missing=${(expected-observed).size}; extra=${(observed-expected).size}")
@@ -68,7 +68,7 @@ class HistoryLiveTest {
         assertTrue(cold.plot.samples.values.all { it.size <= 400 })
         val coldCalls = calls
         val warmStart = System.nanoTime()
-        val warm = stream.snapshots(sensor, window, listOf("t", "h", "p"), scope, "live-v1", null,
+        val warm = stream.snapshots(HistoryRequest(sensor, window, listOf("t", "h", "p"), scope, "live-v1"), null,
             { _, _ -> HistoryLocalPage(emptyList(), null) }, decode).last()
         val warmMillis = (System.nanoTime() - warmStart) / 1_000_000
         assertEquals(cold.plot, warm.plot)

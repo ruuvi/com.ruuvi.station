@@ -150,8 +150,8 @@ class SensorCardViewModel(
                         val selectionKey = customHistory.value?.toString() ?: "rolling:$hours"
                         val serverTimed = repository.hasServerTime()
                         val key = "${access.scope}|$sensorId|${access.days}|${access.revision}|$valueRevision|$selectionKey|${metrics.joinToString()}"
-                        historyController.start(sensorId, "$key|serverTime:$serverTimed", window, rolling = selected == null, previewScope = access.scope,
-                            preservePreview = serverTimedAtStart == false && serverTimed, previewKey = key) { bounds, refresh ->
+                        historyController.start(sensorId, "$key|serverTime:$serverTimed", window, rolling = selected == null,
+                            preview = HistoryController.Preview(access.scope, key, preserve = serverTimedAtStart == false && serverTimed)) { bounds, refresh ->
                             repository.snapshots(access, bounds, metrics, refresh, previewKey = key.takeIf { bounds.seconds == window.seconds }, valueRevision = valueRevision) { reading ->
                                 units.mapNotNull { unit -> getUnitValue(reading, unit)?.takeIf { it.isFinite() }?.let { unit.javaClass.name to it } }.toMap()
                             }

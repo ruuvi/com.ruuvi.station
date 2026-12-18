@@ -89,7 +89,7 @@ class HistoryZoomBoundaryTest {
         try {
             compose.runOnIdle {
                 controller.start(sensor, "ten-day-zoom", window) { range, refresh ->
-                    stream.snapshots(sensor, range, listOf("t"), HistoryPageCache.hash("synthetic-zoom"), "v1", refresh,
+                    stream.snapshots(HistoryRequest(sensor, range, listOf("t"), HistoryPageCache.hash("synthetic-zoom"), "v1"), refresh,
                         { _, _ -> HistoryLocalPage(emptyList(), null) }, { mapOf("t" to 20.0) })
                 }
             }

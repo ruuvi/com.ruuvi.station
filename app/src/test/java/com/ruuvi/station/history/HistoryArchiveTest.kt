@@ -36,7 +36,7 @@ class HistoryArchiveTest {
         suspend fun open(id: String) {
             val source = stream()
             val window = HistoryWindow(now - duration, now)
-            controller.start(id, id, window) { bounds, refresh -> source.snapshots(id, bounds, listOf("t"), scope, "v1", refresh, local, decode) }
+            controller.start(id, id, window) { bounds, refresh -> source.snapshots(HistoryRequest(id, bounds, listOf("t"), scope, "v1"), refresh, local, decode) }
             withTimeout(30000) { controller.state.first { it.sensor == id && it.overview?.complete == true } }
             assertEquals(duration / 900 + 1, controller.state.value.overview!!.readings)
         }
@@ -74,13 +74,13 @@ class HistoryArchiveTest {
             page(q.sensor, (q.window.until downTo q.window.since).take(1500))
         }, { now * 1000 })
         val archive = HistoryPageCache(root)
-        stream(archive).snapshots(sensor, window, listOf("t"), scope, "v", HistoryRefresh.opening(now * 1000), local, decode).last()
+        stream(archive).snapshots(HistoryRequest(sensor, window, listOf("t"), scope, "v"), HistoryRefresh.opening(now * 1000), local, decode).last()
         requests.clear()
-        val warm = stream(HistoryPageCache(root)).snapshots(sensor, window, listOf("t"), scope, "v", HistoryRefresh.opening(now * 1000 + 1), local, decode).toList()
+        val warm = stream(HistoryPageCache(root)).snapshots(HistoryRequest(sensor, window, listOf("t"), scope, "v"), HistoryRefresh.opening(now * 1000 + 1), local, decode).toList()
         assertTrue(requests.isEmpty()); assertTrue(warm.none { it.downloading }); assertEquals(6001L, warm.last().plot.readings)
         val entry = archive.candidates(scope, sensor, now * 1000).first { it.lower > window.since && it.upper < window.until }
         root.walkTopDown().single { it.name == "${entry.id}.json" }.delete()
-        val repaired = stream(HistoryPageCache(root)).snapshots(sensor, window, listOf("t"), scope, "v", HistoryRefresh.opening(now * 1000), local, decode).last()
+        val repaired = stream(HistoryPageCache(root)).snapshots(HistoryRequest(sensor, window, listOf("t"), scope, "v"), HistoryRefresh.opening(now * 1000), local, decode).last()
         assertEquals(6001L, repaired.plot.readings)
         assertTrue(requests.isNotEmpty()); assertTrue(requests.all { it.window.intersect(entry.window) == it.window })
     }
@@ -135,7 +135,7 @@ class HistoryArchiveTest {
             synchronized(requests) { requests += q }; gate?.await()
             page(q.sensor, cloud.filter { it in q.window }.sortedDescending())
         }, { now * 1000 })
-        fun load(refresh: HistoryRefresh?) = stream.snapshots(sensor, HistoryWindow(now - 10000, now), listOf("t"), scope, "v", refresh, local, decode)
+        fun load(refresh: HistoryRefresh?) = stream.snapshots(HistoryRequest(sensor, HistoryWindow(now - 10000, now), listOf("t"), scope, "v"), refresh, local, decode)
         assertEquals(2L, load(null).last().plot.readings)
         // A gateway back online uploads a reading into seconds the archive already holds as checked.
         val synced = now; cloud += now - 1800; now += 1200
@@ -184,7 +184,7 @@ class HistoryArchiveTest {
             if (!online) { drawn.await(); throw javax.net.ssl.SSLException("offline") }
             requests += q; page(q.sensor, emptyList())
         }, { now * 1000 })
-        fun load(id: String, range: HistoryWindow) = stream.snapshots(id, range, listOf("t"), scope, "v", HistoryRefresh.opening(now * 1000),
+        fun load(id: String, range: HistoryWindow) = stream.snapshots(HistoryRequest(id, range, listOf("t"), scope, "v"), HistoryRefresh.opening(now * 1000),
             phone, decode, null) { HistoryLocalPreview.load(range, listOf("t"), phone) }
         suspend fun offline(id: String, range: HistoryWindow): HistoryPlot {
             val shown = mutableListOf<HistoryProgress>(); drawn = CompletableDeferred()
@@ -241,7 +241,7 @@ class HistoryArchiveTest {
         save(HistoryWindow(1000, 3999), (1001L..3999 step 2).toList(), 2, "00")
         save(HistoryWindow(1400, 1499), (1400L..1498 step 2).toList(), 3, "64")
         val stream = HistoryStream(archive, { error("Stored coverage must be reused") }, { 2_000_000_000L })
-        val result = stream.snapshots(sensor, HistoryWindow(0, 3999), listOf("t"), scope, "raw", HistoryRefresh.opening(2_000_000_000L), local) {
+        val result = stream.snapshots(HistoryRequest(sensor, HistoryWindow(0, 3999), listOf("t"), scope, "raw"), HistoryRefresh.opening(2_000_000_000L), local) {
             mapOf("t" to it.data.toInt(16).toDouble())
         }.last().plot
         assertEquals(2000L, result.readings)

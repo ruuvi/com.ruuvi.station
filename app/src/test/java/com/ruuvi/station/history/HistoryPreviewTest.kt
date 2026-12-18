@@ -32,10 +32,10 @@ class HistoryPreviewTest {
                 val last = window.since + (q.window.until - window.since) / spacing * spacing
                 HistoryPage(q.sensor, generateSequence(last) { it - spacing }.takeWhile { it >= q.window.since }.take(1500)
                     .map { HistoryReading(it, "00", null) }.toList())
-            }, { now * 1000 }).snapshots(id, bounds, listOf("t"), scope, "v1", refresh, local, decode, "key:$id:$days")
+            }, { now * 1000 }).snapshots(HistoryRequest(id, bounds, listOf("t"), scope, "v1"), refresh, local, decode, "key:$id:$days")
             val owner = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             var controller = HistoryController(owner, archive.previews) { now * 1000 }
-            fun start(id: String) = controller.start(id, "key:$id:$days", window, previewScope = scope) { bounds, refresh -> source(id, bounds, refresh) }
+            fun start(id: String) = controller.start(id, "key:$id:$days", window, preview = HistoryController.Preview(scope)) { bounds, refresh -> source(id, bounds, refresh) }
             suspend fun complete() = withTimeout(30000) { controller.state.first { it.overview?.complete == true } }
             try {
                 start(sensor); val expected = complete().overview!!

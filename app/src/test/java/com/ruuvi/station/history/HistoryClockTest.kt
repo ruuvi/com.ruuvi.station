@@ -130,17 +130,17 @@ class HistoryClockTest {
         val cache = HistoryPageCache(folder.newFolder())
         fun stream() = HistoryStream(cache, { transport.load(it, endpoint, "synthetic") }, { clock.nowMillis(endpoint) })
         val first = HistoryWindow(backend.now - 1000, clock.nowMillis(endpoint) / 1000)
-        stream().snapshots(sensor, first, listOf("t"), scope, "v", null, local, decode).last()
+        stream().snapshots(HistoryRequest(sensor, first, listOf("t"), scope, "v"), null, local, decode).last()
         val oldEnd = backend.now; backend.requests.clear()
         backend.now += 60; elapsed += 60_000; wall += 10 * 365 * 86400_000L
         val next = HistoryWindow(first.since, clock.nowMillis(endpoint) / 1000)
-        val result = stream().snapshots(sensor, next, listOf("t"), scope, "v", null, local, decode).last()
+        val result = stream().snapshots(HistoryRequest(sensor, next, listOf("t"), scope, "v"), null, local, decode).last()
         assertTrue(result.plot.complete); assertFalse(result.plot.statisticsPartial)
         assertEquals(1061L, result.plot.readings)
         // The archive ends where readings had settled; neither phone clock moves that point.
         assertEquals(listOf(HistoryWindow(oldEnd - HistoryRefresh.SETTLE_SECONDS + 1, backend.now)), backend.requests)
         backend.requests.clear()
-        stream().snapshots(sensor, next, listOf("t"), scope, "v", null, local, decode).last()
+        stream().snapshots(HistoryRequest(sensor, next, listOf("t"), scope, "v"), null, local, decode).last()
         assertEquals(listOf(HistoryWindow(backend.now - HistoryRefresh.SETTLE_SECONDS + 1, backend.now)), backend.requests)
     }
 
@@ -152,12 +152,12 @@ class HistoryClockTest {
         val cache = HistoryPageCache(folder.newFolder())
         fun stream() = HistoryStream(cache, { transport.load(it, endpoint, "synthetic") }, { clock.nowMillis(endpoint) })
         val window = HistoryWindow(backend.now - 1000, backend.now + 2)
-        stream().snapshots(sensor, window, listOf("t"), scope, "v", null, local, decode).last()
+        stream().snapshots(HistoryRequest(sensor, window, listOf("t"), scope, "v"), null, local, decode).last()
         // The response moved the clock back before anything was saved.
         val settled = backend.now - HistoryRefresh.SETTLE_SECONDS
         assertEquals(settled, cache.candidates(scope, sensor, clock.nowMillis(endpoint)).maxOf { it.upper })
         backend.requests.clear()
-        stream().snapshots(sensor, window, listOf("t"), scope, "v", null, local, decode).last()
+        stream().snapshots(HistoryRequest(sensor, window, listOf("t"), scope, "v"), null, local, decode).last()
         assertEquals(listOf(HistoryWindow(settled + 1, backend.now)), backend.requests)
     }
 
@@ -207,7 +207,7 @@ class HistoryClockTest {
             assertFalse(controller.state.value.failed)
             assertNull(controller.state.value.progress)
             assertEquals(1, controller.state.value.groups("t").flatten().size)
-            controller.start(sensor, "anchored", HistoryWindow(1, 400), preservePreview = true) { window, _ -> flow {
+            controller.start(sensor, "anchored", HistoryWindow(1, 400), preview = HistoryController.Preview(preserve = true)) { window, _ -> flow {
                 emit(HistoryProgress(HistoryPlot(window, complete = true), 1f, 0, 1))
             } }
             assertEquals(1, controller.state.value.groups("t").flatten().size)
@@ -226,7 +226,7 @@ class HistoryClockTest {
         val controller = HistoryController(this, previews, clock = { 200_000 })
         try {
             for (phase in listOf("provisional", "server")) {
-                controller.start(sensor, phase, window, previewScope = scope, previewKey = "stable") { _, _ -> flow {
+                controller.start(sensor, phase, window, preview = HistoryController.Preview(scope, "stable")) { _, _ -> flow {
                     kotlinx.coroutines.awaitCancellation()
                 } }
                 // Available synchronously, before a coroutine, disk replay or network request.
@@ -261,7 +261,7 @@ class HistoryClockTest {
             calls += q.window
             HistoryPage(sensor, listOf(HistoryReading(q.window.since, "00", null)), q.window.until)
         }, { 400_000 }, settleSeconds = 0)
-        val result = stream.snapshots(sensor, HistoryWindow(1, 400), listOf("t"), scope, "v", null, local, decode).last()
+        val result = stream.snapshots(HistoryRequest(sensor, HistoryWindow(1, 400), listOf("t"), scope, "v"), null, local, decode).last()
         assertEquals(listOf(HistoryWindow(201, 400)), calls)
         assertEquals(5L, result.plot.readings)
         val reopened = HistoryPageCache(root)
@@ -284,7 +284,7 @@ class HistoryClockTest {
         val root = folder.newFolder(); legacy(root, HistoryWindow(1, 300), listOf(200, 100))
         val updates = mutableListOf<HistoryProgress>()
         val stream = HistoryStream(HistoryPageCache(root), { throw HistoryFailure.Http(400) }, { 400_000 })
-        try { stream.snapshots(sensor, HistoryWindow(1, 400), listOf("t"), scope, "v", null, local, decode).toList(updates); fail() }
+        try { stream.snapshots(HistoryRequest(sensor, HistoryWindow(1, 400), listOf("t"), scope, "v"), null, local, decode).toList(updates); fail() }
         catch (_: HistoryFailure.Http) { }
         assertTrue(updates.any { it.plot.readings == 2L })
     }

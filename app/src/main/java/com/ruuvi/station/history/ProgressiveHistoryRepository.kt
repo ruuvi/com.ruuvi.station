@@ -168,7 +168,7 @@ class ProgressiveHistoryRepository(
             val decoderKey = access.revision + (if (valueRevision.isEmpty()) "" else "|$valueRevision") +
                 "|" + metrics.sorted().joinToString()
             emitAll(stream(access, reanchorPreview = true).snapshots(
-                access.sensor, window, metrics, access.scope, decoderKey, refresh,
+                HistoryRequest(access.sensor, window, metrics, access.scope, decoderKey), refresh,
                 local = localLoad, decode = { values(access.calibrate(decode(access.sensor, it))) },
                 previewKey = previewKey,
                 initialLocal = { HistoryLocalPreview.load(window, metrics, localLoad) }))

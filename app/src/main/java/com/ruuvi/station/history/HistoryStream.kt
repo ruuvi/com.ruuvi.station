@@ -5,6 +5,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -13,6 +14,9 @@ import kotlin.math.min
 
 typealias HistoryDecode = (HistoryReading) -> Map<String, Double>
 typealias HistoryLocalLoad = suspend (HistoryWindow, String?) -> HistoryLocalPage<HistoryValues>
+
+/** What a graph draws and where its archive lives; [decoderKey] names how readings become values. */
+data class HistoryRequest(val sensor: String, val window: HistoryWindow, val metrics: List<String>, val scope: String, val decoderKey: String)
 
 class HistoryStream(private val cache: HistoryPageCache, private val load: suspend (HistoryQuery) -> HistoryPage,
                     private val clock: () -> Long = System::currentTimeMillis,
@@ -31,85 +35,110 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
             scope, now, decoderKey, values?.let { all -> keep.map { all[it] } }, permit)
     }
 
-    fun snapshots(sensor: String, window: HistoryWindow, metrics: List<String>, scope: String, decoderKey: String,
-                  refresh: HistoryRefresh?, local: HistoryLocalLoad, decode: HistoryDecode): Flow<HistoryProgress> =
-        snapshots(sensor, window, metrics, scope, decoderKey, refresh, local, decode, null)
+    fun snapshots(request: HistoryRequest, refresh: HistoryRefresh?, local: HistoryLocalLoad, decode: HistoryDecode): Flow<HistoryProgress> =
+        snapshots(request, refresh, local, decode, null)
 
-    fun snapshots(sensor: String, window: HistoryWindow, metrics: List<String>, scope: String, decoderKey: String,
-                  refresh: HistoryRefresh?, local: HistoryLocalLoad, decode: HistoryDecode, previewKey: String?,
-                  initialLocal: (suspend () -> HistoryPlot?)? = null): Flow<HistoryProgress> = flow {
-        val savedPreview = previewKey?.takeUnless { refresh?.cacheOnly == true || (refresh?.renderPoints ?: 400) > 400 }?.let { cache.previews.read(scope, sensor, it, window) }
+    fun snapshots(request: HistoryRequest, refresh: HistoryRefresh?, local: HistoryLocalLoad, decode: HistoryDecode,
+                  previewKey: String?, initialLocal: (suspend () -> HistoryPlot?)? = null): Flow<HistoryProgress> = flow {
+        val savedPreview = previewKey?.takeUnless { refresh?.cacheOnly == true || (refresh?.renderPoints ?: 400) > 400 }
+            ?.let { cache.previews.read(request.scope, request.sensor, it, request.window) }
         savedPreview?.let { emit(HistoryProgress(it, 0f, 0, 0, preview = true)) }
-        val now = clock(); val split = now / 1000 - 86400
-        val candidates = cache.candidates(scope, sensor, now)
-        // Local readings also fill what the archive lacks: a partly downloaded window opened
-        // offline, or the time since the last download. The index decides before any page is
-        // read. A finished drawing context and a tail refresh of a drawn plot show no preview.
-        val archived = HistoryRanges().also { all -> candidates.forEach { entry -> entry.window.intersect(window)?.let(all::insert) } }
-        val previewing = savedPreview == null && refresh?.cacheOnly != true && refresh?.networkSince == null
-        suspend fun loadLocal() = HistoryDiagnostics.measure("local_preview") { initialLocal?.invoke() }
-        var localPreview = if (previewing && archived.missing(window).isNotEmpty()) loadLocal() else null
-        localPreview?.let { emit(HistoryProgress(it, 0f, 0, 0)) }
-        val run = Run(sensor, window, metrics, split, local, decode, refresh?.renderPoints ?: 400)
+        Snapshots(request, refresh, local, decode, savedPreview, this).emitAll(previewKey, initialLocal)
+    }.flowOn(Dispatchers.IO).buffer(Channel.CONFLATED)
+
+    /** One collection of [snapshots] after its saved preview: the state its steps share. */
+    private inner class Snapshots(private val request: HistoryRequest, private val refresh: HistoryRefresh?,
+                                  local: HistoryLocalLoad, decode: HistoryDecode,
+                                  private val savedPreview: HistoryPlot?, private val out: FlowCollector<HistoryProgress>) {
+        private val window = request.window
+        private val now = clock()
+        private val split = now / 1000 - 86400
+        private val previewing = savedPreview == null && refresh?.cacheOnly != true && refresh?.networkSince == null
+        private var localPreview: HistoryPlot? = null
+        private val run = Run(request.sensor, window, request.metrics, split, local, decode, refresh?.renderPoints ?: 400)
         // Archive that is asked for again stays drawn from [recent] until the answer arrives,
         // and never enters [run], whose coverage decides what is requested and saved.
-        val recheck = refresh?.takeIf { it.networkSince == null && it.since <= window.until }
-        val recent = recheck?.let { Run(sensor, window, metrics, split, local, decode, it.renderPoints) }
-        fun loaded() = run.combinedCoverage().also { all -> recent?.combinedCoverage()?.ranges?.forEach(all::insert) }
-        var lastPublish = 0L
-        suspend fun publish(force: Boolean = false, complete: Boolean = false) {
+        private val recheck = refresh?.takeIf { it.networkSince == null && it.since <= window.until }
+        private val recent = recheck?.let { Run(request.sensor, window, request.metrics, split, local, decode, it.renderPoints) }
+        private var lastPublish = 0L
+
+        suspend fun emitAll(previewKey: String?, initialLocal: (suspend () -> HistoryPlot?)?) {
+            val candidates = cache.candidates(request.scope, request.sensor, now)
+            // Local readings also fill what the archive lacks: a partly downloaded window opened
+            // offline, or the time since the last download. The index decides before any page is
+            // read. A finished drawing context and a tail refresh of a drawn plot show no preview.
+            val archived = HistoryRanges().also { all -> candidates.forEach { entry -> entry.window.intersect(window)?.let(all::insert) } }
+            if (previewing && archived.missing(window).isNotEmpty()) localPreview = loadLocal(initialLocal)
+            localPreview?.let { out.emit(HistoryProgress(it, 0f, 0, 0)) }
+            for (entry in candidates) {
+                currentCoroutineContext().ensureActive()
+                replay(entry)
+            }
+            // An entry whose file is gone covered nothing after all.
+            if (previewing && archived.missing(window).isEmpty() && loaded().missing(window).isNotEmpty()) localPreview = loadLocal(initialLocal)
+            publish(force = true)
+            download()
+            savePreview(previewKey)
+            publish(force = true, complete = true)
+        }
+        private suspend fun loadLocal(initialLocal: (suspend () -> HistoryPlot?)?) =
+            HistoryDiagnostics.measure("local_preview") { initialLocal?.invoke() }
+        private fun loaded() = run.combinedCoverage().also { all -> recent?.combinedCoverage()?.ranges?.forEach(all::insert) }
+        private suspend fun publish(force: Boolean = false, complete: Boolean = false) {
             if (!force && clock() - lastPublish < 250) return
             lastPublish = clock()
             var update = run.progress(complete)
             if (recent != null && recent.cachedPages > 0) update = update.copy(plot = update.plot.withLocalPreview(recent.progress(false).plot))
             localPreview?.let { update = update.copy(plot = update.plot.withLocalPreview(it)) }
             // Conflation must never replace the ready preview with a half-rebuilt graph.
-            emit(if (savedPreview != null && !complete) update.copy(plot = savedPreview, preview = true) else update)
+            out.emit(if (savedPreview != null && !complete) update.copy(plot = savedPreview, preview = true) else update)
         }
-        for (entry in candidates) {
-            currentCoroutineContext().ensureActive()
+        private suspend fun replay(entry: HistoryPageCache.Entry) {
             // A downloaded second remains available when it ages past the 24-hour split.
-            val range = entry.window.intersect(window) ?: continue
+            val range = entry.window.intersect(window) ?: return
             val missing = loaded().missing(range)
-            if (missing.isEmpty()) continue
-            val cached = cache.read(entry, sensor) ?: continue
-            val prepared = cached.values.takeIf { cached.decoderKey == decoderKey }
+            if (missing.isEmpty()) return
+            val cached = cache.read(entry, request.sensor) ?: return
+            val prepared = cached.values.takeIf { cached.decoderKey == request.decoderKey }
             val stale = recheck?.takeIf { entry.created < it.startedMillis }?.since
-            val values = run.include(cached.page, if (stale == null) missing else missing.mapNotNull {
-                if (it.since < stale) HistoryWindow(it.since, min(it.until, stale - 1)) else null }, entry.mode, prepared)
+            val values = run.include(cached.page, if (stale == null) missing else before(missing, stale), entry.mode, prepared)
             run.cachedPages++
             if (stale != null && recent != null && missing.any { it.until >= stale }) {
-                recent.include(cached.page, missing.mapNotNull {
-                    if (it.until >= stale) HistoryWindow(max(it.since, stale), it.until) else null }, entry.mode, values)
+                recent.include(cached.page, from(missing, stale), entry.mode, values)
                 recent.cachedPages++
             }
             publish()
         }
-        // An entry whose file is gone covered nothing after all.
-        if (previewing && archived.missing(window).isEmpty() && loaded().missing(window).isNotEmpty()) localPreview = loadLocal()
-        publish(force = true)
-        val loader = HistoryPageLoader(load)
-        val stored = run.combinedCoverage()
-        val requests = (if (refresh?.cacheOnly == true) emptyList() else HistoryMode.entries).flatMap { mode ->
-            val lane = run.lane(mode)
-            val lower = lane?.let { max(it.since, refresh?.networkSince ?: it.since) }
-            if (lane == null || lower == null || lower > lane.until) emptyList()
-            else stored.missing(HistoryWindow(lower, lane.until)).asReversed().map { HistoryQuery(sensor, it, mode) }
-        }
-        run.networkTotal = requests.sumOf { it.window.seconds }
-        for (request in requests) {
-            run.downloading = true
-            publish(force = true)
-            loader.pages(request) { page, query, checked ->
-                val values = run.include(page, listOf(checked), query.mode, null)
-                run.networkPages++; run.networkCovered += checked.seconds
-                HistoryDiagnostics.measure("archive_write") { persist(page, query, checked, scope, decoderKey, values) }
-                publish(force = run.networkPages == 1)
+        private fun before(ranges: List<HistoryWindow>, stale: Long) = ranges.mapNotNull {
+            if (it.since < stale) HistoryWindow(it.since, min(it.until, stale - 1)) else null }
+        private fun from(ranges: List<HistoryWindow>, stale: Long) = ranges.mapNotNull {
+            if (it.until >= stale) HistoryWindow(max(it.since, stale), it.until) else null }
+        private suspend fun download() {
+            val loader = HistoryPageLoader(load)
+            val stored = run.combinedCoverage()
+            val requests = (if (refresh?.cacheOnly == true) emptyList() else HistoryMode.entries).flatMap { mode ->
+                val lane = run.lane(mode)
+                val lower = lane?.let { max(it.since, refresh?.networkSince ?: it.since) }
+                if (lane == null || lower == null || lower > lane.until) emptyList()
+                else stored.missing(HistoryWindow(lower, lane.until)).asReversed().map { HistoryQuery(request.sensor, it, mode) }
+            }
+            run.networkTotal = requests.sumOf { it.window.seconds }
+            for (next in requests) {
+                run.downloading = true
+                publish(force = true)
+                loader.pages(next) { page, query, checked -> store(page, query, checked) }
             }
         }
-        if (previewKey != null && refresh?.cacheOnly != true && (refresh?.renderPoints ?: 400) == 400) cache.previews.save(scope, sensor, previewKey, run.progress(true).plot, permit)
-        publish(force = true, complete = true)
-    }.flowOn(Dispatchers.IO).buffer(Channel.CONFLATED)
+        private suspend fun store(page: HistoryPage, query: HistoryQuery, checked: HistoryWindow) {
+            val values = run.include(page, listOf(checked), query.mode, null)
+            run.networkPages++; run.networkCovered += checked.seconds
+            HistoryDiagnostics.measure("archive_write") { persist(page, query, checked, request.scope, request.decoderKey, values) }
+            publish(force = run.networkPages == 1)
+        }
+        private suspend fun savePreview(previewKey: String?) {
+            if (previewKey != null && refresh?.cacheOnly != true && (refresh?.renderPoints ?: 400) == 400) cache.previews.save(request.scope, request.sensor, previewKey, run.progress(true).plot, permit)
+        }
+    }
 
     private class Run(val sensor: String, val window: HistoryWindow, metrics: List<String>, val split: Long,
                       val local: HistoryLocalLoad, val decode: HistoryDecode, renderPoints: Int) {
@@ -119,11 +148,7 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
         var downloading = false
         var networkTotal = 0L; var networkCovered = 0L
         fun combinedCoverage() = HistoryRanges().also { all -> coverage.values.flatMap { it.ranges }.forEach(all::insert) }
-        fun lane(mode: HistoryMode): HistoryWindow? {
-            val lower = if (mode == HistoryMode.DENSE) max(window.since, split + 1) else window.since
-            val upper = if (mode == HistoryMode.SPARSE) min(window.until, split) else window.until
-            return if (lower <= upper) HistoryWindow(lower, upper) else null
-        }
+        fun lane(mode: HistoryMode): HistoryWindow? = laneOf(window, split, mode)
         suspend fun include(page: HistoryPage, ranges: List<HistoryWindow>, mode: HistoryMode,
                             prepared: List<Map<String, Double>>?): List<Map<String, Double>> {
             val values = prepared ?: HistoryDiagnostics.measure("decode") {
@@ -152,41 +177,65 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
     /** Backpressured traversal for export. No producer queue and at most one raw page in memory. */
     suspend fun read(sensor: String, window: HistoryWindow, scope: String, refresh: HistoryRefresh?,
                      consume: suspend (HistoryPage, HistoryWindow) -> Unit) {
-        val now = clock(); val split = now / 1000 - 86400
-        suspend fun candidates() = cache.candidates(scope, sensor, now).mapNotNull { entry ->
+        Reader(sensor, scope, refresh, consume).read(window)
+    }
+
+    /** One [read]: the reusable archive and the position in the lane being traversed. */
+    private inner class Reader(private val sensor: String, private val scope: String, private val refresh: HistoryRefresh?,
+                               private val consume: suspend (HistoryPage, HistoryWindow) -> Unit) {
+        private val now = clock()
+        private val split = now / 1000 - 86400
+        private val loader = HistoryPageLoader(load)
+        private var reusable = emptyList<Pair<HistoryPageCache.Entry, Long>>()
+        private var cursor = 0L
+
+        private suspend fun candidates() = cache.candidates(scope, sensor, now).mapNotNull { entry ->
             val upper = if (refresh != null && entry.created < refresh.startedMillis) min(entry.upper, refresh.since - 1) else entry.upper
             if (upper >= entry.lower) entry to upper else null
-        }.toMutableList()
-        var reusable = candidates()
-        val loader = HistoryPageLoader(load)
-        for (mode in HistoryMode.entries) {
-            val lower = if (mode == HistoryMode.DENSE) max(window.since, split + 1) else window.since
-            var cursor = if (mode == HistoryMode.SPARSE) min(window.until, split) else window.until
-            while (cursor >= lower) {
-                currentCoroutineContext().ensureActive()
-                val matching = reusable.filter { it.second >= lower && it.first.lower <= cursor }
-                val index = matching.indexOfFirst { cursor in it.first.lower..it.second }
-                if (index >= 0) {
-                    val entry = matching[index].first
-                    val cached = cache.read(entry, sensor)
-                    if (cached == null) { reusable = candidates(); continue }
-                    val newerBoundary = matching.take(index).filter { it.second < cursor }.maxOfOrNull { it.second + 1 } ?: lower
-                    val start = max(max(lower, entry.lower), newerBoundary)
-                    val checked = HistoryWindow(start, cursor)
-                    consume(HistoryPage(sensor, cached.page.readings.filter { it.timestamp in checked }), checked)
-                    cursor = start - 1
-                } else {
-                    val start = max(lower, (matching.maxOfOrNull { it.second } ?: (lower - 1)) + 1)
-                    val query = HistoryQuery(sensor, HistoryWindow(start, cursor), mode)
-                    val page = loader.next(query)
-                    val upper = min(cursor, page.checkedUntil ?: cursor)
-                    if (upper < start) { cursor = start - 1; continue }
-                    val checked = HistoryWindow(page.readings.lastOrNull()?.timestamp ?: start, upper)
-                    persist(page, query, checked, scope)
-                    reusable = candidates()
-                    consume(page, checked); cursor = checked.since - 1
+        }
+        suspend fun read(window: HistoryWindow) {
+            reusable = candidates()
+            for (mode in HistoryMode.entries) {
+                val lane = laneOf(window, split, mode) ?: continue
+                cursor = lane.until
+                while (cursor >= lane.since) {
+                    currentCoroutineContext().ensureActive()
+                    step(mode, lane.since)
                 }
             }
         }
+        private suspend fun step(mode: HistoryMode, lower: Long) {
+            val matching = reusable.filter { it.second >= lower && it.first.lower <= cursor }
+            val index = matching.indexOfFirst { cursor in it.first.lower..it.second }
+            if (index >= 0) replay(matching, index, lower) else download(matching, mode, lower)
+        }
+        private suspend fun replay(matching: List<Pair<HistoryPageCache.Entry, Long>>, index: Int, lower: Long) {
+            val entry = matching[index].first
+            val cached = cache.read(entry, sensor)
+            if (cached == null) { reusable = candidates(); return }
+            val newerBoundary = matching.take(index).filter { it.second < cursor }.maxOfOrNull { it.second + 1 } ?: lower
+            val start = max(max(lower, entry.lower), newerBoundary)
+            val checked = HistoryWindow(start, cursor)
+            consume(HistoryPage(sensor, cached.page.readings.filter { it.timestamp in checked }), checked)
+            cursor = start - 1
+        }
+        private suspend fun download(matching: List<Pair<HistoryPageCache.Entry, Long>>, mode: HistoryMode, lower: Long) {
+            val start = max(lower, (matching.maxOfOrNull { it.second } ?: (lower - 1)) + 1)
+            val query = HistoryQuery(sensor, HistoryWindow(start, cursor), mode)
+            val page = loader.next(query)
+            val upper = min(cursor, page.checkedUntil ?: cursor)
+            if (upper < start) { cursor = start - 1; return }
+            val checked = HistoryWindow(page.readings.lastOrNull()?.timestamp ?: start, upper)
+            persist(page, query, checked, scope)
+            reusable = candidates()
+            consume(page, checked); cursor = checked.since - 1
+        }
     }
+}
+
+/** The part of [window] that [mode] serves: dense after the 24-hour [split], sparse up to it. */
+private fun laneOf(window: HistoryWindow, split: Long, mode: HistoryMode): HistoryWindow? {
+    val lower = if (mode == HistoryMode.DENSE) max(window.since, split + 1) else window.since
+    val upper = if (mode == HistoryMode.SPARSE) min(window.until, split) else window.until
+    return if (lower <= upper) HistoryWindow(lower, upper) else null
 }

@@ -112,7 +112,7 @@ class HistoryPipelineTest {
         val controller = HistoryController(this, clock = { now * 1000 })
         try {
             controller.start(sensor, "zoom-unloaded", window) { bounds, refresh ->
-                stream.snapshots(sensor, bounds, listOf("t"), HistoryPageCache.hash("zoom-unloaded"), "v1", refresh,
+                stream.snapshots(HistoryRequest(sensor, bounds, listOf("t"), HistoryPageCache.hash("zoom-unloaded"), "v1"), refresh,
                     { _, _ -> HistoryLocalPage(emptyList(), null) }, { mapOf("t" to 20.0) })
             }
             withTimeout(10000) { blocked.await() }
@@ -140,11 +140,11 @@ class HistoryPipelineTest {
         val scope = HistoryPageCache.hash("evicted-live")
         val local: HistoryLocalLoad = { _, _ -> HistoryLocalPage(emptyList(), null) }
         val start = now - 730 * 86400L
-        var previous = stream.snapshots(sensor, HistoryWindow(start, now), listOf("t"), scope, "v", null, local) { mapOf("t" to 20.0) }.last().plot
+        var previous = stream.snapshots(HistoryRequest(sensor, HistoryWindow(start, now), listOf("t"), scope, "v"), null, local) { mapOf("t" to 20.0) }.last().plot
         repeat(3) {
             val synced = now; queries.clear(); now += 61
             val policy = HistoryRefresh(synced + 1, now * 1000, synced + 1)
-            val next = stream.snapshots(sensor, HistoryWindow(start + now - synced, now), listOf("t"), scope, "v", policy, local) { mapOf("t" to 21.0) }.last().plot
+            val next = stream.snapshots(HistoryRequest(sensor, HistoryWindow(start + now - synced, now), listOf("t"), scope, "v"), policy, local) { mapOf("t" to 21.0) }.last().plot
             assertTrue(queries.isNotEmpty()); assertTrue(queries.all { it.window.since > synced })
             val merged = next.preservingLoadedHistory(previous)
             assertTrue(merged.samples.getValue("t").any { it.timestamp <= synced })
@@ -184,10 +184,10 @@ class HistoryPipelineTest {
         val stream = HistoryStream(cache, { q -> queries += q; HistoryPage(sensor, emptyList()) }, { now * 1000 })
         val scope = HistoryPageCache.hash("synthetic")
         val local: HistoryLocalLoad = { _, _ -> HistoryLocalPage(emptyList(), null) }
-        stream.snapshots(sensor, HistoryWindow(1, now), listOf("t"), scope, "v", null, local) { emptyMap() }.last()
+        stream.snapshots(HistoryRequest(sensor, HistoryWindow(1, now), listOf("t"), scope, "v"), null, local) { emptyMap() }.last()
         repeat(3) {
             queries.clear(); now += 60
-            stream.snapshots(sensor, HistoryWindow(1, now), listOf("t"), scope, "v", HistoryRefresh.live(now * 1000), local) { emptyMap() }.last()
+            stream.snapshots(HistoryRequest(sensor, HistoryWindow(1, now), listOf("t"), scope, "v"), HistoryRefresh.live(now * 1000), local) { emptyMap() }.last()
             assertTrue(queries.isNotEmpty())
             assertTrue(queries.all { it.window.seconds <= 61 + HistoryRefresh.SETTLE_SECONDS && it.window.since >= now - 86460 })
         }

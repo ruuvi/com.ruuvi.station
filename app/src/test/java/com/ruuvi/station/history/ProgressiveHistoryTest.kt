@@ -28,7 +28,7 @@ class ProgressiveHistoryTest {
             queries += query
             HistoryPage(sensor, rows.filter { it.timestamp in query.window }.take(1))
         }, { now * 1000 })
-        val updates = stream.snapshots(sensor, window, listOf("t"), scope, "v1", null, emptyLocal, decode).toList()
+        val updates = stream.snapshots(HistoryRequest(sensor, window, listOf("t"), scope, "v1"), null, emptyLocal, decode).toList()
         val end = updates.last()
         assertTrue(end.plot.complete); assertEquals(3L, end.plot.readings); assertEquals(1f, end.fraction)
         assertEquals(5, queries.size)
@@ -42,10 +42,10 @@ class ProgressiveHistoryTest {
         val rows = (10000L..15000L).map { row(it) }.asReversed()
         var requests = 0
         val stream = HistoryStream(cache, { q -> requests++; HistoryPage(sensor, rows.filter { it.timestamp in q.window }.take(1500)) }, { now * 1000 })
-        val initial = stream.snapshots(sensor, window, listOf("t"), scope, "v1", null, emptyLocal, decode).last()
+        val initial = stream.snapshots(HistoryRequest(sensor, window, listOf("t"), scope, "v1"), null, emptyLocal, decode).last()
         assertEquals(5001L, initial.plot.readings); assertTrue(initial.plot.samples.getValue("t").size <= 400)
         val firstRequests = requests
-        val repeated = stream.snapshots(sensor, window, listOf("t"), scope, "v1", HistoryRefresh.opening(now * 1000 + 1), emptyLocal, decode).last()
+        val repeated = stream.snapshots(HistoryRequest(sensor, window, listOf("t"), scope, "v1"), HistoryRefresh.opening(now * 1000 + 1), emptyLocal, decode).last()
         assertEquals(firstRequests, requests); assertEquals(initial.plot.samples, repeated.plot.samples)
         val exported = mutableListOf<Long>()
         stream.read(sensor, window, scope, HistoryRefresh.opening(now * 1000 + 1)) { page, _ -> exported += page.readings.map { it.timestamp } }
@@ -57,9 +57,9 @@ class ProgressiveHistoryTest {
         val queries = mutableListOf<HistoryQuery>(); var clock = now * 1000
         val rows = listOf(row(now - 10), row(now - 90000), row(now - 250000))
         val stream = HistoryStream(cache, { q -> queries += q; HistoryPage(sensor, rows.filter { it.timestamp in q.window }) }, { clock })
-        stream.snapshots(sensor, window, listOf("t"), scope, "v1", null, emptyLocal, decode).last()
+        stream.snapshots(HistoryRequest(sensor, window, listOf("t"), scope, "v1"), null, emptyLocal, decode).last()
         queries.clear(); clock++
-        val result = stream.snapshots(sensor, window, listOf("t"), scope, "v2", HistoryRefresh.opening(clock), emptyLocal) { mapOf("t" to 1000.0) }.last()
+        val result = stream.snapshots(HistoryRequest(sensor, window, listOf("t"), scope, "v2"), HistoryRefresh.opening(clock), emptyLocal) { mapOf("t" to 1000.0) }.last()
         // The reading inside the unsettled margin is asked for again; older pages are not.
         assertTrue(queries.isNotEmpty()); assertTrue(queries.all { it.window.since == now - HistoryRefresh.SETTLE_SECONDS + 1 })
         assertEquals(1000.0, result.plot.statistics.getValue("t").average, 0.0)
@@ -73,14 +73,14 @@ class ProgressiveHistoryTest {
             queries += q.window
             HistoryPage(sensor, stored.filter { it.timestamp in q.window }.sortedByDescending { it.timestamp })
         }, { clock })
-        val first = stream.snapshots(sensor, HistoryWindow(now - 3600, now), listOf("t"), scope, "v1", null, emptyLocal, decode).last()
+        val first = stream.snapshots(HistoryRequest(sensor, HistoryWindow(now - 3600, now), listOf("t"), scope, "v1"), null, emptyLocal, decode).last()
         assertEquals(1L, first.plot.readings)
         // The gateway's batch reaches the cloud after the graph already asked about that second.
         stored += row(now - 5); clock += 60_000
         val window = HistoryWindow(now - 3540, now + 60)
         val tail = HistoryRefresh(now + 1, clock, networkSince = now + 1 - 2 * HistoryRefresh.SETTLE_SECONDS)
         for (refresh in listOf(tail, HistoryRefresh.opening(clock))) {
-            val plot = stream.snapshots(sensor, window, listOf("t"), scope, "v1", refresh, emptyLocal, decode).last().plot
+            val plot = stream.snapshots(HistoryRequest(sensor, window, listOf("t"), scope, "v1"), refresh, emptyLocal, decode).last().plot
             assertEquals(2L, plot.readings); assertTrue(plot.complete); assertFalse(plot.statisticsPartial)
         }
         val exported = mutableListOf<Long>()
@@ -88,8 +88,8 @@ class ProgressiveHistoryTest {
         assertEquals(listOf(now - 5, now - 400), exported)
         clock += 600_000; queries.clear()
         val later = HistoryWindow(now - 2940, now + 660)
-        assertEquals(2L, stream.snapshots(sensor, later, listOf("t"), scope, "v1", HistoryRefresh.opening(clock), emptyLocal, decode).last().plot.readings)
-        assertEquals(2L, stream.snapshots(sensor, later, listOf("t"), scope, "v1", HistoryRefresh.opening(clock), emptyLocal, decode).last().plot.readings)
+        assertEquals(2L, stream.snapshots(HistoryRequest(sensor, later, listOf("t"), scope, "v1"), HistoryRefresh.opening(clock), emptyLocal, decode).last().plot.readings)
+        assertEquals(2L, stream.snapshots(HistoryRequest(sensor, later, listOf("t"), scope, "v1"), HistoryRefresh.opening(clock), emptyLocal, decode).last().plot.readings)
         assertTrue(queries.isNotEmpty()); assertTrue(queries.last().since > now)
     }
 
