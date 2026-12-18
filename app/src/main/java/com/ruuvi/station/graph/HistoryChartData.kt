@@ -89,8 +89,7 @@ class HistoryLineChartRenderer(chart: LineChart) : LineChartRenderer(chart, char
             (original[index - 1].data as HistorySample).segment != (original[index].data as HistorySample).segment
         for (index in 0 until built.entryCount) {
             val entry = built.getEntryForIndex(index) as? GapEntry ?: continue
-            var low = 0; var high = original.size
-            while (low < high) { val middle = (low + high) / 2; if (original[middle].x < entry.x) low = middle + 1 else high = middle }
+            val low = lowerBound(original, entry.x)
             val actual = low < original.size && original[low].x == entry.x
             entry.isGap = index == 0 || rawGap(low)
             entry.isSinglePoint = actual && (low == 0 || rawGap(low)) && (low == original.lastIndex || rawGap(low + 1))
@@ -99,4 +98,13 @@ class HistoryLineChartRenderer(chart: LineChart) : LineChartRenderer(chart, char
         prepared[data] = Prepared(top, bottom, built)
         return built
     }
+    private fun lowerBound(entries: List<Entry>, x: Float): Int {
+        var low = 0; var high = entries.size
+        while (low < high) {
+            val middle = (low + high) / 2
+            if (entries[middle].x < x) low = middle + 1 else high = middle
+        }
+        return low
+    }
+
 }

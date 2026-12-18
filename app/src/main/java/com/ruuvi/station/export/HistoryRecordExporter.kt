@@ -19,9 +19,10 @@ import java.util.UUID
 
 /** One export at a time. A shareable URI exists only after all requested pages and the file close succeed. */
 class HistoryRecordExporter(private val context: Context, private val preparator: ExportDataPreparator,
-                            private val history: ProgressiveHistoryRepository) {
+                            private val history: ProgressiveHistoryRepository,
+                            private val ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO) {
     private val mutex = Mutex()
-    suspend fun export(access: ProgressiveHistoryRepository.Access, window: HistoryWindow, xlsx: Boolean): Uri = withContext(Dispatchers.IO) {
+    suspend fun export(access: ProgressiveHistoryRepository.Access, window: HistoryWindow, xlsx: Boolean): Uri = withContext(ioDispatcher) {
         mutex.withLock {
             val schema = preparator.prepareStreamingExport(access.sensor) ?: error("Sensor unavailable.")
             // Keep each share independent without exposing a UUID in the legacy filename.

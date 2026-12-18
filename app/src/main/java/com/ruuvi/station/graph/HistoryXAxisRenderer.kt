@@ -39,6 +39,26 @@ class HistoryXAxisRenderer(
             mAxis.mEntryCount = 0
             return
         }
+        val interval = labelInterval(range)
+        val first = floor(from + min.toDouble()).toLong()
+        val last = ceil(from + max.toDouble()).toLong()
+        val key = Grid(first, last, interval, TimeZone.getDefault(), java.util.Locale.getDefault(java.util.Locale.Category.FORMAT))
+        if (grid == key) {
+            mAxis.mEntries = gridEntries
+            mAxis.mEntryCount = gridEntries.size
+            return
+        }
+        val dates = calendarTicks(first, last, interval)
+        val entries = dates.distinct().sorted().filter { it in first..last }.map { (it - from).toDouble() }
+            .ifEmpty { listOf(min.toDouble()) }
+
+        grid = key
+        gridEntries = entries.toDoubleArray()
+        mAxis.mEntries = gridEntries
+        mAxis.mEntryCount = entries.size
+    }
+
+    private fun labelInterval(range: Double): Long {
         mAxisLabelPaint.typeface = mAxis.typeface
         mAxisLabelPaint.textSize = mAxis.textSize
         val mode = if (range >= 60L * 86400_000) 2 else if (range >= 2L * 86400_000) 1 else 0
@@ -47,7 +67,7 @@ class HistoryXAxisRenderer(
         // density at 09:59/10:00 or when a midnight label enters the viewport.
         val sameScale = layoutInterval != 0L && abs(range - layoutRange) <= layoutRange * .02 &&
             layoutWidth == mViewPortHandler.contentWidth() && layoutEnvironment == environment
-        val interval = if (sameScale) layoutInterval else {
+        return if (sameScale) layoutInterval else {
             // Measure a stable envelope, including the wider midnight/date label.
             // A new month or a two-digit hour entering the screen must still fit.
             val probe = Calendar.getInstance().apply { clear(); set(2026, 0, 28, 0, 0, 0) }
@@ -60,14 +80,9 @@ class HistoryXAxisRenderer(
                 layoutWidth = mViewPortHandler.contentWidth(); layoutEnvironment = environment
             }
         }
-        val first = floor(from + min.toDouble()).toLong()
-        val last = ceil(from + max.toDouble()).toLong()
-        val key = Grid(first, last, interval, TimeZone.getDefault(), java.util.Locale.getDefault(java.util.Locale.Category.FORMAT))
-        if (grid == key) {
-            mAxis.mEntries = gridEntries
-            mAxis.mEntryCount = gridEntries.size
-            return
-        }
+    }
+
+    private fun calendarTicks(first: Long, last: Long, interval: Long): List<Long> {
         // Generate in local calendar space. Shifting a padded UTC grid can move
         // every tick outside a short viewport in UTC+6 and fractional time zones.
         val dates = mutableListOf<Long>()
@@ -102,13 +117,7 @@ class HistoryXAxisRenderer(
             var tick = anchor + ceil((first - anchor).toDouble() / interval).toLong() * interval
             while (tick <= last) { dates += tick; tick += interval }
         }
-        val entries = dates.distinct().sorted().filter { it in first..last }.map { (it - from).toDouble() }
-            .ifEmpty { listOf(min.toDouble()) }
-
-        grid = key
-        gridEntries = entries.toDoubleArray()
-        mAxis.mEntries = gridEntries
-        mAxis.mEntryCount = entries.size
+        return dates
     }
 
     override fun drawLabel(c: Canvas, formattedLabel: String, x: Float, y: Float, anchor: MPPointF, angleDegrees: Float) {

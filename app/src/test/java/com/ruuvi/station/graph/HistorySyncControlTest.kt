@@ -5,6 +5,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.foundation.background
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -80,7 +83,8 @@ class HistorySyncControlTest {
             null, com.ruuvi.station.history.HistoryStatisticsPhase.UPDATING))
         var width by mutableStateOf(390.dp)
         compose.setContent {
-            Column(Modifier.width(width).height(500.dp)) {
+            Column(Modifier.width(width).height(500.dp).background(
+                Color(0xE6001D1B).compositeOver(Color.White))) {
                 HistoryStatisticsText(display, { it.toInt().toString() },
                     androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(12f, androidx.compose.ui.unit.TextUnitType.Sp)),
                     Modifier.fillMaxWidth().testTag("statistics"))
@@ -112,7 +116,8 @@ class HistorySyncControlTest {
         var phase by mutableStateOf(com.ruuvi.station.history.HistoryStatisticsPhase.READY)
         var width by mutableStateOf(390.dp)
         compose.setContent {
-            Column(Modifier.width(width).height(500.dp)) {
+            Column(Modifier.width(width).height(500.dp).background(
+                Color(0xE6001D1B).compositeOver(Color.White))) {
                 HistoryStatisticsText(com.ruuvi.station.history.HistoryStatisticsDisplay(
                     com.ruuvi.station.history.HistoryStatistics(1.0, 9.0, 4.0), phase), { it.toInt().toString() },
                     androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(12f, androidx.compose.ui.unit.TextUnitType.Sp)),
@@ -129,8 +134,12 @@ class HistorySyncControlTest {
                 compose.onNodeWithTag("statistics").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 assertFalse("state=$state width=$size size=${layouts.single().size} paragraph=${layouts.single().multiParagraph.width}x${layouts.single().multiParagraph.height} font=${layouts.single().layoutInput.style.fontSize}", layouts.single().hasVisualOverflow)
                 assertEquals("Min: 1 Max: 9 Average: 4", layouts.single().layoutInput.text.text)
-                val expectedAlpha = if (state == com.ruuvi.station.history.HistoryStatisticsPhase.READY) .5f else .38f
-                assertEquals(expectedAlpha, layouts.single().layoutInput.style.color.alpha, .005f)
+                // White photo beneath the actual history overlay is the brightest background.
+                val background = Color(0xE6001D1B).compositeOver(Color.White)
+                val text = layouts.single().layoutInput.style.color
+                val rendered = text.compositeOver(background)
+                assertTrue("Readable statistics in $state", (rendered.luminance() + .05f) / (background.luminance() + .05f) >= 4.5f)
+                if (state != com.ruuvi.station.history.HistoryStatisticsPhase.READY) assertTrue(text.alpha < .6f)
                 assertEquals(plot, compose.onNodeWithTag("statisticsPlot").fetchSemanticsNode().boundsInRoot)
             }
         }

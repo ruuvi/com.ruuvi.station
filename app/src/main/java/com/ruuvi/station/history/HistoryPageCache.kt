@@ -55,6 +55,9 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
             if (!temporary.renameTo(file)) throw IOException("History storage replacement failed")
         } finally { temporary.discard() }
     }
+    // Gson bypasses Kotlin constructors and may assign null to these non-null fields.
+    // Keep the disk-boundary validation even though Kotlin's static type says non-null.
+    @Suppress("kotlin:S6619")
     private fun decodeIndex(index: File): List<Entry> {
         if (!index.exists()) return emptyList()
         require(index.length() <= 64L * 1024 * 1024)
@@ -64,7 +67,7 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
             requireNotNull(it.id); requireNotNull(it.mode)
             UUID.fromString(it.id); it.window
             requireNotNull(it.scope); requireNotNull(it.sensor)
-            require(it.bytes in 0..MAX_PAGE_BYTES && it.scope.matches(Regex("[0-9a-f]{64}")) && it.sensor.matches(Regex("[0-9a-f]{64}")))
+            require(it.bytes in 0..MAX_PAGE_BYTES && it.scope.matches(Regex(HASH_PATTERN)) && it.sensor.matches(Regex(HASH_PATTERN)))
         }
         return parsed
     }
@@ -76,7 +79,7 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         val dir = directory(scope, sensorKey)
         buckets[dir]?.let { return it }
         // A damaged/unreadable index is an error, never permission to discard an archive.
-        val result = decodeIndex(File(dir, "index.json"))
+        val result = decodeIndex(File(dir, INDEX_NAME))
         require(result.all { it.scope == scope && it.sensor == sensorKey })
         remember(dir, result)
         return result
@@ -86,7 +89,7 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         val dir = directory(scope, sensorKey)
         val bytes = gson.toJson(updated).toByteArray(Charsets.UTF_8)
         require(bytes.size <= 64 * 1024 * 1024)
-        atomic(File(dir, "index.json"), bytes)
+        atomic(File(dir, INDEX_NAME), bytes)
         remember(dir, updated)
     }
     private fun open() {
@@ -94,27 +97,30 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         check(root.isDirectory || root.mkdirs())
         val marker = File(root, "imported-v3")
         if (legacyRoot != null && !marker.exists()) {
-            // The old cache is disposable. An index that cannot be read, parsed or validated
-            // is skipped for good, with its files left alone, and must not block v4.
-            val old = try { decodeIndex(File(legacyRoot, "index.json")) }
-                catch (_: RuntimeException) { emptyList() } catch (_: IOException) { emptyList() }
-            for ((key, group) in old.groupBy { it.scope to it.sensor }) {
-                if (File(directory(key.first, key.second), "cleared-v3").exists()) continue
-                val current = entries(key.first, key.second).toMutableList()
-                for (entry in group) {
-                    if (current.any { it.id == entry.id }) continue
-                    val source = File(legacyRoot, "${entry.id}.json")
-                    if (!source.isFile || source.length() != entry.bytes) continue
-                    atomic(file(entry), try { source.readBytes() } catch (_: IOException) { continue })
-                    current += entry
-                }
-                commit(key.first, key.second, current)
-            }
+            importLegacy(legacyRoot)
             atomic(marker, byteArrayOf(1))
             // Leave the old disposable cache intact until the OS removes it.
             // A crash during import can resume without losing the only copy.
         }
         initialized = true
+    }
+    private fun importLegacy(legacy: File) {
+        // A damaged disposable index never blocks the current archive or deletes its files.
+        val old = try { decodeIndex(File(legacy, INDEX_NAME)) }
+            catch (_: RuntimeException) { emptyList() } catch (_: IOException) { emptyList() }
+        for ((key, group) in old.groupBy { it.scope to it.sensor }) importGroup(legacy, key, group)
+    }
+    private fun importGroup(legacy: File, key: Pair<String, String>, group: List<Entry>) {
+        if (File(directory(key.first, key.second), "cleared-v3").exists()) return
+        val current = entries(key.first, key.second).toMutableList()
+        for (entry in group) {
+            if (current.any { it.id == entry.id }) continue
+            val source = File(legacy, "${entry.id}.json")
+            if (!source.isFile || source.length() != entry.bytes) continue
+            atomic(file(entry), try { source.readBytes() } catch (_: IOException) { continue })
+            current += entry
+        }
+        commit(key.first, key.second, current)
     }
     /** A legacy page's newest returned reading is its only trustworthy upper
      * bound. A later request's reading cannot prove that an earlier future tail
@@ -181,51 +187,57 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         return Cached(HistoryPage(newer.page.sensor, ordered.map { it.first }),
             if (prepared) newer.decoderKey else null, if (prepared) ordered.map { it.second } else null)
     }
+    data class Decoded(val key: String?, val values: List<Map<String, Double>>?)
     suspend fun save(page: HistoryPage, query: HistoryQuery, covered: HistoryWindow, scope: String,
-                     nowMillis: Long, decoderKey: String? = null, values: List<Map<String, Double>>? = null,
-                     permit: () -> Unit = {}) = mutex.withLock {
-        // Asked under the lock that also deletes: a write that outlives its access cannot
-        // land after the sweep that removed the archive.
+                     nowMillis: Long, decoded: Decoded? = null, permit: () -> Unit = {}) = mutex.withLock {
+        // Authorization and deletion share this lock: stale writes cannot follow a sweep.
         permit()
         query.validate(page)
-        require(covered.intersect(query.window) == covered && scope.matches(Regex("[0-9a-f]{64}")))
-        // Stored coverage must describe every stored reading, including a short final page.
+        require(covered.intersect(query.window) == covered && scope.matches(Regex(HASH_PATTERN)))
         HistoryQuery(query.sensor, covered, query.mode).validate(page)
         open()
-        val sensorKey = hash(query.sensor)
-        val current = repairCoverage(scope, query.sensor, nowMillis)
-        var combined = Cached(page, decoderKey, values)
-        var bounds = covered
-        var created = nowMillis
-        val replaced = current.filter { it.mode == query.mode && it.lower >= covered.since && it.upper <= covered.until }.toMutableSet()
-        // Join small adjacent delta pages so minute refreshes cannot create unbounded tiny files.
-        for (entry in current.asReversed().filter { it.mode == query.mode && it !in replaced }.take(32)) {
-            if (entry.lower > bounds.until + 1 || entry.upper + 1 < bounds.since) continue
-            if (maxOf(entry.upper, bounds.until) - minOf(entry.lower, bounds.since) > HistoryWindow.MAX_SPAN) continue
-            // Merging must not change which of several overlapping versions wins.
-            if (current.any { it.id != entry.id && it !in replaced &&
-                it.lower <= maxOf(bounds.until, entry.upper) && it.upper >= minOf(bounds.since, entry.lower) }) continue
-            val older = load(entry, query.sensor) ?: continue
-            val joined = merged(older, combined, bounds) ?: continue
-            if (maximumBytes != null && gson.toJson(joined).toByteArray().size > maximumBytes) continue
-            combined = joined; bounds = HistoryWindow(minOf(bounds.since, entry.lower), maxOf(bounds.until, entry.upper))
+        PendingSave(query, scope, Cached(page, decoded?.key, decoded?.values), covered, nowMillis).commit()
+    }
+    /** One atomic page replacement and its adjacent-page compaction, under [mutex]. */
+    private inner class PendingSave(private val query: HistoryQuery, private val scope: String,
+                                    private var combined: Cached, private var bounds: HistoryWindow, private var created: Long) {
+        private val sensorKey = hash(query.sensor)
+        private val current = repairCoverage(scope, query.sensor, created)
+        private val replaced = current.filter { it.mode == query.mode && it.lower >= bounds.since && it.upper <= bounds.until }.toMutableSet()
+        fun commit() {
+            for (entry in current.asReversed().filter { it.mode == query.mode && it !in replaced }.take(32)) compact(entry)
+            val bytes = gson.toJson(combined).toByteArray(Charsets.UTF_8)
+            require(bytes.size <= MAX_PAGE_BYTES)
+            if (maximumBytes != null && bytes.size > maximumBytes) return
+            val remaining = retained(bytes.size)
+            val entry = Entry(UUID.randomUUID().toString(), scope, sensorKey, query.mode, bounds.since, bounds.until, created, bytes.size.toLong())
+            atomic(file(entry), bytes)
+            commit(scope, sensorKey, remaining + entry)
+            replaced.forEach { file(it).discard() }
+        }
+        private fun compact(entry: Entry) {
+            if (entry.lower > bounds.until + 1 || entry.upper + 1 < bounds.since) return
+            val lower = minOf(entry.lower, bounds.since); val upper = maxOf(entry.upper, bounds.until)
+            if (upper - lower > HistoryWindow.MAX_SPAN) return
+            // Compaction cannot change which overlapping version wins.
+            if (current.any { it.id != entry.id && it !in replaced && it.lower <= upper && it.upper >= lower }) return
+            val older = load(entry, query.sensor) ?: return
+            val joined = merged(older, combined, bounds) ?: return
+            if (maximumBytes != null && gson.toJson(joined).toByteArray().size > maximumBytes) return
+            combined = joined; bounds = HistoryWindow(lower, upper)
             created = minOf(created, entry.created); replaced += entry
         }
-        val bytes = gson.toJson(combined).toByteArray(Charsets.UTF_8)
-        require(bytes.size <= MAX_PAGE_BYTES)
-        if (maximumBytes != null && bytes.size > maximumBytes) return@withLock
-        val remaining = current.filterNot { it in replaced }.toMutableList()
-        // Explicit budgets are for bounded fixtures; production archives have no eviction budget.
-        if (maximumBytes != null) {
-            var total = remaining.sumOf { it.bytes }
-            while (remaining.isNotEmpty() && total + bytes.size > maximumBytes) {
-                val old = remaining.removeAt(0); total -= old.bytes; replaced += old
+        private fun retained(addedBytes: Int): List<Entry> {
+            val remaining = current.filterNot { it in replaced }.toMutableList()
+            // Explicit fixture budgets only: production retains the user's downloaded history.
+            if (maximumBytes != null) {
+                var total = remaining.sumOf { it.bytes }
+                while (remaining.isNotEmpty() && total + addedBytes > maximumBytes) {
+                    val old = remaining.removeAt(0); total -= old.bytes; replaced += old
+                }
             }
+            return remaining
         }
-        val entry = Entry(UUID.randomUUID().toString(), scope, sensorKey, query.mode, bounds.since, bounds.until, created, bytes.size.toLong())
-        atomic(file(entry), bytes)
-        commit(scope, sensorKey, remaining + entry)
-        replaced.forEach { file(it).discard() }
     }
     /** Trim raw rows, prepared values and coverage together, across saved session scopes. */
     suspend fun prune(sensor: String, cutoff: Long) = mutex.withLock {
@@ -234,8 +246,8 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         val sensorKey = hash(sensor)
         for (scopeDirectory in root.listFiles().orEmpty().filter { it.isDirectory }) {
             val dir = File(scopeDirectory, sensorKey)
-            if (!File(dir, "index.json").exists()) continue
-            val current = buckets[dir] ?: decodeIndex(File(dir, "index.json"))
+            if (!File(dir, INDEX_NAME).exists()) continue
+            val current = buckets[dir] ?: decodeIndex(File(dir, INDEX_NAME))
             val expired = current.filter { it.lower < cutoff }
             if (expired.isEmpty()) continue
             val updated = current.filterNot { it in expired }.toMutableList()
@@ -265,8 +277,11 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         }
         if (!root.isDirectory) return@withLock
         val session = scope?.let(::hash); val keys = sensors.map(::hash).toSet()
-        for (directory in root.listFiles().orEmpty()) {
-            if (!directory.isDirectory || !directory.name.matches(Regex("[0-9a-f]{64}"))) continue
+        removeObsoleteDirectories(session, keys)
+        if (!previews.retain(session, keys)) throw IOException("History storage removal failed")
+    }
+    private fun removeObsoleteDirectories(session: String?, keys: Set<String>) {
+        for (directory in root.listFiles().orEmpty().filter { it.isDirectory && it.name.matches(Regex(HASH_PATTERN)) }) {
             val obsolete = if (directory.name != session) listOf(directory)
                 else directory.listFiles().orEmpty().filter { it.isDirectory && it.name !in keys }
             for (target in obsolete) {
@@ -274,10 +289,9 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
                 if (!target.deleteRecursively()) throw IOException("History storage removal failed")
             }
         }
-        if (!previews.retain(session, keys)) throw IOException("History storage removal failed")
     }
     suspend fun remove(scope: String, sensor: String) = mutex.withLock {
-        require(scope.matches(Regex("[0-9a-f]{64}")))
+        require(scope.matches(Regex(HASH_PATTERN)))
         val key = hash(sensor)
         val dir = directory(scope, key)
         // Explicit clearing must work even if an old index cannot be decoded.
@@ -290,6 +304,8 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         previews.remove(scope, sensor)
     }
     companion object {
+        private const val HASH_PATTERN = "[0-9a-f]{64}"
+        private const val INDEX_NAME = "index.json"
         const val MAX_PAGE_BYTES = 8L * 1024 * 1024
         fun hash(value: String): String = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     }

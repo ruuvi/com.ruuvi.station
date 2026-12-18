@@ -354,10 +354,10 @@ fun ChartViewPrototype(
                 val renderedStyle = renderer?.renderedStyle
                 var resetHistoryYAxis = false
                 if (history != null && (renderedHistory == null ||
-                        renderedHistory?.state?.overview !== history.state.overview ||
-                        renderedHistory?.state?.detail !== history.state.detail ||
-                        renderedHistory?.state?.contexts !== history.state.contexts ||
-                        renderedHistory?.state?.zoomed != history.state.zoomed || renderedStyle != drawingStyle)) {
+                        renderedHistory.state.overview !== history.state.overview ||
+                        renderedHistory.state.detail !== history.state.detail ||
+                        renderedHistory.state.contexts !== history.state.contexts ||
+                        renderedHistory.state.zoomed != history.state.zoomed || renderedStyle != drawingStyle)) {
                     val matrix = Matrix(view.viewPortHandler.matrixTouch)
                     val previous = renderedHistory
                     val oldY = view.axisLeft.axisMinimum to view.axisLeft.axisMaximum
@@ -635,23 +635,14 @@ private fun addDataToChart(
     chart.axisLeft.axisMinimum = bounds?.first?.toFloat()?.minus(1f) ?: if (data.isEmpty()) 0f else set.yMin - 1f
     chart.axisLeft.axisMaximum = bounds?.second?.toFloat()?.plus(1f) ?: if (data.isEmpty()) 1f else set.yMax + 1f
     chart.axisLeft.setDrawTopYLabelEntry(false)
-    chart.axisLeft.valueFormatter = if (history != null) HistoryNumberAxisFormatter() else object : IAxisValueFormatter {
-        override fun getFormattedValue(p0: Double, p1: AxisBase?): String {
-            return formatDoubleToString(p0)
-        }
-    }
+    chart.axisLeft.valueFormatter = if (history != null) HistoryNumberAxisFormatter() else IAxisValueFormatter { value, _ -> formatDoubleToString(value) }
 
     chart.data = LineData(sets)
     chart.data.isHighlightEnabled = true
-    chart.xAxis.valueFormatter = if (history != null) HistoryDateAxisFormatter(context, from) { chart.visibleXRange.toDouble() } else object : IAxisValueFormatter {
-        override fun getFormattedValue(value: Double, p1: AxisBase?): String {
-            val date = Date(value.toLong() + from)
-            return if (date.isStartOfTheDay()) {
-                date.localizedDate(context, includeYear = false)
-            } else {
-                DateFormat.getTimeInstance(DateFormat.SHORT).format(date).replace(" ","")
-            }
-        }
+    chart.xAxis.valueFormatter = if (history != null) HistoryDateAxisFormatter(context, from) { chart.visibleXRange.toDouble() } else IAxisValueFormatter { value, _ ->
+        val date = Date(value.toLong() + from)
+        if (date.isStartOfTheDay()) date.localizedDate(context, includeYear = false)
+        else DateFormat.getTimeInstance(DateFormat.SHORT).format(date).replace(" ", "")
     }
     setLabelCount(context, chart)
 }
@@ -800,8 +791,7 @@ fun synchronizeChartGestures(charts: Set<LineChart>, historyModel: (LineChart) -
             override fun onChartLongPressed(me: MotionEvent?) {}
             override fun onChartDoubleTapped(me: MotionEvent?) {}
             override fun onChartTranslate(me: MotionEvent?, dX: Float, dY: Float) {
-                synchronizeCharts(chart)
-                reportViewport(chart)
+                onChartScale(me, 1f, 1f)
             }
         }
     }

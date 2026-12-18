@@ -13,6 +13,31 @@ class HistoryInteractionTest {
         HistoryProgress(HistoryPlot(range, mapOf("t" to listOf(HistorySample(range.until, 20.0, 0))),
             coverage = listOf(range), complete = complete), fraction, 1, 0, downloading = !complete)
 
+    @Test fun `repeated silent refreshes stay tail only after archive gaps make statistics partial`() = runTest {
+        var now = 100_000_000L
+        val full = HistoryWindow(now - 730 * 86400L, now)
+        val policies = mutableListOf<HistoryRefresh>()
+        val controller = HistoryController(this, clock = { now * 1000 })
+        controller.start("test", "one", full) { range, policy -> flow {
+            policies += policy
+            val partial = policies.size > 1
+            emit(HistoryProgress(HistoryPlot(range,
+                mapOf("t" to if (partial) listOf(HistorySample(range.until, 20.0, 0))
+                    else listOf(HistorySample(range.since + 1000, 19.0, 0), HistorySample(range.until, 20.0, 0))),
+                coverage = listOf(if (partial) HistoryWindow(policy.networkSince!!, range.until) else range),
+                complete = true, statisticsPartial = partial), 1f, 1, 0))
+        } }
+        runCurrent()
+        repeat(3) {
+            val previous = now; now += 61
+            controller.refresh(silent = true); runCurrent()
+            assertEquals(previous + 1 - 2 * HistoryRefresh.SETTLE_SECONDS, policies.last().networkSince)
+            assertTrue(controller.state.value.overview!!.statisticsPartial)
+            assertTrue(controller.state.value.overview!!.samples.getValue("t").any { it.timestamp <= previous })
+        }
+        controller.stop()
+    }
+
     @Test fun `unchanged overview gestures keep the request and progress alive`() = runTest {
         val controller = HistoryController(this, clock = { 20000_000L })
         var starts = 0; var cancellations = 0

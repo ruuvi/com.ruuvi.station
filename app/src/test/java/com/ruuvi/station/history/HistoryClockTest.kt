@@ -161,6 +161,21 @@ class HistoryClockTest {
         assertEquals(listOf(HistoryWindow(settled + 1, backend.now)), backend.requests)
     }
 
+    @Test fun `successful response checks only its own server time and leaves the future tail missing`() = runBlocking {
+        val backend = Backend(); val clock = HistoryClock({ 0 }, { 0 })
+        clock.observe(endpoint, date(backend.now + 120))
+        val transport = HistoryTransport(OkHttpClient.Builder().addInterceptor(backend).build(), clock)
+        val window = HistoryWindow(backend.now - 20, backend.now + 120)
+        val query = HistoryQuery(sensor, window, HistoryMode.DENSE)
+        val page = transport.load(query, endpoint, "synthetic")
+        assertEquals(backend.now, page.checkedUntil)
+        assertEquals(21, page.readings.size)
+        val ranges = HistoryRanges()
+        clock.observe(endpoint, date(backend.now + 120))
+        HistoryPageLoader({ transport.load(it, endpoint, "synthetic") }).pages(query) { _, _, covered -> ranges.insert(covered) }
+        assertEquals(listOf(HistoryWindow(backend.now + 1, window.until)), ranges.missing(window))
+    }
+
     @Test fun `missing server Date refuses GET without trusting phone time`() = runBlocking {
         val backend = Backend().apply { includeDate = false }
         val transport = HistoryTransport(OkHttpClient.Builder().addInterceptor(backend).build(), HistoryClock({ 0 }, { 0 }))

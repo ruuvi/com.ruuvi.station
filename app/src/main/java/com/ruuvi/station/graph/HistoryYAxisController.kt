@@ -20,9 +20,6 @@ internal class HistoryYAxisController(private val chart: LineChart) {
     }
 
     fun update(exact: Pair<Double, Double>?, drawn: Pair<Double, Double>?, moving: Boolean, reset: Boolean) {
-        fun padded(values: Pair<Double, Double>?) = values?.takeIf {
-            it.first.isFinite() && it.second.isFinite() && it.first <= it.second
-        }?.let { (it.first - 1).toFloat() to (it.second + 1).toFloat() }
         val exactRange = padded(exact)
         val drawnRange = padded(drawn)
         if (reset) {
@@ -70,6 +67,10 @@ internal class HistoryYAxisController(private val chart: LineChart) {
         pending = work
         chart.postDelayed(work, 150)
     }
+
+    private fun padded(values: Pair<Double, Double>?) = values?.takeIf {
+            it.first.isFinite() && it.second.isFinite() && it.first <= it.second
+        }?.let { (it.first - 1).toFloat() to (it.second + 1).toFloat() }
 
     private fun apply(range: Pair<Float, Float>) {
         chart.axisLeft.axisMinimum = range.first

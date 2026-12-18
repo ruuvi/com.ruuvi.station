@@ -49,16 +49,26 @@ class SensorHistoryRepository(
      * readings untouched. */
     internal suspend fun pruneExpired(deviceMillis: Long?, serverMillis: Long?) {
         val database = FlowManager.getDatabase(LocalDatabase::class.java).writableDatabase
-        // Readings can outlive their settings row or lack a sensor: those are local readings.
-        fun cutoff(sensor: String?): Long? {
-            var cloud = false; var allowance: Int? = null
-            if (sensor != null) database.rawQuery("SELECT networkSensor, maxHistoryDays FROM SensorSettings WHERE id = ?",
-                arrayOf(sensor)).use { cursor ->
-                if (cursor.moveToFirst()) { cloud = cursor.getInt(0) == 1; allowance = if (cursor.isNull(1)) null else cursor.getInt(1) }
+        for (sensor in sensorsWithHistory(database)) {
+            if (retentionCutoff(database, sensor, deviceMillis, serverMillis) == null) continue
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                if (pruneBatch(database, sensor, deviceMillis, serverMillis) < PRUNE_BATCH) break
+                yield()
             }
-            return (if (cloud) serverMillis else deviceMillis)?.let { HistoryRetention.cutoffMillis(it, cloud, allowance) }
         }
-        // List who has readings, one index seek per sensor.
+    }
+
+    private fun retentionCutoff(database: DatabaseWrapper, sensor: String?, deviceMillis: Long?, serverMillis: Long?): Long? {
+        var cloud = false; var allowance: Int? = null
+        if (sensor != null) database.rawQuery("SELECT networkSensor, maxHistoryDays FROM SensorSettings WHERE id = ?",
+            arrayOf(sensor)).use { cursor ->
+            if (cursor.moveToFirst()) { cloud = cursor.getInt(0) == 1; allowance = if (cursor.isNull(1)) null else cursor.getInt(1) }
+        }
+        return (if (cloud) serverMillis else deviceMillis)?.let { HistoryRetention.cutoffMillis(it, cloud, allowance) }
+    }
+    private fun sensorsWithHistory(database: DatabaseWrapper): List<String?> {
+        // Readings can outlive their settings. Include null IDs and seek once per sensor.
         val sensors = mutableListOf<String?>(null)
         while (true) {
             val after = sensors.last()
@@ -68,31 +78,25 @@ class SensorHistoryRepository(
             } ?: break
             sensors += next
         }
-        for (sensor in sensors) {
-            if (cutoff(sensor) == null) continue // Nothing to delete: no write transaction either.
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                var deleted = 0L
-                database.beginTransaction()
-                try {
-                    // Resolved again in each batch's own transaction: a plan that grew while the
-                    // pass ran, even between two batches, keeps the readings it now covers.
-                    val cutoff = cutoff(sensor)
-                    if (cutoff != null) {
-                        val statement = database.compileStatement("DELETE FROM TagSensorReading WHERE id IN (" +
-                            expiredReadingsQuery(sensor == null) + ")")
-                        try {
-                            if (sensor != null) statement.bindString(1, sensor)
-                            statement.bindLong(if (sensor != null) 2 else 1, cutoff)
-                            deleted = statement.executeUpdateDelete()
-                        } finally { statement.close() }
-                    }
-                    database.setTransactionSuccessful()
-                } finally { database.endTransaction() }
-                if (deleted < PRUNE_BATCH) break
-                yield()
-            }
-        }
+        return sensors
+    }
+    private fun pruneBatch(database: DatabaseWrapper, sensor: String?, deviceMillis: Long?, serverMillis: Long?): Long {
+        database.beginTransaction()
+        try {
+            // Resolve in this batch's transaction: a concurrent plan upgrade keeps its history.
+            val cutoff = retentionCutoff(database, sensor, deviceMillis, serverMillis)
+            val deleted = if (cutoff == null) 0L else deleteExpired(database, sensor, cutoff)
+            database.setTransactionSuccessful()
+            return deleted
+        } finally { database.endTransaction() }
+    }
+    private fun deleteExpired(database: DatabaseWrapper, sensor: String?, cutoff: Long): Long {
+        val statement = database.compileStatement("DELETE FROM TagSensorReading WHERE id IN (" + expiredReadingsQuery(sensor == null) + ")")
+        try {
+            if (sensor != null) statement.bindString(1, sensor)
+            statement.bindLong(if (sensor != null) 2 else 1, cutoff)
+            return statement.executeUpdateDelete()
+        } finally { statement.close() }
     }
 
     fun getCompositeHistory(sensorId: String, hoursPeriod: Int, interval: Int): List<TagSensorReading> {
@@ -128,7 +132,7 @@ class SensorHistoryRepository(
                     .and(TagSensorReading_Table.createdAt.eq(Date(before.first)))
                     .and(TagSensorReading_Table.id.lessThan(before.second))))
         }
-        val rows = query.orderBy(TagSensorReading_Table.createdAt, false).orderBy(TagSensorReading_Table.id, false)
+        val rows: List<TagSensorReading> = query.orderBy(TagSensorReading_Table.createdAt, false).orderBy(TagSensorReading_Table.id, false)
             .limit(com.ruuvi.station.history.HistoryQuery.PAGE_SIZE).queryList()
         val next = rows.lastOrNull()?.takeIf { rows.size == com.ruuvi.station.history.HistoryQuery.PAGE_SIZE }
             ?.let { "${it.createdAt.time}:${it.id}" }

@@ -31,6 +31,7 @@ class ProgressiveHistoryRepository(
     private val local: SensorHistoryRepository,
     private val flags: RuntimeBehavior,
     private val transport: HistoryTransport = HistoryTransport(),
+    private val ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
 ) {
     data class Access(val sensor: String, val scope: String, val endpoint: String, val days: Int,
                       val temperature: Double, val humidity: Double, val pressure: Double) {
@@ -49,7 +50,7 @@ class ProgressiveHistoryRepository(
     private var lastSwept: Pair<String?, Set<String>>? = null
     /** Pages of a signed-out session or of a sensor no longer in the account can never be
      * read again; retention would keep them for as long as the plan allows. */
-    suspend fun removeObsolete() = withContext(Dispatchers.IO) {
+    suspend fun removeObsolete() = withContext(ioDispatcher) {
         pruningMutex.lock()
         try { sweep(SQLite.select().from(SensorSettings::class.java).queryList()) }
         catch (_: Exception) {
@@ -65,10 +66,10 @@ class ProgressiveHistoryRepository(
     }
     /** Server time for expiring cloud sensors' local readings; null until a response gave it. */
     fun pruningMillis(): Long? = transport.clock.serverMillis(endpoint())
-    suspend fun pruneCache() = withContext(Dispatchers.IO) {
+    suspend fun pruneCache() = withContext(ioDispatcher) {
         pruningMutex.lock()
         try {
-            val rows = SQLite.select().from(SensorSettings::class.java).queryList()
+            val rows: List<SensorSettings> = SQLite.select().from(SensorSettings::class.java).queryList()
             sweep(rows)
             // Unlike the sweep, expiry compares timestamps and needs the server's clock.
             if (!hasServerTime()) return@withContext
@@ -110,33 +111,38 @@ class ProgressiveHistoryRepository(
             .where(SensorSettings_Table.id.eq(sensor)).execute()
         return latest
     }
-    suspend fun access(sensor: String, cachedFirst: Boolean = false, fresh: Boolean = false): Access = withContext(Dispatchers.IO) {
+    suspend fun access(sensor: String, cachedFirst: Boolean = false, fresh: Boolean = false): Access = withContext(ioDispatcher) {
         if (!enabled()) throw HistoryFailure.Access()
         // One snapshot of the session: the token that asks and the scope that stores must match.
         val token = tokens.getTokenInfo() ?: throw HistoryFailure.Access()
         val endpoint = endpoint()
         val scope = scope(token, endpoint) ?: throw HistoryFailure.Access()
-        var configuration = settings.getSensorSettings(sensor)?.takeIf { it.networkSensor } ?: throw HistoryFailure.Access()
+        var configuration = cloudSettings(sensor)
         val key = HistoryPageCache.hash("$scope|$sensor")
-        var days = configuration.maxHistoryDays
         val now = nowMillis()
-        if (days == null || fresh || (!cachedFirst && (!hasServerTime() || now - (lastAllowanceCheck[key] ?: 0) >= 60000))) {
-            try {
-                days = refreshAllowance(sensor, endpoint, token.token, scope)
-                configuration = settings.getSensorSettings(sensor)?.takeIf { it.networkSensor } ?: throw HistoryFailure.Access()
-            } catch (error: Exception) {
-                currentCoroutineContext().ensureActive()
-                // After a refused page only the server's answer may reopen the archive.
-                if (days == null || fresh || error is HistoryFailure.Access || error is HistoryFailure.Http && error.status in listOf(401, 403)) throw error
-                // Existing owner allowance permits an offline cache preview; request authorization still applies to every page.
-            }
+        val shouldRefresh = fresh || (!cachedFirst && (!hasServerTime() || now - (lastAllowanceCheck[key] ?: 0) >= 60000))
+        val days = if (configuration.maxHistoryDays == null || shouldRefresh) {
+            val latest = allowanceFor(sensor, endpoint, token.token, scope, configuration.maxHistoryDays, fresh)
+            configuration = cloudSettings(sensor)
             if (lastAllowanceCheck.size >= 500) lastAllowanceCheck.clear()
             lastAllowanceCheck[key] = nowMillis()
-        }
+            latest
+        } else requireNotNull(configuration.maxHistoryDays)
         if (!cachedFirst && hasServerTime()) { pruneCache(); local.schedulePruning(nowMillis()) }
-        Access(sensor, scope, endpoint, (days ?: 0).coerceIn(0, HistoryWindow.MAX_DAYS),
+        Access(sensor, scope, endpoint, days.coerceIn(0, HistoryWindow.MAX_DAYS),
             configuration.temperatureOffset ?: 0.0, configuration.humidityOffset ?: 0.0, configuration.pressureOffset ?: 0.0)
     }
+    private fun cloudSettings(sensor: String) = settings.getSensorSettings(sensor)?.takeIf { it.networkSensor }
+        ?: throw HistoryFailure.Access()
+    private suspend fun allowanceFor(sensor: String, endpoint: String, token: String, scope: String, cached: Int?, fresh: Boolean): Int =
+        try { refreshAllowance(sensor, endpoint, token, scope) }
+        catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            // Offline previews may use a known plan; refused access may not.
+            if (cached == null || fresh || error is HistoryFailure.Access || error is HistoryFailure.Http && error.status in listOf(401, 403)) throw error
+            cached
+        }
+
     private fun stream(access: Access, reanchorPreview: Boolean = false): HistoryStream = HistoryStream(cache, { query ->
         val token = authorize(access).token
         if (reanchorPreview && transport.clock.serverMillis(access.endpoint) == null) {
@@ -173,9 +179,9 @@ class ProgressiveHistoryRepository(
                 previewKey = previewKey,
                 initialLocal = { HistoryLocalPreview.load(window, metrics, localLoad) }))
         }
-    }.onEach { authorize(access) }.flowOn(Dispatchers.IO)
+    }.onEach { authorize(access) }.flowOn(ioDispatcher)
 
-    suspend fun records(access: Access, window: HistoryWindow, consume: suspend (List<TagSensorReading>) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun records(access: Access, window: HistoryWindow, consume: suspend (List<TagSensorReading>) -> Unit) = withContext(ioDispatcher) {
         authorize(access)
         stream(access).read(access.sensor, window, access.scope, HistoryRefresh.reopening(nowMillis())) { page, range ->
             authorize(access); currentCoroutineContext().ensureActive()
@@ -187,7 +193,7 @@ class ProgressiveHistoryRepository(
     }
     /** The same duration ending at server time. Offline with no known server time the given
      * window is kept; its newest, unsettled seconds still need the network to export. */
-    suspend fun rollingWindow(access: Access, window: HistoryWindow): HistoryWindow = withContext(Dispatchers.IO) {
+    suspend fun rollingWindow(access: Access, window: HistoryWindow): HistoryWindow = withContext(ioDispatcher) {
         val token = authorize(access).token
         if (transport.clock.serverMillis(access.endpoint) == null) try {
             refreshAllowance(access.sensor, access.endpoint, token, access.scope)
@@ -195,11 +201,11 @@ class ProgressiveHistoryRepository(
         val now = transport.clock.serverMillis(access.endpoint)?.div(1000) ?: return@withContext window
         HistoryWindow(maxOf(0, now - (window.until - window.since)), now)
     }
-    suspend fun remove(access: Access) = withContext(Dispatchers.IO) { cache.remove(access.scope, access.sensor) }
+    suspend fun remove(access: Access) = cache.remove(access.scope, access.sensor)
     /** Delete a cloud sensor's downloaded pages and previews in the current session. It needs
      * neither the feature switched on nor an allowance: Clear and refused access also apply
      * to history downloaded earlier. Without any archive on the device nothing is created. */
-    suspend fun remove(sensor: String) = withContext(Dispatchers.IO) {
+    suspend fun remove(sensor: String) = withContext(ioDispatcher) {
         val scope = scope() ?: return@withContext
         if (cache.exists() && settings.getSensorSettings(sensor)?.networkSensor == true) cache.remove(scope, sensor)
     }

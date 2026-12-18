@@ -29,10 +29,10 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
         val now = clock()
         val upper = min(checked.until, now / 1000 - settleSeconds)
         if (upper < checked.since) return
-        if (upper == checked.until) { cache.save(page, query, checked, scope, now, decoderKey, values, permit); return }
+        if (upper == checked.until) { cache.save(page, query, checked, scope, now, HistoryPageCache.Decoded(decoderKey, values), permit); return }
         val keep = page.readings.indices.filter { page.readings[it].timestamp <= upper }
         cache.save(page.copy(readings = keep.map { page.readings[it] }), query, HistoryWindow(checked.since, upper),
-            scope, now, decoderKey, values?.let { all -> keep.map { all[it] } }, permit)
+            scope, now, HistoryPageCache.Decoded(decoderKey, values?.let { all -> keep.map { all[it] } }), permit)
     }
 
     fun snapshots(request: HistoryRequest, refresh: HistoryRefresh?, local: HistoryLocalLoad, decode: HistoryDecode): Flow<HistoryProgress> =

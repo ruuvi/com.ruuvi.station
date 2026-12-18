@@ -70,7 +70,8 @@ class SensorCardViewModel(
     private val alarmRepository: AlarmRepository,
     private val unitsConverter: UnitsConverter,
     private val progressiveHistory: ProgressiveHistoryRepository? = null,
-    private val historyExporter: HistoryRecordExporter? = null
+    private val historyExporter: HistoryRecordExporter? = null,
+    private val ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
     ): ViewModel() {
 
     private val historyController = HistoryController(viewModelScope, progressiveHistory?.previews,
@@ -99,6 +100,8 @@ class SensorCardViewModel(
     fun useHistoryDurationPresets() = progressiveHistory?.presets() ?: true
 
     /** Collected only by the selected, RESUMED history screen. Cancels on navigation/background. */
+    // The selected screen owns this suspending lifecycle: navigation must await its cancellation.
+    @Suppress("kotlin:S6313")
     suspend fun observeLongerHistory(sensorId: String): Unit = coroutineScope {
         val repository = progressiveHistory ?: return@coroutineScope
         activeHistorySensor = sensorId
@@ -111,75 +114,74 @@ class SensorCardViewModel(
                     historyController.refresh()
                 }
         }
-        var serverTimedAtStart: Boolean? = null
-        var firstAccess = true
-        try {
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                historyClearJob?.join()
-                var waitMillis = 1000L
-                try {
-                    val sensor = withContext(Dispatchers.IO) { tagDetailsInteractor.getTagById(sensorId) }
-                        ?: throw HistoryFailure.Access()
-                    if (!usesLongerHistory(sensor)) throw HistoryFailure.Access()
-                    // A refused page proves the cached allowance stale: ask the server before
-                    // drawing the archive again, and retry slowly while pages stay refused.
-                    val denied = historyState.value.let { it.sensor == sensorId && it.lostAccess }
-                    if (denied) waitMillis = 30000L
-                    // Display locally authorized history before a periodic allowance check.
-                    val access = repository.access(sensorId, cachedFirst = firstAccess && !denied, fresh = denied)
-                    firstAccess = false
-                    if (historyAccess != access) historyExportJob?.cancel()
-                    historyAccess = access
-                    _historyAllowances.update { it + (sensorId to access.days) }
-                    // The saved duration belongs to the user. A sensor with a shorter plan
-                    // only limits what is requested and shown for it; see historyDisplayPeriod().
-                    historySetupFailed.value = null
-                    if (access.days > 0) {
-                        val now = repository.nowMillis() / 1000
-                        val allowance = HistoryWindow(maxOf(0, now - access.days * 86400L), now)
-                        val selected = customHistory.value?.intersect(allowance)
-                        if (customHistory.value != null && selected == null) customHistory.value = null
-                        val hours = if (chartViewPeriod.value is Period.All) access.days * 24
-                            else chartViewPeriod.value.value.coerceIn(1, access.days * 24)
-                        val window = selected ?: HistoryWindow(maxOf(0, now - hours * 3600L), now)
-                        val units = sensor.displayOrder.filter { it !is MovementUnit }
-                        val metrics = units.map { it.javaClass.name }
-                        // Dew point follows the temperature preference even when temperature is hidden.
-                        val valueRevision = if (units.any { it is HumidityUnit.DewPoint }) unitsConverter.getTemperatureUnit().javaClass.name else ""
-                        val selectionKey = customHistory.value?.toString() ?: "rolling:$hours"
-                        val serverTimed = repository.hasServerTime()
-                        val key = "${access.scope}|$sensorId|${access.days}|${access.revision}|$valueRevision|$selectionKey|${metrics.joinToString()}"
-                        historyController.start(sensorId, "$key|serverTime:$serverTimed", window, rolling = selected == null,
-                            preview = HistoryController.Preview(access.scope, key, preserve = serverTimedAtStart == false && serverTimed)) { bounds, refresh ->
-                            repository.snapshots(access, bounds, metrics, refresh, previewKey = key.takeIf { bounds.seconds == window.seconds }, valueRevision = valueRevision) { reading ->
-                                units.mapNotNull { unit -> getUnitValue(reading, unit)?.takeIf { it.isFinite() }?.let { unit.javaClass.name to it } }.toMap()
-                            }
-                        }
-                        serverTimedAtStart = serverTimed
-                    } else historyController.stop(clear = true)
-                } catch (error: Exception) {
-                    currentCoroutineContext().ensureActive()
-                    historySetupFailed.value = sensorId
-                    HistoryDiagnostics.failure("access", error)
-                    if (error is HistoryFailure.Access || error is HistoryFailure.Http && error.status in listOf(401, 403)) {
-                        // After a swipe the last access may still be another sensor's.
-                        historyAccess?.takeIf { it.sensor == sensorId }?.let { repository.remove(it) }
-                            ?: repository.remove(sensorId)
-                        historyController.stop(clear = true)
-                        historyExportJob?.cancel()
-                        // Refused is not a zero-day plan: nothing permits the local graph either.
-                        historyAccess = null; _historyAllowances.update { it - sensorId }
-                    }
-                    waitMillis = 30000L
-                }
-                withTimeoutOrNull(waitMillis) { historyWake.receive() }
-            }
-        } finally {
+        try { HistoryObserver(sensorId, repository).run() }
+        finally {
             if (activeHistorySensor == sensorId) {
                 activeHistorySensor = null
                 historyController.stop()
                 historyExportJob?.cancel()
+            }
+        }
+    }
+
+    /** State of the selected screen's allowance polling; destroyed with its collection. */
+    private inner class HistoryObserver(private val sensorId: String, private val repository: ProgressiveHistoryRepository) {
+        private var serverTimedAtStart: Boolean? = null
+        private var firstAccess = true
+        suspend fun run() {
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                historyClearJob?.join()
+                val waitMillis = try { poll() } catch (error: Exception) { fail(error); 30000L }
+                withTimeoutOrNull(waitMillis) { historyWake.receive() }
+            }
+        }
+        private suspend fun poll(): Long {
+            val sensor = withContext(ioDispatcher) { tagDetailsInteractor.getTagById(sensorId) } ?: throw HistoryFailure.Access()
+            if (!usesLongerHistory(sensor)) throw HistoryFailure.Access()
+            // Refused pages need a server allowance before reopening an archive.
+            val denied = historyState.value.let { it.sensor == sensorId && it.lostAccess }
+            val access = repository.access(sensorId, cachedFirst = firstAccess && !denied, fresh = denied)
+            firstAccess = false
+            if (historyAccess != access) historyExportJob?.cancel()
+            historyAccess = access
+            _historyAllowances.update { it + (sensorId to access.days) }
+            historySetupFailed.value = null
+            if (access.days > 0) start(sensor, access) else historyController.stop(clear = true)
+            return if (denied) 30000L else 1000L
+        }
+        private fun start(sensor: RuuviTag, access: ProgressiveHistoryRepository.Access) {
+            val now = repository.nowMillis() / 1000
+            val allowance = HistoryWindow(maxOf(0, now - access.days * 86400L), now)
+            val selected = customHistory.value?.intersect(allowance)
+            if (customHistory.value != null && selected == null) customHistory.value = null
+            // Keep the user's duration; only this sensor's displayed/requested window is limited.
+            val hours = if (chartViewPeriod.value is Period.All) access.days * 24
+                else chartViewPeriod.value.value.coerceIn(1, access.days * 24)
+            val window = selected ?: HistoryWindow(maxOf(0, now - hours * 3600L), now)
+            val units = sensor.displayOrder.filter { it !is MovementUnit }
+            val metrics = units.map { it.javaClass.name }
+            val valueRevision = if (units.any { it is HumidityUnit.DewPoint }) unitsConverter.getTemperatureUnit().javaClass.name else ""
+            val selectionKey = customHistory.value?.toString() ?: "rolling:$hours"
+            val serverTimed = repository.hasServerTime()
+            val key = "${access.scope}|$sensorId|${access.days}|${access.revision}|$valueRevision|$selectionKey|${metrics.joinToString()}"
+            historyController.start(sensorId, "$key|serverTime:$serverTimed", window, rolling = selected == null,
+                preview = HistoryController.Preview(access.scope, key, preserve = serverTimedAtStart == false && serverTimed)) { bounds, refresh ->
+                repository.snapshots(access, bounds, metrics, refresh, previewKey = key.takeIf { bounds.seconds == window.seconds }, valueRevision = valueRevision) { reading ->
+                    units.mapNotNull { unit -> getUnitValue(reading, unit)?.takeIf { it.isFinite() }?.let { unit.javaClass.name to it } }.toMap()
+                }
+            }
+            serverTimedAtStart = serverTimed
+        }
+        private suspend fun fail(error: Exception) {
+            currentCoroutineContext().ensureActive()
+            historySetupFailed.value = sensorId
+            HistoryDiagnostics.failure("access", error)
+            if (error is HistoryFailure.Access || error is HistoryFailure.Http && error.status in listOf(401, 403)) {
+                historyAccess?.takeIf { it.sensor == sensorId }?.let { repository.remove(it) } ?: repository.remove(sensorId)
+                historyController.stop(clear = true)
+                historyExportJob?.cancel()
+                historyAccess = null; _historyAllowances.update { it - sensorId }
             }
         }
     }
@@ -200,7 +202,7 @@ class SensorCardViewModel(
             if (state.timeline == null) projection.withoutReadings(state)
             else projection.update(state) { buildProgressiveChartData(sensorId, state) }
         })
-    }.flowOn(Dispatchers.IO)
+    }.flowOn(ioDispatcher)
 
     private suspend fun buildProgressiveChartData(sensorId: String, state: HistoryController.State): MutableList<ChartContainer> {
         val sensor = tagDetailsInteractor.getTagById(sensorId) ?: return mutableListOf()
@@ -215,8 +217,13 @@ class SensorCardViewModel(
             val model = HistoryChartData(state, metric, groups,
                 onInteraction = { historyController.interaction(it) },
                 onViewport = { from, until -> historyController.move(from / 1000, until / 1000) })
-            ChartContainer(unit, null, groups.flatten().toMutableList(), when (unit) {
-                            is TemperatureUnit -> alarms.firstOrNull{ it -> it.alarmType == AlarmType.TEMPERATURE }?.let {
+            ChartContainer(unit, null, groups.flatten().toMutableList(), alarmLimits(unit, alarms), origin,
+                timeline.until * 1000, model)
+        }.toMutableList()
+    }
+
+    private fun alarmLimits(unit: UnitType, alarms: List<com.ruuvi.station.database.tables.Alarm>): Pair<Double, Double>? = when (unit) {
+                            is TemperatureUnit -> alarms.firstOrNull{ it.alarmType == AlarmType.TEMPERATURE }?.let {
                                 unitsConverter.getTemperatureValue(it.min, unit) to unitsConverter.getTemperatureValue(it.max, unit)
                             }
                             is HumidityUnit.Relative -> alarms.firstOrNull { it.alarmType == AlarmType.HUMIDITY }
@@ -256,17 +263,14 @@ class SensorCardViewModel(
                             is BatteryVoltageUnit -> alarms.firstOrNull { it.alarmType == AlarmType.BATTERY_VOLTAGE }
                                 ?.let { it.min to it.max }
                             else -> null
-                        }, origin,
-                timeline.until * 1000, model)
-        }.toMutableList()
-    }
+                        }
 
     val sensorsFlow: StateFlow<List<RuuviTag>> = flow {
         while (true) {
             emit(tagInteractor.getTags())
             delay(1000)
         }
-    }.flowOn(Dispatchers.IO)
+    }.flowOn(ioDispatcher)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(1000),
@@ -323,7 +327,7 @@ class SensorCardViewModel(
             if (unitType.showsSheetGraph() && networkDataSyncInteractor.syncSensorHistory(sensorId)) {
                 emit(buildChartData(sensorId, unitType, hours))
             }
-        }.flowOn(Dispatchers.IO)
+        }.flowOn(ioDispatcher)
 
     /**
      * Downloads the cloud history of a graph being opened. Between downloads the background sync
@@ -435,7 +439,7 @@ class SensorCardViewModel(
             allowances[sensorId] ?: if (failed == sensorId) HISTORY_DAYS_FAILED else null
         }.distinctUntilChanged().flatMapLatest { days ->
             // The graph collects on the main thread; the lookup reads the database.
-            val sensor = withContext(Dispatchers.IO) { tagDetailsInteractor.getTagById(sensorId) }
+            val sensor = withContext(ioDispatcher) { tagDetailsInteractor.getTagById(sensorId) }
             when {
                 sensor == null || !usesLongerHistory(sensor) || days == 0 -> legacyHistoryUpdater(sensorId)
                 days == null -> emptyFlow()
@@ -478,50 +482,11 @@ class SensorCardViewModel(
                 val displayOrder = ruuviTag.displayOrder.filter { it !is  MovementUnit }
                 val datasetsByUnit: Map<UnitType, MutableList<Entry>> = displayOrder.associateWith { mutableListOf<Entry>() }
 
-                history.forEach { item ->
-
+                for (item in history) {
                     val timestamp = (item.createdAt.time - from).toFloat()
-
                     for (unit in displayOrder) {
-                        if (unit is MovementUnit) continue
-
-                        val dataset = datasetsByUnit[unit]
-                        dataset?.let {
-
-                            val entryValue = when (unit) {
-                                is TemperatureUnit -> item.temperature?.let { temperature ->
-                                    unitsConverter.getTemperatureValue(temperature, unit)
-                                }
-                                is HumidityUnit -> item.humidity?.let { humidity ->
-                                    unitsConverter.getHumidityValue(humidity, item.temperature, unit)
-                                }
-                                is PressureUnit -> item.pressure?.let { pressure ->
-                                    unitsConverter.getPressureValue(pressure, unit)
-                                }
-                                is BatteryVoltageUnit -> item.voltage
-                                is Acceleration.GForceX -> item.accelX
-                                is Acceleration.GForceY -> item.accelY
-                                is Acceleration.GForceZ -> item.accelZ
-                                is SignalStrengthUnit -> item.rssi
-                                is AirQuality -> AQI.getAQI(item.pm25, item.co2).score
-                                is CO2 -> item.co2
-                                is VOC -> item.voc
-                                is NOX -> item.nox
-                                is PM.PM10 -> item.pm1
-                                is PM.PM25 -> item.pm25
-                                is PM.PM40 -> item.pm4
-                                is PM.PM100 -> item.pm10
-                                is Luminosity -> item.luminosity
-                                is SoundAvg -> item.dBaAvg
-                                is SoundPeak -> item.dBaPeak
-                                else -> null
-                            }
-
-                            if (entryValue != null) {
-                                dataset.add(Entry(timestamp, entryValue.toFloat()))
-                            }
-
-                        }
+                        val value = getUnitValue(item, unit) ?: continue
+                        datasetsByUnit[unit]?.add(Entry(timestamp, value.toFloat()))
                     }
                 }
 
@@ -531,48 +496,7 @@ class SensorCardViewModel(
                     val dataset = datasetsByUnit[unit]
 
                     if (!dataset.isNullOrEmpty()) {
-                        val alarmLimit = when (unit) {
-                            is TemperatureUnit -> alarms.firstOrNull{ it -> it.alarmType == AlarmType.TEMPERATURE }?.let {
-                                unitsConverter.getTemperatureValue(it.min, unit) to unitsConverter.getTemperatureValue(it.max, unit)
-                            }
-                            is HumidityUnit.Relative -> alarms.firstOrNull { it.alarmType == AlarmType.HUMIDITY }
-                                ?.let { it.min to it.max }
-                            is HumidityUnit.Absolute -> alarms.firstOrNull { it.alarmType == AlarmType.ABSOLUTE_HUMIDITY }
-                                ?.let { it.min to it.max }
-                            is HumidityUnit.DewPoint -> alarms.firstOrNull { it.alarmType == AlarmType.DEW_POINT }
-                                ?.let {
-                                    unitsConverter.getTemperatureValue(it.min) to unitsConverter.getTemperatureValue(it.max)
-                                }
-                            is PressureUnit -> alarms.firstOrNull { it.alarmType == AlarmType.PRESSURE }
-                                ?.let {
-                                    unitsConverter.getPressureValue(it.min, unit) to unitsConverter.getPressureValue(it.max, unit)
-                                }
-                            is CO2 -> alarms.firstOrNull { it.alarmType == AlarmType.CO2 }
-                                ?.let { it.min to it.max }
-                            is VOC -> alarms.firstOrNull { it.alarmType == AlarmType.VOC }
-                                ?.let { it.min to it.max }
-                            is NOX -> alarms.firstOrNull { it.alarmType == AlarmType.NOX }
-                                ?.let { it.min to it.max }
-                            is PM.PM10 -> alarms.firstOrNull { it.alarmType == AlarmType.PM10 }
-                                ?.let { it.min to it.max }
-                            is PM.PM25 -> alarms.firstOrNull { it.alarmType == AlarmType.PM25 }
-                                ?.let { it.min to it.max }
-                            is PM.PM40 -> alarms.firstOrNull { it.alarmType == AlarmType.PM40 }
-                                ?.let { it.min to it.max }
-                            is PM.PM100 -> alarms.firstOrNull { it.alarmType == AlarmType.PM100 }
-                                ?.let { it.min to it.max }
-                            is Luminosity -> alarms.firstOrNull { it.alarmType == AlarmType.LUMINOSITY }
-                                ?.let { it.min to it.max }
-                            is SoundAvg -> alarms.firstOrNull { it.alarmType == AlarmType.SOUND }
-                                ?.let { it.min to it.max }
-                            is SignalStrengthUnit -> alarms.firstOrNull { it.alarmType == AlarmType.RSSI }
-                                ?.let { it.min to it.max }
-                            is AirQuality -> alarms.firstOrNull { it.alarmType == AlarmType.AQI }
-                                ?.let { it.min to it.max }
-                            is BatteryVoltageUnit -> alarms.firstOrNull { it.alarmType == AlarmType.BATTERY_VOLTAGE }
-                                ?.let { it.min to it.max }
-                            else -> null
-                        }
+                        val alarmLimit = alarmLimits(unit, alarms)
 
                         chartContainers.add(
                             ChartContainer(
@@ -591,7 +515,7 @@ class SensorCardViewModel(
                 Timber.d("historyUpdater emited ${chartContainers.size} containers")
                 delay(1000)
             }
-        }.flowOn(Dispatchers.IO)
+        }.flowOn(ioDispatcher)
 
     fun getChartCleared(sensorId: String):Flow<String> = chartCleared.filter { it == sensorId }
 
@@ -780,8 +704,11 @@ class SensorCardViewModel(
         _chartViewPeriod.value = Period.getInstance(periodDays)
     }
 
+    // The share UI awaits a completed file and owns cancellation while leaving the screen.
+    @Suppress("kotlin:S6313")
     suspend fun exportToCsv(sensorId: String): Uri? = exportHistory(sensorId, false)
 
+    @Suppress("kotlin:S6313")
     suspend fun exportToXlsx(sensorId: String): Uri? = exportHistory(sensorId, true)
 
     private suspend fun exportHistory(sensorId: String, xlsx: Boolean): Uri? {
@@ -796,7 +723,7 @@ class SensorCardViewModel(
                 // A timeline drawn before the first server response follows the phone clock.
                 val bounds = if (customHistory.value == null) progressiveHistory.rollingWindow(access, window) else window
                 historyExporter?.export(access, bounds, xlsx)
-            } else withContext(Dispatchers.IO) {
+            } else withContext(ioDispatcher) {
                 if (progressiveHistory?.enabled() == true && tagDetailsInteractor.getTagById(sensorId)?.networkSensor == true &&
                     !(access?.sensor == sensorId && access.days == 0)) throw HistoryFailure.Access()
                 if (xlsx) xlsxExporter.exportToXlsx(sensorId) else csvExporter.toCsv(sensorId)
@@ -823,7 +750,7 @@ class SensorCardViewModel(
                 // Also without an allowance or with the feature off: pages saved earlier must go too.
                 access?.let { progressiveHistory?.remove(it) } ?: progressiveHistory?.remove(sensorId)
                 // Wait for the delete: an export or redraw right after must not read these rows.
-                withContext(Dispatchers.IO) { sensorHistoryRepository.deleteForSensor(sensorId) }
+                withContext(ioDispatcher) { sensorHistoryRepository.deleteForSensor(sensorId) }
                 tagDetailsInteractor.clearLastSync(sensorId)
                 preferencesRepository.clearLastAutomaticGattSyncAttempt(sensorId)
                 historySetupFailed.value = null

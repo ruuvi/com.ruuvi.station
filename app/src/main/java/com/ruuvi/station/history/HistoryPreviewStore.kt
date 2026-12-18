@@ -90,6 +90,17 @@ class HistoryPreviewStore(private val root: File) {
     fun remove(scope: String, sensor: String) = discard(HistoryPageCache.hash(sensor), HistoryPageCache.hash(scope), null)
     fun prune(sensor: String, cutoff: Long) = discard(HistoryPageCache.hash(sensor), null, cutoff)
     private fun discard(sensor: String, scope: String?, cutoff: Long?) = synchronized(diskLock) {
+        val removal = Removal(sensor, scope, cutoff)
+        synchronized(memoryLock) {
+            for ((key, item) in memory.toMap()) if (removal.matches(item)) {
+                val clipped = removal.retained(item)
+                if (clipped == null) memory.remove(key) else memory[key] = clipped
+            }
+        }
+        root.listFiles().orEmpty().filter { it.extension == "json" && it.name.startsWith("$sensor.") }
+            .forEach(removal::apply)
+    }
+    private inner class Removal(private val sensor: String, private val scope: String?, private val cutoff: Long?) {
         fun matches(item: Snapshot) = item.sensor == sensor && (scope == null || item.scope == scope) &&
             (cutoff == null || item.plot.window.since < cutoff)
         fun retained(item: Snapshot): Snapshot? {
@@ -100,24 +111,19 @@ class HistoryPreviewStore(private val root: File) {
                 statistics = emptyMap(), coverage = item.plot.coverage.mapNotNull { it.intersect(range) },
                 readings = 0, statisticsPartial = true))
         }
-        synchronized(memoryLock) {
-            for ((key, item) in memory.toMap()) if (matches(item)) {
-                val clipped = retained(item)
-                if (clipped == null) memory.remove(key) else memory[key] = clipped
-            }
-        }
-        root.listFiles().orEmpty().filter { it.extension == "json" && it.name.startsWith("$sensor.") }.forEach { file ->
+        fun apply(file: File) {
             try {
-                if (file.length() > 2 * 1024 * 1024) { file.discard(); return@forEach }
+                if (file.length() > 2 * 1024 * 1024) { file.discard(); return }
                 val item = gson.fromJson(file.readText(), Snapshot::class.java)
-                if (!matches(item)) return@forEach
+                if (!matches(item)) return
                 val clipped = retained(item)
-                if (clipped == null) file.discard() else {
-                    val temporary = File(file.parentFile, file.name + ".tmp")
-                    try { temporary.writeText(gson.toJson(clipped)); check(temporary.renameTo(file)) }
-                    finally { if (temporary.exists()) temporary.discard() }
-                }
+                if (clipped == null) file.discard() else replace(file, clipped)
             } catch (_: Exception) { file.discard() }
+        }
+        private fun replace(file: File, snapshot: Snapshot) {
+            val temporary = File(file.parentFile, file.name + ".tmp")
+            try { temporary.writeText(gson.toJson(snapshot)); check(temporary.renameTo(file)) }
+            finally { if (temporary.exists()) temporary.discard() }
         }
     }
 }

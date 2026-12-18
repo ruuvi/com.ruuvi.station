@@ -32,7 +32,7 @@ class HistoryRetentionTest {
         val rows = (1000L downTo 600 step 100).map { HistoryReading(it, "00", null) }
         for (scope in scopes) {
             cache.save(HistoryPage(sensor, rows), HistoryQuery(sensor, HistoryWindow(0, 1000), HistoryMode.SPARSE),
-                HistoryWindow(0, 1000), scope, 1000, "v1", rows.map { mapOf("t" to it.timestamp.toDouble()) })
+                HistoryWindow(0, 1000), scope, 1000, HistoryPageCache.Decoded("v1", rows.map { mapOf("t" to it.timestamp.toDouble()) }))
         }
         cache.save(HistoryPage(other, rows), HistoryQuery(other, HistoryWindow(0, 1000), HistoryMode.SPARSE), HistoryWindow(0, 1000), scopes[0], 1000)
         cache.prune(sensor, 900)

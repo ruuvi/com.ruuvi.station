@@ -31,6 +31,6 @@ internal fun HistoryStatisticsText(display: HistoryStatisticsDisplay, format: (D
         return
     }
     BasicText(values, modifier.height(rowHeight),
-        style = style.copy(color = Color.White.copy(alpha = if (display.phase == HistoryStatisticsPhase.READY) .5f else .38f)),
+        style = style.copy(color = Color.White.copy(alpha = if (display.phase == HistoryStatisticsPhase.READY) .6f else .5f)),
         maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(9.sp, style.fontSize))
 }

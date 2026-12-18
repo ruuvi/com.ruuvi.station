@@ -72,10 +72,11 @@ class ExportDataPreparator(
         val name = sensorSettingsRepository.getSensorSettings(sensorId)?.name.orEmpty()
         val air = dataFormatIsAir(tag.dataFormat)
         val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-        // The latest reading alone may lack a value that older rows have. A column is left
-        // out only when no stored reading has it either, as for a sensor without that probe.
-        val humidity = tag.humidity != null || sensorHistoryRepository.hasHumidity(sensorId)
-        val pressure = tag.pressure != null || sensorHistoryRepository.hasPressure(sensorId)
+        // Cloud pages arrive after the header is written and need not be in SQLite. Keep
+        // every probe the format supports; individual unavailable measurements stay blank.
+        val environmental = tag.dataFormat in setOf(3, 5) || air
+        val humidity = environmental || tag.humidity != null || sensorHistoryRepository.hasHumidity(sensorId)
+        val pressure = environmental || tag.pressure != null || sensorHistoryRepository.hasPressure(sensorId)
         return StreamingSchema(name, buildColumns(tag, tag.dataFormat, air, humidity, pressure)) {
             buildRow(tag, it, tag.dataFormat, air, formatter, humidity, pressure)
         }
@@ -153,6 +154,18 @@ class ExportDataPreparator(
         return columns
     }
 
+    private fun humidityCells(temperature: Double?, humidity: Double?): List<Any?> {
+        val absolute = if (temperature != null && humidity != null)
+            unitsConverter.getHumidityValue(humidity, temperature, HumidityUnit.Absolute) else null
+        val dew = if (temperature != null && humidity != null) HumidityConverter(temperature, humidity) else null
+        return listOf(humidity?.roundHalfUp(2), absolute, dew?.toDewCelsius?.roundHalfUp(2),
+            dew?.toDewFahrenheit?.roundHalfUp(2), dew?.toDewKelvin?.roundHalfUp(2))
+    }
+    private fun pressureCells(pressure: Double?): List<Any?> = if (pressure == null) List(4) { null } else listOf(
+        unitsConverter.getPressureValue(pressure, UnitType.PressureUnit.HectoPascal), pressure,
+        unitsConverter.getPressureValue(pressure, UnitType.PressureUnit.MmHg),
+        unitsConverter.getPressureValue(pressure, UnitType.PressureUnit.InchHg))
+
     private fun buildRow(tagEntity: RuuviTagEntity, reading: TagSensorReading, dataFormat: Int, isAir: Boolean, formatter: SimpleDateFormat = dateFormat,
                          humidity: Boolean = tagEntity.humidity != null,
                          pressure: Boolean = tagEntity.pressure != null): List<Any?> {
@@ -179,50 +192,8 @@ class ExportDataPreparator(
         row.add(tempC?.let { celsiusToFahrenheit(it).roundHalfUp(2) })
         row.add(tempC?.let { celsiusToKelvin(it).roundHalfUp(2) })
 
-        if (humidity) {
-            // Humidity
-            val relHumidity = reading.humidity
-            row.add(relHumidity?.roundHalfUp(2))
-            row.add(
-                if (tempC != null && relHumidity != null) {
-                    unitsConverter.getHumidityValue(relHumidity, tempC, HumidityUnit.Absolute)
-                } else null
-            )
-
-            // Dew point
-            if (tempC != null && relHumidity != null) {
-                val humidityConverter = HumidityConverter(tempC, relHumidity)
-                row.add(humidityConverter.toDewCelsius?.roundHalfUp(2))
-                row.add(humidityConverter.toDewFahrenheit?.roundHalfUp(2))
-                row.add(humidityConverter.toDewKelvin?.roundHalfUp(2))
-            } else repeat(3) { row.add(null) } // Keep later cells under their headers.
-        }
-
-        // Pressure
-        if (pressure) {
-            val pressurePa = reading.pressure
-            if (pressurePa != null) {
-                row.add(
-                    unitsConverter.getPressureValue(
-                        pressurePa,
-                        UnitType.PressureUnit.HectoPascal
-                    )
-                ) //hPa
-                row.add(pressurePa) // Pa
-                row.add(
-                    unitsConverter.getPressureValue(
-                        pressurePa,
-                        UnitType.PressureUnit.MmHg
-                    )
-                ) // mmHg
-                row.add(
-                    unitsConverter.getPressureValue(
-                        pressurePa,
-                        UnitType.PressureUnit.InchHg
-                    )
-                ) // inHg
-            } else repeat(4) { row.add(null) }
-        }
+        if (humidity) row.addAll(humidityCells(tempC, reading.humidity))
+        if (pressure) row.addAll(pressureCells(reading.pressure))
 
         // Movements (format 5)
         if (dataFormat == 5) {

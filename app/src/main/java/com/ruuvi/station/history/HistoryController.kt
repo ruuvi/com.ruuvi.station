@@ -277,7 +277,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
         private val previousPlot = if (detail) mutable.value.detail else mutable.value.overview
         private var holdingPreview = !detail && previousPlot?.samples?.values?.any { it.isNotEmpty() } == true
         /** The settled plot that a silent refresh adds to; null when the window loads in full. */
-        private val base = previousPlot?.takeIf { silent && it.complete && !it.statisticsPartial }
+        private val base = previousPlot?.takeIf { silent && it.complete }
         // The tail starts before the unsettled margin, which is never served from the archive.
         // The archive's end follows the server clock, whose estimate may step back a second
         // with each response: a wider range costs nothing where the archive already reaches.
