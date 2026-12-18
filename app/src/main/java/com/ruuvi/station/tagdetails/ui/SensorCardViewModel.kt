@@ -473,49 +473,31 @@ class SensorCardViewModel(
                 }
                 Timber.d("historyUpdater $from")
                 val to = Date().time
-                val alarms = getActiveAlarms(sensorId)
-
-//            if (history.isEmpty() ||
-//                (tempChart?.uiComponent != null && tempChart.uiComponent.highestVisibleX >= (tempChart.uiComponent.data?.xMax ?: Float.MIN_VALUE))) {
-//                history = freshHistory
-
-                val displayOrder = ruuviTag.displayOrder.filter { it !is  MovementUnit }
-                val datasetsByUnit: Map<UnitType, MutableList<Entry>> = displayOrder.associateWith { mutableListOf<Entry>() }
-
-                for (item in history) {
-                    val timestamp = (item.createdAt.time - from).toFloat()
-                    for (unit in displayOrder) {
-                        val value = getUnitValue(item, unit) ?: continue
-                        datasetsByUnit[unit]?.add(Entry(timestamp, value.toFloat()))
-                    }
-                }
-
-                val chartContainers = mutableListOf<ChartContainer>()
-
-                for (unit in displayOrder) {
-                    val dataset = datasetsByUnit[unit]
-
-                    if (!dataset.isNullOrEmpty()) {
-                        val alarmLimit = alarmLimits(unit, alarms)
-
-                        chartContainers.add(
-                            ChartContainer(
-                                unitType = unit,
-                                data = dataset,
-                                limits = alarmLimit,
-                                from = from,
-                                to = to,
-                                uiComponent = null
-                            )
-                        )
-                    }
-                }
+                val chartContainers = legacyChartContainers(ruuviTag, history, from, to)
 
                 emit(chartContainers)
                 Timber.d("historyUpdater emited ${chartContainers.size} containers")
                 delay(1000)
             }
         }.flowOn(ioDispatcher)
+
+    private fun legacyChartContainers(sensor: RuuviTag, history: List<TagSensorReading>, from: Long, to: Long): MutableList<ChartContainer> {
+        val alarms = getActiveAlarms(sensor.id)
+        val units = sensor.displayOrder.filter { it !is MovementUnit }
+        val datasets = units.associateWith { mutableListOf<Entry>() }
+        for (item in history) {
+            val timestamp = (item.createdAt.time - from).toFloat()
+            for (unit in units) {
+                val value = getUnitValue(item, unit) ?: continue
+                datasets.getValue(unit).add(Entry(timestamp, value.toFloat()))
+            }
+        }
+        return units.mapNotNull { unit ->
+            val dataset = datasets.getValue(unit)
+            if (dataset.isEmpty()) null else ChartContainer(unitType = unit, data = dataset,
+                limits = alarmLimits(unit, alarms), from = from, to = to, uiComponent = null)
+        }.toMutableList()
+    }
 
     fun getChartCleared(sensorId: String):Flow<String> = chartCleared.filter { it == sensorId }
 
