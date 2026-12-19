@@ -1,5 +1,6 @@
 package com.ruuvi.station.database.domain
 
+import android.os.SystemClock
 import com.raizlabs.android.dbflow.config.FlowManager
 import com.raizlabs.android.dbflow.kotlinextensions.from
 import com.raizlabs.android.dbflow.sql.language.Method
@@ -9,10 +10,109 @@ import com.raizlabs.android.dbflow.structure.database.DatabaseWrapper
 import com.ruuvi.station.database.tables.SensorSettings
 import com.ruuvi.station.database.tables.TagSensorReading
 import com.ruuvi.station.database.tables.TagSensorReading_Table
+import com.ruuvi.station.history.HistoryRetention
 import timber.log.Timber
 import java.util.*
+import kotlinx.coroutines.*
+import java.util.concurrent.atomic.AtomicBoolean
 
-class SensorHistoryRepository {
+class SensorHistoryRepository(
+    private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime,
+    private val pruningScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+) {
+    private val pruning = AtomicBoolean(false)
+    @Volatile private var localPrunedAt: Long? = null
+    @Volatile private var cloudPrunedAt: Long? = null
+
+    /** Local sensors expire by the phone clock that stamped their readings. A cloud sensor's
+     * plan window is counted in server time: without [serverMillis] its readings are kept.
+     * Each kind runs hourly by a monotonic clock, which clock edits cannot stall or hurry. */
+    fun schedulePruning(serverMillis: Long? = null) {
+        val elapsed = elapsedMillis()
+        fun due(last: Long?) = last == null || elapsed - last >= 3_600_000
+        val local = due(localPrunedAt); val cloud = serverMillis != null && due(cloudPrunedAt)
+        if (!local && !cloud || !pruning.compareAndSet(false, true)) return
+        pruningScope.launch {
+            try {
+                pruneExpired(System.currentTimeMillis().takeIf { local }, serverMillis.takeIf { cloud })
+                if (local) localPrunedAt = elapsed
+                if (cloud) cloudPrunedAt = elapsed
+            }
+            catch (_: Exception) { currentCoroutineContext().ensureActive(); Timber.w("History cleanup failed; will retry") }
+            finally { pruning.set(false) }
+        }
+    }
+
+    /** Every delete seeks on the (ruuviTagId, createdAt) index in bounded batches, one write
+     * transaction each. A pass with nothing to delete never scans the table, however much
+     * history the plans keep. A null clock or an unknown cloud allowance leaves that sensor's
+     * readings untouched. */
+    internal suspend fun pruneExpired(deviceMillis: Long?, serverMillis: Long?) {
+        val database = FlowManager.getDatabase(LocalDatabase::class.java).writableDatabase
+        for (sensor in sensorsWithHistory(database)) {
+            if (retentionCutoff(database, sensor, deviceMillis, serverMillis) == null) continue
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                if (pruneBatch(database, sensor, deviceMillis, serverMillis) < PRUNE_BATCH) break
+                yield()
+            }
+        }
+    }
+
+    private fun retentionCutoff(database: DatabaseWrapper, sensor: String?, deviceMillis: Long?, serverMillis: Long?): Long? {
+        var cloud = false; var allowance: Int? = null
+        if (sensor != null) database.rawQuery("SELECT networkSensor, maxHistoryDays FROM SensorSettings WHERE id = ?",
+            arrayOf(sensor)).use { cursor ->
+            if (cursor.moveToFirst()) { cloud = cursor.getInt(0) == 1; allowance = if (cursor.isNull(1)) null else cursor.getInt(1) }
+        }
+        return (if (cloud) serverMillis else deviceMillis)?.let { HistoryRetention.cutoffMillis(it, cloud, allowance) }
+    }
+    /** Raw archives share the same plan-write lock as local SQL retention. A removed sensor,
+     * unknown plan or upgrade cannot authorize a cutoff captured before that change. */
+    internal fun authorizeArchivePrune(sensor: String, cutoff: Long, nowMillis: Long, publish: () -> Unit): Boolean {
+        val database = FlowManager.getDatabase(LocalDatabase::class.java).writableDatabase
+        database.beginTransaction()
+        try {
+            val exists = database.rawQuery("SELECT id FROM SensorSettings WHERE id = ?", arrayOf(sensor)).use { it.moveToFirst() }
+            val current = if (exists) retentionCutoff(database, sensor, nowMillis, nowMillis) else null
+            val allowed = current != null && current >= cutoff
+            if (allowed) publish()
+            database.setTransactionSuccessful()
+            return allowed
+        } finally { database.endTransaction() }
+    }
+    private fun sensorsWithHistory(database: DatabaseWrapper): List<String?> {
+        // Readings can outlive their settings. Include null IDs and seek once per sensor.
+        val sensors = mutableListOf<String?>(null)
+        while (true) {
+            val after = sensors.last()
+            val next = database.rawQuery("SELECT MIN(ruuviTagId) FROM TagSensorReading" +
+                if (after == null) "" else " WHERE ruuviTagId > ?", after?.let { arrayOf(it) }).use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
+            } ?: break
+            sensors += next
+        }
+        return sensors
+    }
+    private fun pruneBatch(database: DatabaseWrapper, sensor: String?, deviceMillis: Long?, serverMillis: Long?): Long {
+        database.beginTransaction()
+        try {
+            // Resolve in this batch's transaction: a concurrent plan upgrade keeps its history.
+            val cutoff = retentionCutoff(database, sensor, deviceMillis, serverMillis)
+            val deleted = if (cutoff == null) 0L else deleteExpired(database, sensor, cutoff)
+            database.setTransactionSuccessful()
+            return deleted
+        } finally { database.endTransaction() }
+    }
+    private fun deleteExpired(database: DatabaseWrapper, sensor: String?, cutoff: Long): Long {
+        val statement = database.compileStatement("DELETE FROM TagSensorReading WHERE id IN (" + expiredReadingsQuery(sensor == null) + ")")
+        try {
+            if (sensor != null) statement.bindString(1, sensor)
+            statement.bindLong(if (sensor != null) 2 else 1, cutoff)
+            return statement.executeUpdateDelete()
+        } finally { statement.close() }
+    }
+
     fun getCompositeHistory(sensorId: String, hoursPeriod: Int, interval: Int): List<TagSensorReading> {
         val fromDate = Calendar.getInstance()
         fromDate.time = Date()
@@ -27,6 +127,30 @@ class SensorHistoryRepository {
         } else {
             getPrunedHistory(sensorId, fromDate, interval)
         }
+    }
+
+    /** Indexed, descending keyset pages; never materialize all local history for graph/export. */
+    fun readHistoryPage(sensorId: String, window: com.ruuvi.station.history.HistoryWindow, cursor: String?): com.ruuvi.station.history.HistoryLocalPage<TagSensorReading> {
+        val before = cursor?.split(":")?.let {
+            require(it.size == 2)
+            it[0].toLong() to it[1].toInt()
+        }
+        var query = SQLite.select().from(TagSensorReading::class.java)
+            .where(TagSensorReading_Table.ruuviTagId.eq(sensorId))
+            .and(TagSensorReading_Table.createdAt.greaterThanOrEq(Date(window.since * 1000)))
+            .and(TagSensorReading_Table.createdAt.lessThan(Date((window.until + 1) * 1000)))
+        if (before != null) {
+            query = query.and(com.raizlabs.android.dbflow.sql.language.OperatorGroup.clause()
+                .and(TagSensorReading_Table.createdAt.lessThan(Date(before.first)))
+                .or(com.raizlabs.android.dbflow.sql.language.OperatorGroup.clause()
+                    .and(TagSensorReading_Table.createdAt.eq(Date(before.first)))
+                    .and(TagSensorReading_Table.id.lessThan(before.second))))
+        }
+        val rows: List<TagSensorReading> = query.orderBy(TagSensorReading_Table.createdAt, false).orderBy(TagSensorReading_Table.id, false)
+            .limit(com.ruuvi.station.history.HistoryQuery.PAGE_SIZE).queryList()
+        val next = rows.lastOrNull()?.takeIf { rows.size == com.ruuvi.station.history.HistoryQuery.PAGE_SIZE }
+            ?.let { "${it.createdAt.time}:${it.id}" }
+        return com.ruuvi.station.history.HistoryLocalPage(rows, next)
     }
 
     fun getHistory(sensorId: String, hoursPeriod: Int): List<TagSensorReading> {
@@ -74,15 +198,19 @@ class SensorHistoryRepository {
             .limit(limit)
             .queryList()
 
-    fun removeOlderThan(historyLengthHours: Int) {
-        val cal = Calendar.getInstance()
-        cal.time = Date()
-        cal.add(Calendar.HOUR, -historyLengthHours)
-        SQLite
-            .delete()
+    /** Whether any stored reading of the sensor has the value. Read through the sensor index
+     * and stopped at the first hit: only a sensor that never had it is read through once. */
+    fun hasHumidity(sensorId: String) = hasValue(sensorId, "humidity")
+    fun hasPressure(sensorId: String) = hasValue(sensorId, "pressure")
+    private fun hasValue(sensorId: String, column: String) = FlowManager.getDatabase(LocalDatabase::class.java).writableDatabase
+        .rawQuery("SELECT 1 FROM TagSensorReading WHERE ruuviTagId = ? AND $column IS NOT NULL LIMIT 1", arrayOf(sensorId))
+        .use { it.moveToFirst() }
+
+    /** Returns after the readings are gone; [removeForSensor] only queues the delete. */
+    fun deleteForSensor(sensorId: String) {
+        SQLite.delete()
             .from(TagSensorReading::class.java)
-            .where(TagSensorReading_Table.createdAt.lessThan(cal.time))
-            .async()
+            .where(TagSensorReading_Table.ruuviTagId.eq(sensorId))
             .execute()
     }
 
@@ -182,6 +310,10 @@ class SensorHistoryRepository {
     }
 
     companion object {
+        private const val PRUNE_BATCH = 5000
+        /** One batch of a sensor's readings older than its cutoff, found through the index. */
+        internal fun expiredReadingsQuery(withoutSensor: Boolean) = "SELECT id FROM TagSensorReading WHERE ruuviTagId " +
+            (if (withoutSensor) "IS NULL" else "= ?") + " AND createdAt < ? LIMIT $PRUNE_BATCH"
         const val POINT_THRESHOLD = 1000
         const val HIGH_DENSITY_INTERVAL_MINUTES = 15
         // Rows per insert statement: about 300 bytes each, far below SQLite's 1 MB statement limit.

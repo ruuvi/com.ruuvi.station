@@ -8,7 +8,14 @@ import com.ruuvi.station.firebase.domain.PushRegisterInteractor
 import com.ruuvi.station.network.data.response.RuuviNetworkResponse
 import com.ruuvi.station.network.data.response.UserVerifyResponse
 import com.ruuvi.station.network.data.response.UserVerifyResponseBody
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
@@ -19,20 +26,46 @@ import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class NetworkSignInInteractorTest {
     private val networkInteractor = mock<RuuviNetworkInteractor>()
     private val pushRegisterInteractor = mock<PushRegisterInteractor>()
+    private val networkDataSyncInteractor = mock<NetworkDataSyncInteractor>()
+    private val networkTokenRepository = mock<NetworkTokenRepository>()
+    private val progressiveHistory = mock<com.ruuvi.station.history.ProgressiveHistoryRepository>()
     private val interactor = NetworkSignInInteractor(
         tagRepository = mock(),
         networkInteractor = networkInteractor,
-        networkDataSyncInteractor = mock(),
-        networkTokenRepository = mock(),
+        networkDataSyncInteractor = networkDataSyncInteractor,
+        networkTokenRepository = networkTokenRepository,
         networkRequestRepository = mock(),
         sensorSettingsRepository = mock(),
         pushRegisterInteractor = pushRegisterInteractor,
         preferencesRepository = mock(),
+        progressiveHistory = progressiveHistory,
     )
+
+    @Test
+    fun `sign out deletes downloaded cloud history after the token is cleared`() {
+        val events = mutableListOf<String>()
+        whenever(networkDataSyncInteractor.stopSync(any())) doAnswer {
+            runBlocking { it.getArgument<suspend () -> Unit>(0).invoke() }
+            Job().also { job -> job.complete() }
+        }
+        whenever(networkTokenRepository.clearTokenInfo()) doAnswer { events += "token cleared" }
+        runBlocking { whenever(progressiveHistory.removeObsolete()) doAnswer { events += "history removed" } }
+        val finished = CountDownLatch(1)
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        try {
+            interactor.signOut { finished.countDown() }
+            assertTrue(finished.await(10, TimeUnit.SECONDS))
+        } finally { Dispatchers.resetMain() }
+        // With the token still stored the archive would count as the current session's.
+        assertEquals(listOf("token cleared", "history removed"), events)
+    }
 
     @Test
     fun `successful response with data signs in`() {

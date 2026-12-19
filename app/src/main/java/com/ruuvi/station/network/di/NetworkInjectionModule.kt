@@ -13,7 +13,7 @@ import org.kodein.di.singleton
 
 object NetworkInjectionModule {
     val module = DI.Module(NetworkInjectionModule.javaClass.name) {
-        bind<RuuviNetworkRepository>() with singleton { RuuviNetworkRepository(Dispatchers.IO, instance(), instance()) }
+        bind<RuuviNetworkRepository>() with singleton { RuuviNetworkRepository(Dispatchers.IO, instance(), instance(), historyClock = instance()) }
 
         bind<SensorClaimInteractor>() with singleton { SensorClaimInteractor(instance(), instance(), instance(), instance(), instance(), instance()) }
 
@@ -21,14 +21,14 @@ object NetworkInjectionModule {
 
         bind<RuuviNetworkInteractor>() with singleton { RuuviNetworkInteractor(instance(), instance(), instance(), instance(), instance(), instance()) }
 
-        bind<NetworkSignInInteractor>() with singleton { NetworkSignInInteractor(instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance()) }
+        bind<NetworkSignInInteractor>() with singleton { NetworkSignInInteractor(instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), progressiveHistory = instance()) }
 
         bind<NetworkRequestExecutor.NetworkJobManager>() with singleton { NetworkRequestExecutor.NetworkJobManager() }
 
         bind<NetworkRequestExecutor>() with singleton { NetworkRequestExecutor(instance(), instance(), instance(), instance(), instance()) }
 
         bind<NetworkDataSyncInteractor>() with singleton {
-            NetworkDataSyncInteractor(instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance())
+            NetworkDataSyncInteractor(instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), progressiveHistory = instance())
         }
 
         bind<NetworkShareListInteractor>() with singleton { NetworkShareListInteractor(instance()) }

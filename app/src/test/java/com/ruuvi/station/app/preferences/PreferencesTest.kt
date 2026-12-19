@@ -36,6 +36,15 @@ class PreferencesTest {
         staticMocks.asReversed().forEach { it.close() }
     }
 
+    @Test fun `graph defaults to ten days and preserves explicitly selected All`() {
+        val saved = mock<SharedPreferences>()
+        whenever(saved.getInt(any(), any())).thenAnswer { it.getArgument<Int>(1) }
+        val preferences = preferencesUsing(saved)
+        assertEquals(240, preferences.graphViewPeriodHours)
+        whenever(saved.getInt(eq("pref_graph_view_period_hours"), any())).thenReturn(0)
+        assertEquals(0, preferences.graphViewPeriodHours)
+    }
+
     @Test
     fun `uses the OS Fahrenheit preference as the default temperature unit`() {
         assertEquals(

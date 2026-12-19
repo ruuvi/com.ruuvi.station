@@ -28,7 +28,8 @@ class RuuviNetworkRepository
         private val dispatcher: CoroutineDispatcher,
         private val imageInteractor: ImageInteractor,
         private val preferencesRepository: PreferencesRepository,
-        httpClient: OkHttpClient? = null
+        httpClient: OkHttpClient? = null,
+        historyClock: com.ruuvi.station.history.HistoryClock? = null,
     )
 {
     val ioScope = CoroutineScope(Dispatchers.IO)
@@ -46,6 +47,7 @@ class RuuviNetworkRepository
             )
         }
         .addInterceptor(interceptor)
+        .apply { historyClock?.let { addInterceptor(it.interceptor(BASE_URL, DEV_URL)) } }
         .build()
 
     private var retrofit = buildRetrofit()

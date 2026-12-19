@@ -28,8 +28,6 @@ class ExportDataPreparator(
     private val unitsConverter: UnitsConverter
 ) {
 
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-
     fun prepareExportData(sensorId: String): ExportData? {
         val tag = repository.getTagById(sensorId) ?: return null
         val sensorSettings = sensorSettingsRepository.getSensorSettings(sensorId)
@@ -54,7 +52,8 @@ class ExportDataPreparator(
         val isAir = dataFormatIsAir(dataFormat)
 
         val columns = buildColumns(tag, dataFormat, isAir)
-        val rows = readings.map { reading -> buildRow(tag, reading, dataFormat, isAir) }
+        val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+        val rows = readings.map { reading -> buildRow(tag, reading, dataFormat, isAir, formatter) }
 
         return ExportData(
             sensorName = sensorName,
@@ -63,7 +62,28 @@ class ExportDataPreparator(
         )
     }
 
-    private fun buildColumns(tagEntity: RuuviTagEntity, dataFormat: Int, isAir: Boolean): List<ExportColumn> {
+    data class StreamingSchema(val sensorName: String, val columns: List<ExportColumn>,
+                               val row: (TagSensorReading) -> List<Any?>)
+
+    /** The caller calibrates once; formatting is page-wise and captures a stable schema. */
+    fun prepareStreamingExport(sensorId: String): StreamingSchema? {
+        val tag = repository.getTagById(sensorId) ?: return null
+        val name = sensorSettingsRepository.getSensorSettings(sensorId)?.name.orEmpty()
+        val air = dataFormatIsAir(tag.dataFormat)
+        val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+        // Cloud pages arrive after the header is written and need not be in SQLite. Keep
+        // every probe the format supports; individual unavailable measurements stay blank.
+        val environmental = tag.dataFormat in setOf(3, 5) || air
+        val humidity = environmental || tag.humidity != null || sensorHistoryRepository.hasHumidity(sensorId)
+        val pressure = environmental || tag.pressure != null || sensorHistoryRepository.hasPressure(sensorId)
+        return StreamingSchema(name, buildColumns(tag, tag.dataFormat, air, humidity, pressure)) {
+            buildRow(tag, it, tag.dataFormat, air, formatter, humidity, pressure)
+        }
+    }
+
+    private fun buildColumns(tagEntity: RuuviTagEntity, dataFormat: Int, isAir: Boolean,
+                             humidity: Boolean = tagEntity.humidity != null,
+                             pressure: Boolean = tagEntity.pressure != null): List<ExportColumn> {
         val columns = mutableListOf<ExportColumn>()
 
         // Date
@@ -86,7 +106,7 @@ class ExportDataPreparator(
         columns.add(ExportColumn("${context.getString(R.string.temperature)} (${context.getString(R.string.temperature_fahrenheit_unit)})"))
         columns.add(ExportColumn("${context.getString(R.string.temperature)} (${context.getString(R.string.temperature_kelvin_unit)})"))
 
-        if (tagEntity.humidity != null) {
+        if (humidity) {
             // Humidity
             columns.add(ExportColumn("${context.getString(R.string.rel_humidity)} (${context.getString(R.string.humidity_relative_unit)})"))
             columns.add(ExportColumn("${context.getString(R.string.abs_humidity)} (${context.getString(R.string.humidity_absolute_unit)})"))
@@ -97,7 +117,7 @@ class ExportDataPreparator(
             columns.add(ExportColumn("${context.getString(R.string.dewpoint)} (${context.getString(R.string.temperature_kelvin_unit)})"))
         }
 
-        if (tagEntity.pressure != null) {
+        if (pressure) {
             // Pressure in all units
             columns.add(ExportColumn("${context.getString(R.string.pressure)} (${context.getString(R.string.pressure_hpa_unit)})"))
             columns.add(ExportColumn("${context.getString(R.string.pressure)} (${context.getString(R.string.pressure_pa_unit)})"))
@@ -133,11 +153,25 @@ class ExportDataPreparator(
         return columns
     }
 
-    private fun buildRow(tagEntity: RuuviTagEntity, reading: TagSensorReading, dataFormat: Int, isAir: Boolean): List<Any?> {
+    private fun humidityCells(temperature: Double?, humidity: Double?): List<Any?> {
+        val absolute = if (temperature != null && humidity != null)
+            unitsConverter.getHumidityValue(humidity, temperature, HumidityUnit.Absolute) else null
+        val dew = if (temperature != null && humidity != null) HumidityConverter(temperature, humidity) else null
+        return listOf(humidity?.roundHalfUp(2), absolute, dew?.toDewCelsius?.roundHalfUp(2),
+            dew?.toDewFahrenheit?.roundHalfUp(2), dew?.toDewKelvin?.roundHalfUp(2))
+    }
+    private fun pressureCells(pressure: Double?): List<Any?> = if (pressure == null) List(4) { null } else listOf(
+        unitsConverter.getPressureValue(pressure, UnitType.PressureUnit.HectoPascal), pressure,
+        unitsConverter.getPressureValue(pressure, UnitType.PressureUnit.MmHg),
+        unitsConverter.getPressureValue(pressure, UnitType.PressureUnit.InchHg))
+
+    private fun buildRow(tagEntity: RuuviTagEntity, reading: TagSensorReading, dataFormat: Int, isAir: Boolean, formatter: SimpleDateFormat,
+                         humidity: Boolean = tagEntity.humidity != null,
+                         pressure: Boolean = tagEntity.pressure != null): List<Any?> {
         val row = mutableListOf<Any?>()
 
         // Date
-        row.add(dateFormat.format(reading.createdAt))
+        row.add(formatter.format(reading.createdAt))
 
         // Air Quality values
         if (isAir) {
@@ -157,50 +191,8 @@ class ExportDataPreparator(
         row.add(tempC?.let { celsiusToFahrenheit(it).roundHalfUp(2) })
         row.add(tempC?.let { celsiusToKelvin(it).roundHalfUp(2) })
 
-        if (tagEntity.humidity != null) {
-            // Humidity
-            val relHumidity = reading.humidity
-            row.add(relHumidity?.roundHalfUp(2))
-            row.add(
-                if (tempC != null && relHumidity != null) {
-                    unitsConverter.getHumidityValue(relHumidity, tempC, HumidityUnit.Absolute)
-                } else null
-            )
-
-            // Dew point
-            if (tempC != null && relHumidity != null) {
-                val humidityConverter = HumidityConverter(tempC, relHumidity)
-                row.add(humidityConverter.toDewCelsius?.roundHalfUp(2))
-                row.add(humidityConverter.toDewFahrenheit?.roundHalfUp(2))
-                row.add(humidityConverter.toDewKelvin?.roundHalfUp(2))
-            }
-        }
-
-        // Pressure
-        if (tagEntity.pressure != null) {
-            val pressurePa = reading.pressure
-            if (pressurePa != null) {
-                row.add(
-                    unitsConverter.getPressureValue(
-                        pressurePa,
-                        UnitType.PressureUnit.HectoPascal
-                    )
-                ) //hPa
-                row.add(pressurePa) // Pa
-                row.add(
-                    unitsConverter.getPressureValue(
-                        pressurePa,
-                        UnitType.PressureUnit.MmHg
-                    )
-                ) // mmHg
-                row.add(
-                    unitsConverter.getPressureValue(
-                        pressurePa,
-                        UnitType.PressureUnit.InchHg
-                    )
-                ) // inHg
-            }
-        }
+        if (humidity) row.addAll(humidityCells(tempC, reading.humidity))
+        if (pressure) row.addAll(pressureCells(reading.pressure))
 
         // Movements (format 5)
         if (dataFormat == 5) {
