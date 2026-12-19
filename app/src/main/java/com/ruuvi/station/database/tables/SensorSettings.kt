@@ -84,7 +84,7 @@ data class SensorSettings(
         temperatureOffset = sensor.offsetTemperature
         networkSensor = true
         subscriptionName = sensor.subscription.subscriptionName
-        maxHistoryDays = sensor.subscription.historyDays
+        // The request-ordered allowance writer owns maxHistoryDays.
         lastUpdated = sensor.lastUpdated
         update()
     }

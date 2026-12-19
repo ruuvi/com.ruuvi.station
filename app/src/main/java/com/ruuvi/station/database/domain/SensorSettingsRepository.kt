@@ -14,6 +14,12 @@ class SensorSettingsRepository {
             .where(SensorSettings_Table.id.eq(sensorId))
             .querySingle()
 
+    /** Called under HistoryAllowanceUpdates by both cloud response writers. */
+    fun updateHistoryAllowance(sensorId: String, days: Int?) {
+        SQLite.update(SensorSettings::class.java).set(SensorSettings_Table.maxHistoryDays.eq(days))
+            .where(SensorSettings_Table.id.eq(sensorId)).execute()
+    }
+
     fun getSensorSettings(): List<SensorSettings> =
         SQLite
             .select()

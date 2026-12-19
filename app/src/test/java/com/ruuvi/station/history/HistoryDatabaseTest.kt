@@ -7,11 +7,14 @@ import com.ruuvi.station.database.domain.LocalDatabase
 import com.ruuvi.station.database.domain.SensorHistoryRepository
 import com.ruuvi.station.database.tables.TagSensorReading
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.async
+import org.mockito.kotlin.whenever
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.doAnswer
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -55,6 +58,44 @@ class HistoryDatabaseTest {
         fun pages() = HistoryPageCache(java.io.File(archive, "RuuviGraphHistory-v4"))
     }
     @After fun cleanup() { FlowManager.destroy() }
+    @Test fun `delayed graph allowance cannot replace a newer account plan in SQLite`() = kotlinx.coroutines.runBlocking {
+        val fixture = Fixture()
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        org.mockito.kotlin.whenever(fixture.transport.allowance(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.any())) doSuspendableAnswer {
+            started.complete(Unit); release.await(); 10
+        }
+        val result = async { fixture.repository.access(cloudSensor, fresh = true) }
+        kotlinx.coroutines.withTimeout(5000) { started.await() }
+        HistoryAllowanceUpdates.begin().use { newer ->
+            newer.apply(cloudSensor) { fresh ->
+                assertTrue(fresh)
+                com.ruuvi.station.database.domain.SensorSettingsRepository().updateHistoryAllowance(cloudSensor, 1096)
+            }
+        }
+        release.complete(Unit)
+        assertEquals(1096, result.await().days)
+        assertEquals(1096, com.ruuvi.station.database.domain.SensorSettingsRepository().getSensorSettings(cloudSensor)!!.maxHistoryDays)
+    }
+
+    @Test fun `background archive cleanup coalesces sync requests without blocking their caller`() = kotlinx.coroutines.runBlocking {
+        val repository = org.mockito.kotlin.spy(Fixture().repository)
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var calls = 0
+        org.mockito.kotlin.doSuspendableAnswer {
+            calls++
+            if (calls == 1) { started.complete(Unit); release.await() }
+            Unit
+        }.whenever(repository).pruneCache(org.mockito.kotlin.any())
+        val job = repository.schedulePruning()
+        kotlinx.coroutines.withTimeout(5000) { started.await() }
+        repeat(20) { assertSame(job, repository.schedulePruning()) }
+        assertFalse(job.isCompleted)
+        release.complete(Unit); kotlinx.coroutines.withTimeout(5000) { job.join() }
+        assertEquals(2, calls)
+    }
+
     @Test fun `archive pruning rechecks upgraded unknown and removed plans before publishing`() {
         val now = 1_800_000_000_000L
         val cutoff = now - 10 * 86_400_000L

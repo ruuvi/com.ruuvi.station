@@ -25,6 +25,20 @@ import java.util.zip.ZipFile
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class HistoryRecordExporterTest {
+    @Test fun `expiry removes only old completed exports preserving active and recent shares`() {
+        directory.mkdirs()
+        val now = System.currentTimeMillis()
+        fun make(name: String, age: Long): File = File(directory, java.util.UUID.randomUUID().toString()).apply {
+            mkdir(); File(this, name).apply { writeText("synthetic"); setLastModified(now - age) }
+        }
+        val old = make("readings.csv", 8 * 86_400_000L)
+        val recent = make("readings.xlsx", 86_400_000L)
+        val pending = make("readings.csv.pending", 8 * 86_400_000L)
+        val unrelated = File(directory, "other").apply { mkdir(); File(this, "other.csv").writeText("keep") }
+        pruneHistoryExports(directory, now)
+        assertFalse(old.exists()); assertTrue(recent.exists()); assertTrue(pending.exists()); assertTrue(unrelated.exists())
+    }
+
     private lateinit var context: Context
     private val history = mock<ProgressiveHistoryRepository>()
     private val preparator = mock<ExportDataPreparator>()

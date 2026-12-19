@@ -403,7 +403,8 @@ fun ChartViewPrototype(
                 if (view.data != null) {
                     val x = sharedX.value
                     if (x != null) {
-                        view.highlightValue(x, 0, false)
+                        val dataset = if (history == null) 0 else historyHighlightDataSet(view, x)
+                        if (dataset != null) view.highlightValue(x, dataset, false) else view.highlightValue(null, false)
                     } else {
                         view.highlightValue(null, false)
                     }

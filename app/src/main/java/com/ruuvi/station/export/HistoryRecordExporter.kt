@@ -25,22 +25,24 @@ class HistoryRecordExporter(private val context: Context, private val preparator
     suspend fun export(access: ProgressiveHistoryRepository.Access, window: HistoryWindow, xlsx: Boolean): Uri = withContext(ioDispatcher) {
         mutex.withLock {
             val schema = preparator.prepareStreamingExport(access.sensor) ?: error("Sensor unavailable.")
+            pruneHistoryExports(File(context.cacheDir, "export"))
             // Keep each share independent without exposing a UUID in the legacy filename.
             val directory = File(File(context.cacheDir, "export"), UUID.randomUUID().toString())
                 .also { check(it.isDirectory || it.mkdirs()) }
             val sensorName = if (schema.sensorName.isEmpty()) access.sensor else schema.sensorName.prepareFilename()
             val timestamp = SimpleDateFormat("yyyyMMdd'T'HHmmssZ").format(Date())
             val file = File(directory, "${sensorName}_${timestamp}.${if (xlsx) "xlsx" else "csv"}")
+            val pending = File(directory, file.name + ".pending")
             var completed = false
             try {
                 if (xlsx) {
-                    StreamingHistoryXlsx(file.outputStream().buffered(), schema.columns).use { writer ->
+                    StreamingHistoryXlsx(pending.outputStream().buffered(), schema.columns).use { writer ->
                         history.records(access, window) { page ->
                             currentCoroutineContext().ensureActive()
                             page.forEach { writer.writeRow(schema.row(access.calibrate(it))) }
                         }
                     }
-                } else file.bufferedWriter(Charsets.UTF_8).use { writer ->
+                } else pending.bufferedWriter(Charsets.UTF_8).use { writer ->
                     writeHistoryCsvRow(writer, schema.columns.map { it.name })
                     history.records(access, window) { page ->
                         currentCoroutineContext().ensureActive()
@@ -48,9 +50,21 @@ class HistoryRecordExporter(private val context: Context, private val preparator
                     }
                 }
                 currentCoroutineContext().ensureActive()
+                check(pending.renameTo(file))
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                 completed = true; uri
             } finally { if (!completed) directory.deleteRecursively() }
         }
     }
+}
+
+/** Keep recent share URIs valid. Pending exports and unrelated files are never removed. */
+internal fun pruneHistoryExports(root: File, now: Long = System.currentTimeMillis()) {
+    val cutoff = now - 7 * 86_400_000L
+    root.listFiles().orEmpty().filter { it.isDirectory && runCatching { UUID.fromString(it.name).toString() == it.name }.getOrDefault(false) }
+        .forEach { directory ->
+            val files = directory.listFiles().orEmpty()
+            if (files.isNotEmpty() && files.all { it.isFile && it.extension in listOf("csv", "xlsx") && it.lastModified() < cutoff })
+                directory.deleteRecursively()
+        }
 }

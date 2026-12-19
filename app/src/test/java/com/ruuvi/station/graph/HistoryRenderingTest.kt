@@ -29,6 +29,24 @@ import java.util.TimeZone
 @Config(application = Application::class, sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HistoryRenderingTest {
+    @Test fun `the end of a day with skipped midnight is midnight on the following date`() {
+        val zone = java.util.TimeZone.getTimeZone("America/Santiago")
+        val day = java.time.LocalDate.of(2019, 9, 8).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+        val end = calendarLocalDay(day, next = true, zone = zone)
+        val expected = java.time.LocalDate.of(2019, 9, 9).atStartOfDay(zone.toZoneId()).toInstant().toEpochMilli()
+        assertEquals(expected, end)
+        assertEquals(23 * 3600000L, end - calendarLocalDay(day, zone = zone))
+    }
+
+    @Test fun `shared marker follows later coverage groups and clears over gaps`() {
+        val chart = com.github.mikephil.charting.charts.LineChart(org.robolectric.RuntimeEnvironment.getApplication())
+        chart.data = com.github.mikephil.charting.data.LineData(listOf(
+            com.github.mikephil.charting.data.LineDataSet(listOf(Entry(0f, 1f), Entry(10f, 2f)), "first"),
+            com.github.mikephil.charting.data.LineDataSet(listOf(Entry(20f, 3f), Entry(30f, 4f)), "second")))
+        assertEquals(0, historyHighlightDataSet(chart, 5f)); assertEquals(1, historyHighlightDataSet(chart, 25f))
+        assertNull(historyHighlightDataSet(chart, 15f)); assertNull(historyHighlightDataSet(chart, 31f))
+    }
+
     private val fixtures = listOf(
         listOf(1000f to 2f),
         listOf(0f to 2f, 1000f to 4f, 2000f to 1f),

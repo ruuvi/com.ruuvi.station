@@ -163,7 +163,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
         stop(clear = true)
         if (changedSensor) retryNotBefore = 0
         identity = key; this.source = source; this.rolling = rolling
-        refresh = HistoryRefresh.opening(clock()); reopening = HistoryRefresh.reopening(clock())
+        refresh = HistoryRefresh.opening(clock()); reopening = HistoryRefresh.browsing(clock())
         val saved = preview.scope?.let { previews?.peek(it, sensor, preview.key ?: key, window) } ?: retained
         mutable.value = State(sensor, saved ?: HistoryPlot(window), visible = window, progress = null,
             retainedStatistics = saved?.statistics.orEmpty())

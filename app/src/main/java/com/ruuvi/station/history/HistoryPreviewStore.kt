@@ -117,7 +117,7 @@ class HistoryPreviewStore(private val root: File) {
             temporary.writeText(gson.toJson(clipped))
         }
         fun publish() = staged.forEach { (file, temporary) ->
-            if (temporary == null) file.discard() else check(temporary.renameTo(file))
+            if (temporary == null) deleteChecked(file) else check(temporary.renameTo(file))
         }
         fun cleanup() = staged.values.filterNotNull().forEach { if (it.exists()) it.discard() }
     }
@@ -126,6 +126,9 @@ class HistoryPreviewStore(private val root: File) {
         removal.applyMemory()
         root.listFiles().orEmpty().filter { it.extension == "json" && it.name.startsWith("$sensor.") }
             .forEach(removal::apply)
+    }
+    private fun deleteChecked(file: File) {
+        if (!file.delete() && file.exists()) throw java.io.IOException("History preview could not be removed")
     }
     private inner class Removal(private val sensor: String, private val scope: String?, private val cutoff: Long?) {
         fun matches(item: Snapshot) = item.sensor == sensor && (scope == null || item.scope == scope) &&
@@ -145,13 +148,12 @@ class HistoryPreviewStore(private val root: File) {
             }
         }
         fun apply(file: File) {
-            try {
-                if (file.length() > 2 * 1024 * 1024) { file.discard(); return }
-                val item = gson.fromJson(file.readText(), Snapshot::class.java)
-                if (!matches(item)) return
-                val clipped = retained(item)
-                if (clipped == null) file.discard() else replace(file, clipped)
-            } catch (_: Exception) { file.discard() }
+            val item = try {
+                if (file.length() > 2 * 1024 * 1024) null else gson.fromJson(file.readText(), Snapshot::class.java)
+            } catch (_: Exception) { null }
+            if (item != null && !matches(item)) return
+            val clipped = item?.let(::retained)
+            if (clipped == null) deleteChecked(file) else replace(file, clipped)
         }
         private fun replace(file: File, snapshot: Snapshot) {
             val temporary = File(file.parentFile, file.name + ".tmp")

@@ -1,7 +1,6 @@
 package com.ruuvi.station.history
 
 import com.raizlabs.android.dbflow.sql.language.SQLite
-import com.ruuvi.station.database.tables.SensorSettings_Table
 import android.content.Context
 import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.bluetooth.BluetoothLibrary
@@ -12,6 +11,7 @@ import com.ruuvi.station.database.tables.TagSensorReading
 import com.ruuvi.station.feature.data.FeatureFlag
 import com.ruuvi.station.feature.domain.RuntimeBehavior
 import com.ruuvi.station.network.domain.NetworkTokenRepository
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -49,6 +49,22 @@ class ProgressiveHistoryRepository(
     private fun accessKey(scope: String, sensor: String) = HistoryPageCache.hash("$scope|$sensor")
     private fun denied(error: Exception) = error is HistoryFailure.Access || error is HistoryFailure.Http && error.status in listOf(401, 403)
     fun refuse(access: Access) { refused.add(accessKey(access.scope, access.sensor)) }
+
+    private val cleanupScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + ioDispatcher)
+    private val cleanupLock = Any()
+    private var cleanupJob: kotlinx.coroutines.Job? = null
+    private var cleanupRequested = false
+    /** Account sync publishes its latest points immediately; archive migration/expiry runs separately. */
+    fun schedulePruning(): kotlinx.coroutines.Job = synchronized(cleanupLock) {
+        cleanupRequested = true
+        cleanupJob ?: cleanupScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            while (takeCleanupRequest()) pruneCache()
+        }.also { cleanupJob = it; it.start() }
+    }
+    private fun takeCleanupRequest(): Boolean = synchronized(cleanupLock) {
+        if (cleanupRequested) { cleanupRequested = false; true }
+        else { cleanupJob = null; false }
+    }
 
     private val pruningMutex = kotlinx.coroutines.sync.Mutex()
     private var lastCachePrune: Long? = null
@@ -132,15 +148,19 @@ class ProgressiveHistoryRepository(
      * is neither used nor written. */
     private suspend fun refreshAllowance(sensor: String, endpoint: String, token: String, scope: String): Int {
         val key = accessKey(scope, sensor)
-        val latest = try { transport.allowance(sensor, endpoint, token) }
-        catch (error: Exception) { if (denied(error)) refused.add(key); throw error }
-        if (scope() != scope) throw HistoryFailure.Access()
-        val changed = settings.getSensorSettings(sensor)?.maxHistoryDays != latest
-        SQLite.update(SensorSettings::class.java).set(SensorSettings_Table.maxHistoryDays.eq(latest))
-            .where(SensorSettings_Table.id.eq(sensor)).execute()
-        if (changed) retentionRevision.incrementAndGet()
-        refused.remove(key)
-        return latest
+        return HistoryAllowanceUpdates.begin().use { request ->
+            val latest = try { transport.allowance(sensor, endpoint, token) }
+            catch (error: Exception) { if (denied(error)) refused.add(key); throw error }
+            if (scope() != scope) throw HistoryFailure.Access()
+            request.apply(sensor) { fresh ->
+                val current = cloudSettings(sensor).maxHistoryDays
+                if (!fresh) return@apply current ?: throw HistoryFailure.ClockChanged()
+                settings.updateHistoryAllowance(sensor, latest)
+                if (current != latest) retentionRevision.incrementAndGet()
+                refused.remove(key)
+                latest
+            }
+        }
     }
     suspend fun access(sensor: String, cachedFirst: Boolean = false, fresh: Boolean = false): Access = withContext(ioDispatcher) {
         if (!enabled()) throw HistoryFailure.Access()

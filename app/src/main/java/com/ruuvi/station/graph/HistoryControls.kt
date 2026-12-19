@@ -105,11 +105,22 @@ internal fun calendarUtcDay(millis: Long, zone: TimeZone = TimeZone.getDefault()
     }.timeInMillis
 }
 internal fun calendarLocalDay(utcDay: Long, next: Boolean = false, zone: TimeZone = TimeZone.getDefault()): Long {
-    val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcDay }
+    val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        timeInMillis = utcDay
+        if (next) add(Calendar.DAY_OF_MONTH, 1)
+    }
     return Calendar.getInstance(zone).apply {
         clear(); set(utc.get(Calendar.YEAR), utc.get(Calendar.MONTH), utc.get(Calendar.DAY_OF_MONTH))
-        if (next) add(Calendar.DAY_OF_MONTH, 1)
     }.timeInMillis
+}
+
+/** A retained picker selection may no longer intersect a changed subscription window. */
+internal fun selectedHistoryWindow(start: Long?, end: Long?, earliest: Long, now: Long,
+                                   zone: TimeZone = TimeZone.getDefault()): HistoryWindow? {
+    if (start == null || end == null || start > end) return null
+    val lower = maxOf(0, earliest, calendarLocalDay(start, zone = zone) / 1000)
+    val upper = minOf(now / 1000, calendarLocalDay(end, next = true, zone = zone) / 1000 - 1)
+    return if (lower <= upper && upper - lower <= HistoryWindow.MAX_SPAN) HistoryWindow(lower, upper) else null
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -138,11 +149,10 @@ fun HistoryCalendar(days: Int, window: HistoryWindow?, select: (HistoryWindow) -
             onSurface = colors.settingsTitleText, onSurfaceVariant = colors.settingsTitleText
         )) {
             DatePickerDialog(onDismissRequest = { expanded = false }, confirmButton = {
-                TextButton(enabled = state.selectedStartDateMillis != null && state.selectedEndDateMillis != null, onClick = {
-                    val start = state.selectedStartDateMillis; val end = state.selectedEndDateMillis
-                    if (start != null && end != null) select(HistoryWindow(
-                        maxOf(earliest, calendarLocalDay(start) / 1000),
-                        minOf(now / 1000, calendarLocalDay(end, next = true) / 1000 - 1)))
+                val selected = selectedHistoryWindow(state.selectedStartDateMillis, state.selectedEndDateMillis, earliest, now)
+                    .takeIf { days > 0 }
+                TextButton(enabled = selected != null, onClick = {
+                    selected?.let(select)
                     expanded = false
                 }) { Text(stringResource(android.R.string.ok), color = colors.accent) }
             }, dismissButton = {

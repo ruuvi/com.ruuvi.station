@@ -9,6 +9,16 @@ import java.net.InetSocketAddress
 import java.net.URLDecoder
 
 class HistoryTransportTest {
+    @Test fun `a skipped future request never gains coverage from another response clock`() = runBlocking {
+        val clock = org.mockito.kotlin.mock<HistoryClock>()
+        org.mockito.kotlin.whenever(clock.serverMillis(org.mockito.kotlin.any())).thenReturn(1000L, 1000L, 10000L)
+        val client = org.mockito.kotlin.mock<okhttp3.OkHttpClient>()
+        val page = HistoryTransport(client, clock).load(HistoryQuery("FA:00:00:00:00:01", HistoryWindow(5, 10), HistoryMode.DENSE),
+            "https://synthetic.invalid/", "synthetic")
+        assertTrue(page.readings.isEmpty()); assertTrue(page.checkedUntil!! < 5)
+        org.mockito.kotlin.verifyNoInteractions(client)
+    }
+
     private val sensor = "FA:00:00:00:00:01"
     @Test fun `real HTTP transport uses existing GET pagination contract and sensor owner allowance`() = runBlocking {
         val requests = mutableListOf<Map<String, String>>()
@@ -40,6 +50,7 @@ class HistoryTransportTest {
             assertEquals(1096,transport.allowance(sensor, endpoint,"synthetic"))
             val page = transport.load(HistoryQuery(sensor,HistoryWindow(10,10),HistoryMode.SPARSE), endpoint,"synthetic")
             assertEquals(1,page.readings.size); assertNull(page.readings.single().rssi)
+            assertNotNull(page.observedAtMillis)
             assertEquals(mapOf("sensor" to sensor,"since" to "9","until" to "10","limit" to "1500","sort" to "desc","mode" to "sparse", "authorization" to "Bearer synthetic"),requests.last())
         } finally { server.close(); worker.join(1000) }
     }

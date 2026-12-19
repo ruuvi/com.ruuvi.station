@@ -452,9 +452,17 @@ class SensorCardViewModel(
                 sensor == null || !usesLongerHistory(sensor) || days == 0 -> legacyHistoryUpdater(sensorId)
                 days == null -> emptyFlow()
                 days > 0 -> progressiveChartData(sensorId)
-                else -> flowOf(mutableListOf())
+                else -> flowOf(failedHistoryCharts(sensor))
             }
         }
+
+    private fun failedHistoryCharts(sensor: com.ruuvi.station.tag.domain.RuuviTag): MutableList<ChartContainer> {
+        val state = HistoryController.State(sensor = sensor.id, error = 1, failed = true)
+        return sensor.displayOrder.filter { it !is MovementUnit }.map { unit ->
+            ChartContainer(unit, null, history = HistoryChartData(state, unit.javaClass.name,
+                emptyList(), onInteraction = {}, onViewport = { _, _ -> }))
+        }.toMutableList()
+    }
 
     private fun legacyHistoryUpdater(sensorId: String): Flow<MutableList<ChartContainer>> =
         flow<MutableList<ChartContainer>> {

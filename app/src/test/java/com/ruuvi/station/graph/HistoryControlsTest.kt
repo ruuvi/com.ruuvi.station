@@ -19,6 +19,29 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35], qualifiers = "en-rUS-w411dp-h900dp-port")
 class HistoryControlsTest {
+    @Test fun `changing allowance while the calendar is open disables an expired selection`() {
+        val now = 1_800_000_000_000L
+        val days = androidx.compose.runtime.mutableIntStateOf(1096)
+        var selections = 0
+        compose.setContent { RuuviTheme(darkTheme = true) {
+            HistoryCalendar(days.intValue, com.ruuvi.station.history.HistoryWindow(now / 1000 - 200 * 86400, now / 1000 - 190 * 86400),
+                { selections++ }, { now })
+        } }
+        compose.onNodeWithTag("historyCalendar").performClick()
+        compose.onNodeWithText("OK").assertIsEnabled()
+        compose.runOnIdle { days.intValue = 10 }
+        compose.onNodeWithText("OK").assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(0, selections) }
+    }
+
+    @Test fun `calendar clips a partly expired window and rejects a wholly expired one`() {
+        val zone = java.util.TimeZone.getTimeZone("UTC")
+        assertNull(selectedHistoryWindow(0, 86400000, 3 * 86400, 5 * 86400000, zone))
+        assertEquals(com.ruuvi.station.history.HistoryWindow(3 * 86400, 4 * 86400 - 1),
+            selectedHistoryWindow(0, 3 * 86400000, 3 * 86400, 5 * 86400000, zone))
+        assertNull(selectedHistoryWindow(null, null, 0, 1000, zone))
+    }
+
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     @Test fun `a sensor shows at most its own history without changing the saved duration`() {
         val saved = Period.getInstance(26304) // Three years, chosen on another sensor.

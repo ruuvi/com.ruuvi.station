@@ -108,3 +108,7 @@ class HistoryLineChartRenderer(chart: LineChart) : LineChartRenderer(chart, char
     }
 
 }
+
+/** Never snap a synchronized marker across an unloaded gap into the first coverage group. */
+internal fun historyHighlightDataSet(chart: LineChart, x: Float): Int? = chart.data?.dataSets
+    ?.indexOfFirst { it.entryCount > 0 && x >= it.xMin && x <= it.xMax }?.takeIf { it >= 0 }

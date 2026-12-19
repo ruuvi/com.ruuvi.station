@@ -47,7 +47,8 @@ data class HistoryPage(
     @field:SerializedName(value = "sensor", alternate = ["a"]) val sensor: String,
     @field:SerializedName(value = "readings", alternate = ["b"]) val readings: List<HistoryReading>,
     // Response-only bound. Persistent coverage belongs to the cache index.
-    @Transient val checkedUntil: Long? = null
+    @Transient val checkedUntil: Long? = null,
+    @Transient val observedAtMillis: Long? = null
 )
 data class HistoryValues(val timestamp: Long, val values: Map<String, Double>)
 data class HistorySample(@field:SerializedName("timestamp") val timestamp: Long,
@@ -81,6 +82,8 @@ data class HistoryRefresh(val since: Long, val startedMillis: Long,
         fun opening(nowMillis: Long) = HistoryRefresh(Long.MAX_VALUE, nowMillis)
         /** As [opening], and archive saved before now is not trusted from [RECHECK_SECONDS] ago. */
         fun reopening(nowMillis: Long) = HistoryRefresh(maxOf(0, nowMillis / 1000 - RECHECK_SECONDS), nowMillis)
+        /** Quick sensor navigation reuses the last minute's checked pages. Explicit exports still recheck. */
+        fun browsing(nowMillis: Long) = reopening(nowMillis).copy(startedMillis = nowMillis - 60_000)
         fun live(nowMillis: Long) = HistoryRefresh.opening(nowMillis)
     }
 }

@@ -23,10 +23,16 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
                     private val settleSeconds: Long = HistoryRefresh.SETTLE_SECONDS,
                     /** Throws once the caller may no longer store this history; asked at every write. */
                     private val permit: () -> Unit = {}) {
+    private suspend fun loadObserved(query: HistoryQuery): HistoryPage {
+        val started = clock()
+        val page = load(query)
+        return if (page.observedAtMillis == null) page.copy(observedAtMillis = started) else page
+    }
+
     /** Save only the part of a checked range old enough that late readings have arrived. */
     private suspend fun persist(page: HistoryPage, query: HistoryQuery, checked: HistoryWindow, scope: String,
                                 decoderKey: String? = null, values: List<Map<String, Double>>? = null) {
-        val now = clock()
+        val now = requireNotNull(page.observedAtMillis)
         val upper = min(checked.until, now / 1000 - settleSeconds)
         if (upper < checked.since) return
         if (upper == checked.until) { cache.save(page, query, checked, scope, now, HistoryPageCache.Decoded(decoderKey, values), permit); return }
@@ -132,7 +138,7 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
         private fun from(ranges: List<HistoryWindow>, stale: Long) = ranges.mapNotNull {
             if (it.until >= stale) HistoryWindow(max(it.since, stale), it.until) else null }
         private suspend fun download() {
-            val loader = HistoryPageLoader(load)
+            val loader = HistoryPageLoader(::loadObserved)
             val stored = run.combinedCoverage()
             val requests = (if (refresh?.cacheOnly == true) emptyList() else HistoryMode.entries).flatMap { mode ->
                 val lane = run.lane(mode)
@@ -224,7 +230,7 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
                                private val consume: suspend (HistoryPage, HistoryWindow) -> Unit) {
         private val now = clock()
         private val split = now / 1000 - 86400
-        private val loader = HistoryPageLoader(load)
+        private val loader = HistoryPageLoader(::loadObserved)
         private var reusable = emptyList<Pair<HistoryPageCache.Entry, Long>>()
         private var cursor = 0L
         private val checkedCoverage = HistoryRanges()

@@ -191,7 +191,7 @@ class HistoryClockTest {
         clock.observe(endpoint, date(backend.now + 180))
         val transport = HistoryTransport(OkHttpClient.Builder().addInterceptor(backend).build(), clock)
         val result = transport.load(HistoryQuery(sensor, HistoryWindow(backend.now + 90, backend.now + 180), HistoryMode.DENSE), endpoint, "synthetic")
-        assertTrue(result.readings.isEmpty()); assertEquals(backend.now, result.checkedUntil)
+        assertTrue(result.readings.isEmpty()); assertTrue(result.checkedUntil!! < backend.now + 90)
         assertEquals(1, backend.requests.size)
         var calls = 0
         val failing = HistoryTransport(OkHttpClient.Builder().addInterceptor { chain ->

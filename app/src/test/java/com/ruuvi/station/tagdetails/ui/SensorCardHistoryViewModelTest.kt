@@ -49,6 +49,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -195,6 +196,7 @@ class SensorCardHistoryViewModelTest {
         answered.complete(Unit)
         await { charts.any { drawn -> drawn.any { !it.data.isNullOrEmpty() } } }
         assertTrue(charts.flatten().all { it.history != null })
+        assertFalse(com.ruuvi.station.graph.isEmptyHistoryWindow(charts.last()))
         observer.cancelAndJoin(); collector.cancelAndJoin()
         // Swiped to a sensor without cloud history: its answer is not the previous sensor's.
         val next = CopyOnWriteArrayList<List<ChartContainer>>()
@@ -230,10 +232,11 @@ class SensorCardHistoryViewModelTest {
         val observer = launch(main) { viewModel.observeLongerHistory(sensor.id) }
         await { charts.any { drawn -> drawn.any { !it.data.isNullOrEmpty() } } }
         refused.set(true)
-        await { viewModel.historySetupError.value == sensor.id && charts.last().isEmpty() }
+        await { viewModel.historySetupError.value == sensor.id && charts.last().isNotEmpty() && charts.last().all { it.data.isNullOrEmpty() } }
         assertTrue(viewModel.historyAllowances.value.isEmpty())
         delay(800) // Long enough for the local graph's first emission.
-        assertTrue(charts.last().isEmpty()); assertTrue(charts.flatten().all { it.history != null })
+        assertTrue(charts.last().isNotEmpty() && charts.last().all { it.data.isNullOrEmpty() }); assertTrue(charts.flatten().all { it.history != null })
+        assertFalse(com.ruuvi.station.graph.isEmptyHistoryWindow(charts.last()))
         observer.cancelAndJoin(); collector.cancelAndJoin()
     }
 

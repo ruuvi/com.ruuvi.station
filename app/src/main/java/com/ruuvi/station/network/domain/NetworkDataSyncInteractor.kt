@@ -1,5 +1,6 @@
 package com.ruuvi.station.network.domain
 
+import com.ruuvi.station.history.HistoryAllowanceUpdates
 import android.net.Uri
 import com.ruuvi.station.app.preferences.GlobalSettings
 import com.ruuvi.station.app.preferences.PreferencesRepository
@@ -155,6 +156,7 @@ class NetworkDataSyncInteractor (
 
         setSyncInProgress(true)
         syncJob = CoroutineScope(IO + coroutineExceptionHandler).launch() {
+            val allowanceRequest = HistoryAllowanceUpdates.begin()
             try {
                 Timber.d("Sync job started")
                 sendSyncEvent(NetworkSyncEvent.InProgress)
@@ -188,10 +190,10 @@ class NetworkDataSyncInteractor (
 
                 val benchUpdate1 = Date()
                 Timber.d("updateSensors")
-                val sensorForBackgroundUpdate = updateSensors(sensorsInfo.data)
-                updateSensorSettings(sensorsInfo.data)
+                val sensorForBackgroundUpdate = updateSensors(sensorsInfo.data, allowanceRequest)
+                HistoryAllowanceUpdates.withLock { updateSensorSettings(sensorsInfo.data) }
                 sensorHistoryRepository.schedulePruning(progressiveHistory?.pruningMillis())
-                progressiveHistory?.pruneCache()
+                progressiveHistory?.schedulePruning()
                 sendSyncEvent(NetworkSyncEvent.SensorsSynced)
                 firebaseInteractor.logSync(userEmail, sensorsInfo.data)
                 val benchUpdate2 = Date()
@@ -219,6 +221,7 @@ class NetworkDataSyncInteractor (
                     lastResult = NetworkSyncEvent.Error(message)
                 }
             } finally {
+                allowanceRequest.close()
                 sendSyncEvent(NetworkSyncEvent.Idle)
                 setSyncInProgress(false)
             }
@@ -456,28 +459,14 @@ class NetworkDataSyncInteractor (
         }
     }
 
-    private suspend fun updateSensors(userInfoData: SensorsDenseResponseBody): List<SensorsDenseInfo> {
+    private suspend fun updateSensors(userInfoData: SensorsDenseResponseBody, allowanceRequest: HistoryAllowanceUpdates.Request): List<SensorsDenseInfo> {
         val sensorsResult = mutableListOf<SensorsDenseInfo>()
         userInfoData.sensors.forEach { sensor ->
-            val sensorSettings = sensorSettingsRepository.getSensorSettingsOrCreate(sensor.sensor)
-            syncOwnershipFromNetwork(sensor, sensorSettings)
-            val shouldUpload =
-                sensor.owner.equals(networkInteractor.getEmail(), ignoreCase = true) &&
-                        shouldUploadSensorToCloud(sensor, sensorSettings)
-            val shouldUpdateFromNetwork = sensor.lastUpdated > sensorSettings.lastUpdated
-            val shouldUpdateImageUrl = sensor.picture.takeIf { it.isNotBlank() } !=
-                    sensorSettings.imageUrl?.takeIf { it.isNotBlank() }
-
-            when {
-                shouldUpload -> networkInteractor.updateSensorToCloud(sensor.sensor)
-                shouldUpdateFromNetwork -> sensorSettings.updateFromNetwork(sensor)
+            // No suspension while these whole-row metadata writes and the allowance publish.
+            val (sensorSettings, shouldUpload) = allowanceRequest.apply(sensor.sensor) { fresh ->
+                applyCloudMetadata(sensor, fresh, sensorsResult)
             }
-            if (shouldUpdateImageUrl) {
-                sensorSettings.updateImageUrlFromNetwork(sensor.picture)
-            }
-            if (shouldUpdateFromNetwork || shouldUpdateImageUrl) {
-                sensorsResult.add(sensor)
-            }
+            if (shouldUpload) networkInteractor.updateSensorToCloud(sensor.sensor)
 
             val tagEntry = tagRepository.getTagById(sensor.sensor)
             if (tagEntry?.favorite == false) {
@@ -502,6 +491,22 @@ class NetworkDataSyncInteractor (
         return sensorsResult
     }
 
+    private fun applyCloudMetadata(sensor: SensorsDenseInfo, fresh: Boolean,
+                                   backgrounds: MutableList<SensorsDenseInfo>): Pair<SensorSettings, Boolean> {
+        val current = sensorSettingsRepository.getSensorSettingsOrCreate(sensor.sensor)
+        val previousDays = current.maxHistoryDays
+        if (fresh) current.maxHistoryDays = sensor.subscription.historyDays
+        syncOwnershipFromNetwork(sensor, current, previousDays != current.maxHistoryDays)
+        val upload = sensor.owner.equals(networkInteractor.getEmail(), ignoreCase = true) &&
+            shouldUploadSensorToCloud(sensor, current)
+        val update = sensor.lastUpdated > current.lastUpdated
+        val image = sensor.picture.takeIf { it.isNotBlank() } != current.imageUrl?.takeIf { it.isNotBlank() }
+        if (!upload && update) current.updateFromNetwork(sensor)
+        if (image) current.updateImageUrlFromNetwork(sensor.picture)
+        if (update || image) backgrounds.add(sensor)
+        return current to upload
+    }
+
     private suspend fun removeMissingCloudSensors(cloudSensors: List<SensorsDenseInfo>) {
         val sensors = sensorSettingsRepository.getSensorSettings()
         for (sensor in sensors) {
@@ -513,7 +518,8 @@ class NetworkDataSyncInteractor (
 
     private fun syncOwnershipFromNetwork(
         sensor: SensorsDenseInfo,
-        sensorSettings: SensorSettings
+        sensorSettings: SensorSettings,
+        allowanceChanged: Boolean
     ) {
         val owner = sensor.owner.lowercase()
         val subscriptionName = sensor.subscription.subscriptionName
@@ -522,17 +528,18 @@ class NetworkDataSyncInteractor (
             sensorSettings.owner != owner ||
                     !sensorSettings.networkSensor ||
                     sensorSettings.canShare != sensor.canShare ||
-                    sensorSettings.subscriptionName != subscriptionName ||
-                    sensorSettings.maxHistoryDays != sensor.subscription.historyDays
+                    sensorSettings.subscriptionName != subscriptionName
 
-        if (!hasChanges) return
+        if (!hasChanges) {
+            if (allowanceChanged) sensorSettingsRepository.updateHistoryAllowance(sensor.sensor, sensorSettings.maxHistoryDays)
+            return
+        }
 
         sensorSettings.apply {
             this.owner = owner
             networkSensor = true
             canShare = sensor.canShare
             this.subscriptionName = subscriptionName
-            maxHistoryDays = sensor.subscription.historyDays
 
             update()
         }
@@ -660,7 +667,9 @@ class NetworkDataSyncInteractor (
     private fun syncBackgroundImage(sensor: SensorsDenseInfo, localSettings: SensorSettings) {
         if (!localSettings.networkSensor) {
             localSettings.networkSensor = true
-            localSettings.update()
+            com.raizlabs.android.dbflow.sql.language.SQLite.update(SensorSettings::class.java)
+                .set(com.ruuvi.station.database.tables.SensorSettings_Table.networkSensor.eq(true))
+                .where(com.ruuvi.station.database.tables.SensorSettings_Table.id.eq(sensor.sensor)).execute()
         }
 
         if (localSettings.userBackground != null && sensor.lastUpdated < localSettings.backgroundTimestamp) {

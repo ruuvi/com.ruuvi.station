@@ -29,12 +29,12 @@ class HistoryTransport(private val client: OkHttpClient = OkHttpClient.Builder()
 
     suspend fun load(query: HistoryQuery, endpoint: String, token: String): HistoryPage = withContext(ioDispatcher) {
         if (clock.serverMillis(endpoint) == null) allowance(query.sensor, endpoint, token)
-        var actual = bounded(query, endpoint) ?: return@withContext futurePage(query, endpoint)
+        var actual = bounded(query, endpoint) ?: return@withContext futurePage(query)
         var wire = wireQuery(actual)
         val reply = try { fetch(wire, endpoint, token) } catch (error: HistoryFailure.Http) {
             // Retry a 400 only when this response actually shortened the estimate.
             if (error.status != 400) throw error
-            val corrected = bounded(query, endpoint) ?: return@withContext futurePage(query, endpoint)
+            val corrected = bounded(query, endpoint) ?: return@withContext futurePage(query)
             if (corrected.window.until >= actual.window.until) throw error
             actual = corrected; wire = wireQuery(actual)
             fetch(wire, endpoint, token)
@@ -46,7 +46,7 @@ class HistoryTransport(private val client: OkHttpClient = OkHttpClient.Builder()
             // shared clock again, but cannot prove that this page checked a later second.
             val upper = minOf(actual.window.until, reply.serverMillis?.div(1000) ?: actual.window.until)
             val result = page.copy(readings = page.readings.filter { it.timestamp in actual.window && it.timestamp <= upper },
-                checkedUntil = upper)
+                checkedUntil = upper, observedAtMillis = reply.serverMillis)
             query.validate(result); result
         }
     }
@@ -56,8 +56,8 @@ class HistoryTransport(private val client: OkHttpClient = OkHttpClient.Builder()
         val until = minOf(query.window.until, now)
         return if (query.window.since > until) null else query.copy(window = HistoryWindow(query.window.since, until))
     }
-    private fun futurePage(query: HistoryQuery, endpoint: String) = HistoryPage(query.sensor, emptyList(),
-        clock.serverMillis(endpoint)!! / 1000)
+    private fun futurePage(query: HistoryQuery) = HistoryPage(query.sensor, emptyList(),
+        checkedUntil = query.window.since - 1) // No GET ran: no second of this window was checked.
     private fun wireQuery(query: HistoryQuery) = if (query.window.since == query.window.until)
         query.copy(window = HistoryWindow(maxOf(0, query.window.since - 1), query.window.until)) else query
     private suspend fun fetch(query: HistoryQuery, endpoint: String, token: String) = HistoryDiagnostics.measure("http") {
@@ -121,7 +121,7 @@ class HistoryTransport(private val client: OkHttpClient = OkHttpClient.Builder()
         })
     }
     private fun readBody(response: Response, endpoint: String): Body {
-        val serverMillis = clock.observe(endpoint, response.header("Date"))
+        val serverMillis = clock.observe(endpoint, response.header("Date")) ?: clock.serverMillis(endpoint)
         if (response.code != 200) throw HistoryFailure.Http(response.code, retryAfter(response.header("Retry-After"),
             serverMillis ?: clock.serverMillis(endpoint) ?: System.currentTimeMillis()))
         val body = response.body

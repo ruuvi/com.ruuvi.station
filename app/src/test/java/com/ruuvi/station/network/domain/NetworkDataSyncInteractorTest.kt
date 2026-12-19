@@ -1248,12 +1248,32 @@ class NetworkDataSyncInteractorTest {
             val settings = stubSensor(parsed(allowance), localSettings().copy(maxHistoryDays = 92))
             syncAndJoin()
             assertEquals(allowance, expected, settings.maxHistoryDays)
-            // The other settings write, taken when the cloud copy is newer.
+            // Metadata-only updates must preserve the allowance committed by its ordered writer.
             val newer = spy(localSettings().copy(maxHistoryDays = 92))
             doReturn(true).whenever(newer).update()
             newer.updateFromNetwork(parsed(allowance))
-            assertEquals(allowance, expected, newer.maxHistoryDays)
+            assertEquals(allowance, 92, newer.maxHistoryDays)
         }
+    }
+
+    @Test fun `delayed account response preserves the plan already refreshed by the graph`() = runBlocking {
+        val response = denseSensor().copy(lastUpdated = 500)
+        val saved = stubSensor(response, localSettings().copy(maxHistoryDays = 92))
+        val started = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        whenever(networkInteractor.getSensorDenseLastData(any())) doSuspendableAnswer {
+            started.complete(Unit); release.await(); denseResponse(response)
+        }
+        val sync = interactor.syncNetworkData()
+        withTimeout(5000) { started.await() }
+        com.ruuvi.station.history.HistoryAllowanceUpdates.begin().use { newer ->
+            newer.apply(SYNC_SENSOR_ID) { fresh -> assertTrue(fresh); saved.maxHistoryDays = 1096 }
+        }
+        release.complete(Unit); withTimeout(5000) { sync.join() }
+        assertSame(NetworkSyncEvent.Success, interactor.lastResult)
+        assertEquals(1096, saved.maxHistoryDays)
+        assertEquals(500, saved.lastUpdated)
+        verify(progressiveHistory).schedulePruning()
+        verifyBlocking(progressiveHistory, never()) { pruneCache(any()) }
     }
 
     private suspend fun syncAndJoin(expectSuccess: Boolean = true) {
