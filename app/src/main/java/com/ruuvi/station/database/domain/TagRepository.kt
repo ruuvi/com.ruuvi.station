@@ -112,13 +112,18 @@ class TagRepository(
                         createDate = Date(),
                         name = sensor.displayName(),
                         defaultBackground = defaultBackground
-                    ).save(it)
+                    ).insert(it)
                 } else {
                     settings.userBackground = null
                     settings.defaultBackground = defaultBackground
                     settings.networkBackground = null
                     settings.imageUrl = null
-                    settings.update(it)
+                    SQLite.update(SensorSettings::class.java)
+                        .set(SensorSettings_Table.userBackground.eq(null as String?),
+                            SensorSettings_Table.defaultBackground.eq(defaultBackground),
+                            SensorSettings_Table.networkBackground.eq(null as String?),
+                            SensorSettings_Table.imageUrl.eq(null as String?))
+                        .where(SensorSettings_Table.id.eq(sensorId)).execute(it)
                 }
                 sensor.save(it)
             }

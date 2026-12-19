@@ -50,6 +50,7 @@ class HistoryRecordExporter(private val context: Context, private val preparator
                     }
                 }
                 currentCoroutineContext().ensureActive()
+                history.checkExportAccess(access)
                 check(pending.renameTo(file))
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                 completed = true; uri
@@ -58,13 +59,14 @@ class HistoryRecordExporter(private val context: Context, private val preparator
     }
 }
 
-/** Keep recent share URIs valid. Pending exports and unrelated files are never removed. */
+/** Called under the export mutex before a new writer starts. Expire completed shares
+ * and process-death leftovers; recent exports and unrelated files remain untouched. */
 internal fun pruneHistoryExports(root: File, now: Long = System.currentTimeMillis()) {
     val cutoff = now - 7 * 86_400_000L
     root.listFiles().orEmpty().filter { it.isDirectory && runCatching { UUID.fromString(it.name).toString() == it.name }.getOrDefault(false) }
         .forEach { directory ->
             val files = directory.listFiles().orEmpty()
-            if (files.isNotEmpty() && files.all { it.isFile && it.extension in listOf("csv", "xlsx") && it.lastModified() < cutoff })
+            if (files.isNotEmpty() && files.all { it.isFile && listOf(".csv", ".xlsx", ".csv.pending", ".xlsx.pending").any(it.name::endsWith) && it.lastModified() < cutoff })
                 directory.deleteRecursively()
         }
 }

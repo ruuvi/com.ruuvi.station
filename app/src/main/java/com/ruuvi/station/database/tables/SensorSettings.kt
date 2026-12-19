@@ -2,6 +2,7 @@ package com.ruuvi.station.database.tables
 
 import com.raizlabs.android.dbflow.annotation.*
 import com.raizlabs.android.dbflow.structure.BaseModel
+import com.raizlabs.android.dbflow.sql.language.SQLite
 import com.ruuvi.station.database.domain.LocalDatabase
 import com.ruuvi.station.network.data.response.SensorsDenseInfo
 import java.util.*
@@ -86,11 +87,22 @@ data class SensorSettings(
         subscriptionName = sensor.subscription.subscriptionName
         // The request-ordered allowance writer owns maxHistoryDays.
         lastUpdated = sensor.lastUpdated
-        update()
+        SQLite.update(SensorSettings::class.java)
+            .set(SensorSettings_Table.name.eq(name),
+                SensorSettings_Table.owner.eq(owner),
+                SensorSettings_Table.canShare.eq(canShare),
+                SensorSettings_Table.humidityOffset.eq(humidityOffset),
+                SensorSettings_Table.pressureOffset.eq(pressureOffset),
+                SensorSettings_Table.temperatureOffset.eq(temperatureOffset),
+                SensorSettings_Table.networkSensor.eq(networkSensor),
+                SensorSettings_Table.subscriptionName.eq(subscriptionName),
+                SensorSettings_Table.lastUpdated.eq(lastUpdated))
+            .where(SensorSettings_Table.id.eq(id)).execute()
     }
 
     fun updateImageUrlFromNetwork(picture: String) {
         imageUrl = picture.takeIf { it.isNotBlank() }
-        update()
+        SQLite.update(SensorSettings::class.java).set(SensorSettings_Table.imageUrl.eq(imageUrl))
+            .where(SensorSettings_Table.id.eq(id)).execute()
     }
 }

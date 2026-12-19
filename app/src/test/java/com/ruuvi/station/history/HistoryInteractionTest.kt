@@ -13,6 +13,27 @@ class HistoryInteractionTest {
         HistoryProgress(HistoryPlot(range, mapOf("t" to listOf(HistorySample(range.until, 20.0, 0))),
             coverage = listOf(range), complete = complete), fraction, 1, 0, downloading = !complete)
 
+    @Test fun `custom cutoff changes wait for refresh and gesture end without repeated downloads`() = runTest {
+        val controller = HistoryController(this, clock = { 20000_000L })
+        val requests = mutableListOf<HistoryWindow>()
+        val source: (HistoryWindow, HistoryRefresh) -> kotlinx.coroutines.flow.Flow<HistoryProgress> = { range, _ -> flow {
+            requests += range; emit(progress(range, true))
+        } }
+        controller.start("test", "custom", window, rolling = false, source = source)
+        runCurrent()
+        repeat(120) { controller.start("test", "custom", HistoryWindow(101L + it, window.until), rolling = false, source = source) }
+        assertEquals(listOf(window), requests)
+        assertEquals(window, controller.state.value.timeline)
+        controller.interaction(true); controller.refresh(); runCurrent()
+        assertEquals(window, controller.state.value.timeline)
+        controller.interaction(false); runCurrent()
+        val clipped = HistoryWindow(220, window.until)
+        assertEquals(listOf(window, clipped), requests)
+        assertEquals(clipped, controller.state.value.timeline)
+        assertEquals(clipped, controller.state.value.visible)
+        controller.stop()
+    }
+
     @Test fun `authoritative empty detail breaks the older overview line`() {
         val bounds = HistoryWindow(0, 20000)
         val points = (0L..20000L step 60).map { HistorySample(it, 20.0, 0) }

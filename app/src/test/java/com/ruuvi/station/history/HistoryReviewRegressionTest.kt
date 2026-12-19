@@ -15,6 +15,29 @@ class HistoryReviewRegressionTest {
     private val window = HistoryWindow(600, 900)
     private val local: HistoryLocalLoad = { _, _ -> HistoryLocalPage(emptyList(), null) }
 
+    @Test fun `adjacent pages preserve freshness when an intermediate response arrives last`() = runBlocking {
+        for (empty in listOf(false, true)) {
+            val root = folder.newFolder()
+            val cache = HistoryPageCache(root)
+            for ((bounds, time, value) in listOf(Triple(HistoryWindow(100, 199), 1000L, "01"),
+                Triple(HistoryWindow(200, 299), 3000L, if (empty) null else "03"),
+                Triple(HistoryWindow(200, 299), 2000L, "02"))) {
+                val rows = value?.let { listOf(HistoryReading(bounds.until, it, null)) }.orEmpty()
+                cache.save(HistoryPage(sensor, rows), HistoryQuery(sensor, bounds, HistoryMode.DENSE), bounds, scope, time)
+            }
+            val reopened = HistoryPageCache(root)
+            val bounds = HistoryWindow(100, 299)
+            val stream = HistoryStream(reopened, { error("Stored coverage must be reused") }, { 2_000_000L })
+            val rows = mutableListOf<HistoryReading>()
+            stream.read(sensor, bounds, scope, null) { page, _ -> rows += page.readings }
+            assertEquals(if (empty) listOf("01") else listOf("01", "03"), rows.sortedBy { it.timestamp }.map { it.data })
+            val plot = stream.snapshots(HistoryRequest(sensor, bounds, listOf("t"), scope, "v1"), null, local) {
+                mapOf("t" to it.data.toInt(16).toDouble())
+            }.toList().last().plot
+            assertEquals(if (empty) 1.0 else 3.0, plot.statistics.getValue("t").maximum, 0.0)
+        }
+    }
+
     @Test fun `slow decoding cannot settle seconds that were fresh when the server answered`() = runBlocking {
         var clock = 1_000_000L
         val cache = HistoryPageCache(folder.newFolder())

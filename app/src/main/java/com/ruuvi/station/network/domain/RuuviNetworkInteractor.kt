@@ -1,6 +1,8 @@
 package com.ruuvi.station.network.domain
 
 import com.ruuvi.station.app.ui.UiText
+import com.raizlabs.android.dbflow.sql.language.SQLite
+import com.ruuvi.station.database.tables.SensorSettings_Table
 import com.ruuvi.station.database.domain.SensorSettingsRepository
 import com.ruuvi.station.database.model.NetworkRequestType
 import com.ruuvi.station.database.tables.Alarm
@@ -181,7 +183,9 @@ class RuuviNetworkInteractor (
         sensorSettings?.let { sensorSettings ->
             if (!sensorSettings.networkSensor) {
                 sensorSettings.networkSensor = true
-                sensorSettings.update()
+                SQLite.update(SensorSettings::class.java)
+                    .set(SensorSettings_Table.networkSensor.eq(true))
+                    .where(SensorSettings_Table.id.eq(sensorId)).execute()
             }
 
             val networkRequest = NetworkRequest(NetworkRequestType.UPDATE_SENSOR, sensorId,

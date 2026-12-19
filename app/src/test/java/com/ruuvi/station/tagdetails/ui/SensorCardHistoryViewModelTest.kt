@@ -104,7 +104,7 @@ class SensorCardHistoryViewModelTest {
         Dispatchers.setMain(main)
         runBlocking {
             whenever(repository.access(any(), any(), any())).thenReturn(access)
-            whenever(repository.rollingWindow(any(), any())) doAnswer { it.getArgument(1) }
+            whenever(repository.exportWindow(any(), any(), any())) doAnswer { it.getArgument(1) }
         }
         whenever(repository.enabled()).thenReturn(true)
         whenever(repository.presets()).thenReturn(true)
@@ -286,8 +286,8 @@ class SensorCardHistoryViewModelTest {
 
     @Test fun `rolling export is anchored to server time and a selected range is exported as chosen`() = runBlocking {
         val day = 86400L
-        whenever(repository.rollingWindow(any(), any())) doAnswer {
-            it.getArgument<HistoryWindow>(1).let { drawn -> HistoryWindow(drawn.since + day, drawn.until + day) }
+        whenever(repository.exportWindow(any(), any(), any())) doAnswer {
+            it.getArgument<HistoryWindow>(1).let { drawn -> if (it.getArgument<Boolean>(2)) HistoryWindow(drawn.since + day, drawn.until + day) else drawn }
         }
         whenever(exporter.export(any(), any(), any())).thenReturn(mock<Uri>())
         val viewModel = viewModel()
@@ -301,7 +301,7 @@ class SensorCardHistoryViewModelTest {
         await { viewModel.historyState.value.let { it.timeline == chosen && it.overview?.complete == true } }
         withContext(main) { viewModel.exportToXlsx(sensor.id) }
         verifyBlocking(exporter) { export(access, chosen, true) }
-        verifyBlocking(repository, times(1)) { rollingWindow(any(), any()) }
+        verifyBlocking(repository, times(2)) { exportWindow(any(), any(), any()) }
         observer.cancelAndJoin()
     }
 

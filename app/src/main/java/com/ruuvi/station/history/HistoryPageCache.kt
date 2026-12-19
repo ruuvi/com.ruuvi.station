@@ -229,14 +229,14 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         open()
         PendingSave(query, scope, Cached(page, decoded?.key, decoded?.values), covered, nowMillis).commit()
     }
-    /** One atomic page replacement and its adjacent-page compaction, under [mutex]. */
+    /** Only pages with the same response time can share one freshness marker. */
     private inner class PendingSave(private val query: HistoryQuery, private val scope: String,
-                                    private var combined: Cached, private var bounds: HistoryWindow, private var created: Long) {
+                                    private var combined: Cached, private var bounds: HistoryWindow, private val created: Long) {
         private val sensorKey = hash(query.sensor)
         private val current = repairCoverage(scope, query.sensor, created)
         private val replaced = current.filter { it.mode == query.mode && it.created <= created && it.lower >= bounds.since && it.upper <= bounds.until }.toMutableSet()
         fun commit() {
-            for (entry in current.asReversed().filter { it.mode == query.mode && it.created <= created && it !in replaced }.take(32)) compact(entry)
+            for (entry in current.asReversed().filter { it.mode == query.mode && it.created == created && it !in replaced }.take(32)) compact(entry)
             val bytes = gson.toJson(combined).toByteArray(Charsets.UTF_8)
             require(bytes.size <= MAX_PAGE_BYTES)
             if (maximumBytes != null && bytes.size > maximumBytes) return
@@ -257,7 +257,7 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
             val joined = merged(older, combined, bounds) ?: return
             if (maximumBytes != null && gson.toJson(joined).toByteArray().size > maximumBytes) return
             combined = joined; bounds = HistoryWindow(lower, upper)
-            created = minOf(created, entry.created); replaced += entry
+            replaced += entry
         }
         private fun retained(addedBytes: Int): List<Entry> {
             val remaining = current.filterNot { it in replaced }.toMutableList()

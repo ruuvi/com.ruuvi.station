@@ -342,10 +342,31 @@ class HistoryDatabaseTest {
         }
         val access = fixture.repository.access(cloudSensor, cachedFirst = true)
         val drawn = HistoryWindow(phone - 3600, phone)
-        assertEquals(drawn, fixture.repository.rollingWindow(access, drawn))
+        assertEquals(drawn, fixture.repository.exportWindow(access, drawn, true))
         online = true
-        assertEquals(HistoryWindow(server - 3600, server), fixture.repository.rollingWindow(access, drawn))
+        assertEquals(HistoryWindow(server - 3600, server), fixture.repository.exportWindow(access, drawn, true))
     }
+    @Test fun `custom export clips to the current server allowance and rejects an expired selection`() = kotlinx.coroutines.runBlocking {
+        val server = 1_800_000_000L
+        val fixture = Fixture()
+        fixture.clock.observe(endpoint, httpDate(server))
+        val access = fixture.repository.access(cloudSensor, cachedFirst = true)
+        val earliest = server - 92 * 86400L
+        assertEquals(HistoryWindow(earliest, earliest + 60),
+            fixture.repository.exportWindow(access, HistoryWindow(earliest - 60, earliest + 60), false))
+        try {
+            fixture.repository.exportWindow(access, HistoryWindow(earliest - 120, earliest - 1), false)
+            fail("Expired selections cannot export stored rows")
+        } catch (_: HistoryFailure.ClockChanged) { }
+        fixture.repository.checkExportAccess(access)
+        com.ruuvi.station.database.domain.SensorSettingsRepository().updateHistoryAllowance(cloudSensor, 10)
+        try { fixture.repository.checkExportAccess(access); fail("Shortened plan must stop publication") }
+        catch (_: HistoryFailure.ClockChanged) { }
+        org.mockito.kotlin.whenever(fixture.tokens.getTokenInfo()).thenReturn(null)
+        try { fixture.repository.checkExportAccess(access); fail("Signed out export must stop publication") }
+        catch (_: HistoryFailure.Access) { }
+    }
+
     @Test fun `sign out and removed sensors leave no archive behind while the current session keeps its own`() = kotlinx.coroutines.runBlocking {
         val fixture = Fixture(); val removed = "FA:00:00:00:00:02"; val window = HistoryWindow(100, 200)
         val earlierLogin = HistoryPageCache.hash("${session.email}|earlier-token|$endpoint")

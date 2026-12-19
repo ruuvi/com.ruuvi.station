@@ -73,6 +73,8 @@ import java.io.IOException
 import java.util.Date
 import java.util.concurrent.TimeUnit
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class, sdk = [35])
 class NetworkDataSyncInteractorTest {
     private val progressiveHistory = mock<ProgressiveHistoryRepository>()
     private val preferencesRepository = mock<PreferencesRepository>()
@@ -114,6 +116,7 @@ class NetworkDataSyncInteractorTest {
 
     @Before
     fun setUp() {
+        com.raizlabs.android.dbflow.config.FlowManager.init(org.robolectric.RuntimeEnvironment.getApplication())
         whenever(networkInteractor.signedIn).thenReturn(true)
         whenever(networkInteractor.getEmail()).thenReturn(SYNC_USER_EMAIL)
         whenever(sensorSettingsRepository.getSensorSettings()).thenReturn(emptyList())
@@ -133,6 +136,9 @@ class NetworkDataSyncInteractorTest {
             )
         }
     }
+
+    @org.junit.After
+    fun tearDownDatabase() { com.raizlabs.android.dbflow.config.FlowManager.destroy() }
 
     @Test
     fun `signed out sync does not start work or mark sync in progress`() = runBlocking<Unit> {

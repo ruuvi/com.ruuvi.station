@@ -88,7 +88,7 @@ class TagInteractor constructor(
                 createDate = Date(),
                 name = MacAddressUtils.getDefaultName(sensorId, tag?.isAir())
             )
-            sensorSettings.save()
+            sensorSettings.insert()
             tagSettingsInteractor.setRandomDefaultBackgroundImage(sensorId, tag?.isAir() == true)
             sortingInteractor.addNewSensor(sensorId)
         }

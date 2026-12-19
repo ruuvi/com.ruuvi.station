@@ -719,7 +719,7 @@ class SensorCardViewModel(
             val window = historyState.value.timeline
             return if (access?.sensor == sensorId && window != null && access.days > 0 && progressiveHistory?.enabled() == true) {
                 // A timeline drawn before the first server response follows the phone clock.
-                val bounds = if (customHistory.value == null) progressiveHistory.rollingWindow(access, window) else window
+                val bounds = progressiveHistory.exportWindow(access, window, rolling = customHistory.value == null)
                 historyExporter?.export(access, bounds, xlsx)
             } else withContext(ioDispatcher) {
                 if (progressiveHistory?.enabled() == true && tagDetailsInteractor.getTagById(sensorId)?.networkSensor == true &&

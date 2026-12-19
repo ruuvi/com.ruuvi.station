@@ -78,6 +78,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
     private var reopening: HistoryRefresh? = null
     private var retryNotBefore = 0L
     private var rolling = true
+    private var selectedWindow: HistoryWindow? = null
     private var contextTask: Job? = null
     private var contextId = 0L
     private var contextNetwork = false
@@ -153,6 +154,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
 
     fun start(sensor: String, key: String, window: HistoryWindow, rolling: Boolean = true, preview: Preview = Preview(),
               source: (HistoryWindow, HistoryRefresh) -> Flow<HistoryProgress>) {
+        selectedWindow = window
         if (identity == key && mutable.value.sensor == sensor && mutable.value.timeline != null) return
         val changedSensor = mutable.value.sensor != sensor
         val retained = if (preview.preserve && !changedSensor) mutable.value.overview?.takeIf {
@@ -264,6 +266,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
             schedule()
             return
         }
+        trimSelectionForRefresh()
         val state = mutable.value; var window = state.visible ?: return
         if (!state.zoomed && rolling && state.overview?.complete == true && clock() / 1000 - window.until >= 60) {
             val until = clock() / 1000
@@ -271,6 +274,17 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
             if (!silent) mutable.value = state.copy(overview = state.overview.copy(window = window, complete = false), visible = window)
         }
         run(window, state.zoomed, silent, reportFailure)
+    }
+    /** The allowance can advance while a custom range stays open. Apply it on refresh,
+     * never on every poll or during a gesture, and retain the drawn line until replacement. */
+    private fun trimSelectionForRefresh() {
+        if (rolling) return
+        val state = mutable.value
+        val overview = state.overview ?: return
+        val window = selectedWindow?.intersect(overview.window) ?: return
+        if (window == overview.window) return
+        mutable.value = state.copy(overview = overview.copy(window = window, statisticsPartial = true),
+            visible = state.visible?.intersect(window) ?: window)
     }
     private fun run(window: HistoryWindow, detail: Boolean, silent: Boolean = false, reportFailure: Boolean = true) {
         if (activeGesture) return

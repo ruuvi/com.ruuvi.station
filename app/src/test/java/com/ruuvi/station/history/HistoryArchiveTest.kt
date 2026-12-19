@@ -193,7 +193,7 @@ class HistoryArchiveTest {
         val root = folder.newFolder(); val archive = HistoryPageCache(root)
         repeat(100) { index ->
             val window = HistoryWindow(index * 60L, index * 60L + 59)
-            archive.save(page(sensor, listOf(window.until)), HistoryQuery(sensor, window, HistoryMode.DENSE), window, scope, index.toLong())
+            archive.save(page(sensor, listOf(window.until)), HistoryQuery(sensor, window, HistoryMode.DENSE), window, scope, 1000)
         }
         val entries = HistoryPageCache(root).candidates(scope, sensor, 1000)
         assertEquals(1, entries.size); assertEquals(HistoryWindow(0, 5999), entries.single().window)
@@ -256,9 +256,12 @@ class HistoryArchiveTest {
         val reopened = updates.last().plot
         assertEquals(3L, reopened.readings); assertTrue(reopened.complete); assertFalse(reopened.statisticsPartial)
         assertEquals(listOf(synced - 7000, synced - 1800, synced - 1200), reopened.samples.getValue("t").map { it.timestamp })
-        // One hour, continued below each answered page as for any range.
-        assertEquals(HistoryWindow(now - HistoryRefresh.RECHECK_SECONDS, now), requests.first().window)
-        assertTrue(requests.all { it.window.since == now - HistoryRefresh.RECHECK_SECONDS })
+        // Recheck stale parts of the hour, preserving the newer response's freshness.
+        assertEquals(now, requests.first().window.until)
+        assertTrue(requests.any { synced - 1800 in it.window })
+        assertTrue(requests.all { it.window.since >= now - HistoryRefresh.RECHECK_SECONDS })
+        val freshlyChecked = HistoryWindow(synced + 601, now - HistoryRefresh.SETTLE_SECONDS)
+        assertTrue(requests.none { it.window.intersect(freshlyChecked) != null })
         // The answer is archived: the next tail refresh draws it without asking for that hour.
         gate = null; synchronized(requests) { requests.clear() }; val before = now; now += 60
         val next = load(HistoryRefresh(before + 1, now * 1000, networkSince = before + 1 - 2 * HistoryRefresh.SETTLE_SECONDS)).last().plot

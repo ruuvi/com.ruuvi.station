@@ -12,6 +12,8 @@ import com.ruuvi.station.database.domain.SensorHistoryRepository
 import com.ruuvi.station.database.domain.SensorSettingsRepository
 import com.ruuvi.station.database.domain.TagRepository
 import com.ruuvi.station.database.tables.SensorSettings
+import com.ruuvi.station.database.tables.SensorSettings_Table
+import com.raizlabs.android.dbflow.sql.language.SQLite
 import com.ruuvi.station.database.tables.TagSensorReading
 import com.ruuvi.station.database.tables.isAir
 import com.ruuvi.station.firebase.domain.FirebaseInteractor
@@ -541,7 +543,13 @@ class NetworkDataSyncInteractor (
             canShare = sensor.canShare
             this.subscriptionName = subscriptionName
 
-            update()
+            SQLite.update(SensorSettings::class.java)
+                .set(SensorSettings_Table.owner.eq(owner),
+                    SensorSettings_Table.networkSensor.eq(true),
+                    SensorSettings_Table.canShare.eq(canShare),
+                    SensorSettings_Table.subscriptionName.eq(subscriptionName),
+                    SensorSettings_Table.maxHistoryDays.eq(maxHistoryDays))
+                .where(SensorSettings_Table.id.eq(id)).execute()
         }
     }
 
@@ -667,9 +675,9 @@ class NetworkDataSyncInteractor (
     private fun syncBackgroundImage(sensor: SensorsDenseInfo, localSettings: SensorSettings) {
         if (!localSettings.networkSensor) {
             localSettings.networkSensor = true
-            com.raizlabs.android.dbflow.sql.language.SQLite.update(SensorSettings::class.java)
-                .set(com.ruuvi.station.database.tables.SensorSettings_Table.networkSensor.eq(true))
-                .where(com.ruuvi.station.database.tables.SensorSettings_Table.id.eq(sensor.sensor)).execute()
+            SQLite.update(SensorSettings::class.java)
+                .set(SensorSettings_Table.networkSensor.eq(true))
+                .where(SensorSettings_Table.id.eq(sensor.sensor)).execute()
         }
 
         if (localSettings.userBackground != null && sensor.lastUpdated < localSettings.backgroundTimestamp) {

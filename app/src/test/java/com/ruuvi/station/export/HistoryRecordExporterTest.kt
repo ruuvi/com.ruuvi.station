@@ -25,7 +25,7 @@ import java.util.zip.ZipFile
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class HistoryRecordExporterTest {
-    @Test fun `expiry removes only old completed exports preserving active and recent shares`() {
+    @Test fun `expiry removes completed and process death leftovers preserving recent shares`() {
         directory.mkdirs()
         val now = System.currentTimeMillis()
         fun make(name: String, age: Long): File = File(directory, java.util.UUID.randomUUID().toString()).apply {
@@ -34,9 +34,12 @@ class HistoryRecordExporterTest {
         val old = make("readings.csv", 8 * 86_400_000L)
         val recent = make("readings.xlsx", 86_400_000L)
         val pending = make("readings.csv.pending", 8 * 86_400_000L)
+        val pendingXlsx = make("readings.xlsx.pending", 8 * 86_400_000L)
+        val recentPending = make("readings.csv.pending", 1000)
         val unrelated = File(directory, "other").apply { mkdir(); File(this, "other.csv").writeText("keep") }
         pruneHistoryExports(directory, now)
-        assertFalse(old.exists()); assertTrue(recent.exists()); assertTrue(pending.exists()); assertTrue(unrelated.exists())
+        assertFalse(old.exists()); assertTrue(recent.exists()); assertFalse(pending.exists()); assertFalse(pendingXlsx.exists())
+        assertTrue(recentPending.exists()); assertTrue(unrelated.exists())
     }
 
     private lateinit var context: Context
@@ -109,6 +112,24 @@ class HistoryRecordExporterTest {
             assertTrue(task.isCancelled); assertTrue(directory.listFiles().orEmpty().isEmpty())
         }
     }
+    @Test fun `access is rechecked after the final writer closes and refusal discards the file`() = runBlocking {
+        whenever(history.records(eq(access), eq(window), any())) doSuspendableAnswer { call ->
+            call.getArgument<suspend (List<TagSensorReading>) -> Unit>(2)(rows)
+        }
+        for (xlsx in listOf(false, true)) {
+            doAnswer {
+                val pending = directory.walkTopDown().single { it.isFile }
+                assertTrue(pending.name.endsWith(".pending"))
+                if (xlsx) ZipFile(pending).use { assertNotNull(it.getEntry("xl/worksheets/sheet1.xml")) }
+                else assertTrue(pending.readText().endsWith("2000,23.0\n"))
+                throw HistoryFailure.ClockChanged()
+            }.whenever(history).checkExportAccess(access)
+            try { exporter().export(access, window, xlsx); fail("Changed access must not publish a URI") }
+            catch (_: HistoryFailure.ClockChanged) { }
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+        }
+    }
+
     @Test fun `missing sensor creates no file and concurrent exports wait then recover after cancellation`() = runBlocking {
         whenever(preparator.prepareStreamingExport(access.sensor)).thenReturn(null)
         try { exporter().export(access, window, false); fail() } catch (_: IllegalStateException) { }

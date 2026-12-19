@@ -244,16 +244,22 @@ class ProgressiveHistoryRepository(
         }
         if (!complete) throw HistoryFailure.Invalid() // Never publish an unverified tail as a complete export.
     }
-    /** The same duration ending at server time. Offline with no known server time the given
+    /** Clip the export at its start; rolling durations also end at server time.
+     * Offline with no known server time the given
      * window is kept; its newest, unsettled seconds still need the network to export. */
-    suspend fun rollingWindow(access: Access, window: HistoryWindow): HistoryWindow = withContext(ioDispatcher) {
+    suspend fun exportWindow(access: Access, window: HistoryWindow, rolling: Boolean): HistoryWindow = withContext(ioDispatcher) {
         val token = authorize(access).token
         if (transport.clock.serverMillis(access.endpoint) == null) try {
             refreshAllowance(access.sensor, access.endpoint, token, access.scope)
         } catch (_: java.io.IOException) { currentCoroutineContext().ensureActive() }
         val now = transport.clock.serverMillis(access.endpoint)?.div(1000) ?: return@withContext window
-        HistoryWindow(maxOf(0, now - (window.until - window.since)), now)
+        val allowed = HistoryWindow(maxOf(0, now - access.days * 86400L), now)
+        val selected = if (rolling) HistoryWindow(maxOf(0, now - (window.until - window.since)), now) else window
+        selected.intersect(allowed) ?: throw HistoryFailure.ClockChanged()
     }
+    /** Recheck after the writer closes, before an export becomes shareable. */
+    fun checkExportAccess(access: Access) { authorize(access) }
+
     // The cache suspends to acquire its mutex, but its file reads/writes/deletes are blocking.
     @Suppress("kotlin:S6311")
     suspend fun remove(access: Access) = withContext(ioDispatcher) { cache.remove(access.scope, access.sensor) }
