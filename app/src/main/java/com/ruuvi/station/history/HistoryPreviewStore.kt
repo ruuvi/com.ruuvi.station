@@ -32,9 +32,11 @@ class HistoryPreviewStore(private val root: File) {
     } catch (_: Exception) { false }
     private fun preview(snapshot: Snapshot?, window: HistoryWindow): HistoryPlot? {
         val plot = snapshot?.plot ?: return null
-        if (plot.window.until > window.until || plot.window.intersect(window) == null) return null
+        if (plot.window.intersect(window) == null) return null
         return plot.copy(window = window, samples = plot.samples.mapValues { (_, rows) -> rows.filter { it.timestamp in window } },
-            coverage = plot.coverage.mapNotNull { it.intersect(window) }, complete = false, statisticsPartial = true)
+            coverage = plot.coverage.mapNotNull { it.intersect(window) },
+            statistics = if (plot.window.until > window.until) emptyMap() else plot.statistics,
+            complete = false, statisticsPartial = true)
     }
     /** No file I/O: safe during the controller's first synchronous state update. */
     fun peek(scope: String, sensor: String, key: String, window: HistoryWindow): HistoryPlot? = synchronized(memoryLock) {
@@ -88,7 +90,42 @@ class HistoryPreviewStore(private val root: File) {
         } == 0
     }
     fun remove(scope: String, sensor: String) = discard(HistoryPageCache.hash(sensor), HistoryPageCache.hash(scope), null)
-    fun prune(sensor: String, cutoff: Long) = discard(HistoryPageCache.hash(sensor), null, cutoff)
+    /** Prepare bytes outside the plan transaction; publish files and memory only if it still permits pruning. */
+    fun prune(sensor: String, cutoff: Long, authorize: (() -> Unit) -> Boolean = { it(); true }): Boolean = synchronized(diskLock) {
+        val sensorKey = HistoryPageCache.hash(sensor)
+        val removal = Removal(sensorKey, null, cutoff)
+        val staged = PreviewPrune(removal)
+        try {
+            root.listFiles().orEmpty().filter { it.extension == "json" && it.name.startsWith("$sensorKey.") }.forEach(staged::prepare)
+            authorize {
+                staged.publish()
+                synchronized(memoryLock) {
+                    for ((key, item) in memory.toMap()) if (removal.matches(item)) {
+                        val clipped = removal.retained(item)
+                        if (clipped == null) memory.remove(key) else memory[key] = clipped
+                    }
+                }
+            }
+        } finally { staged.cleanup() }
+    }
+    private inner class PreviewPrune(private val removal: Removal) {
+        private val staged = linkedMapOf<File, File?>()
+        fun prepare(file: File) {
+            val item = try {
+                if (file.length() > 2 * 1024 * 1024) null else gson.fromJson(file.readText(), Snapshot::class.java)
+            } catch (_: Exception) { null }
+            if (item != null && !removal.matches(item)) return
+            val clipped = item?.let(removal::retained)
+            if (clipped == null) { staged[file] = null; return }
+            val temporary = File(file.parentFile, file.name + ".tmp")
+            staged[file] = temporary
+            temporary.writeText(gson.toJson(clipped))
+        }
+        fun publish() = staged.forEach { (file, temporary) ->
+            if (temporary == null) file.discard() else check(temporary.renameTo(file))
+        }
+        fun cleanup() = staged.values.filterNotNull().forEach { if (it.exists()) it.discard() }
+    }
     private fun discard(sensor: String, scope: String?, cutoff: Long?) = synchronized(diskLock) {
         val removal = Removal(sensor, scope, cutoff)
         synchronized(memoryLock) {

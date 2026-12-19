@@ -32,6 +32,28 @@ class ExportDataPreparatorTest {
     @Before fun setup() { FlowManager.init(RuntimeEnvironment.getApplication()) }
     @After fun cleanup() { FlowManager.destroy() }
 
+    @Test fun `concurrent legacy exports keep each files timestamps intact`() {
+        val context = mock<Context>()
+        whenever(context.getString(any())) doAnswer { "text${it.getArgument<Int>(0)}" }
+        val tags = mock<TagRepository>()
+        whenever(tags.getTagById(any())).thenReturn(RuuviTagEntity(id = sensor, temperature = 20.0, dataFormat = 5))
+        val history = mock<SensorHistoryRepository>()
+        whenever(history.getHistory(any(), any<Int>())) doAnswer { call ->
+            val day = if (call.getArgument<String>(0) == sensor) 100L else 20000L
+            (0..100).map { TagSensorReading(ruuviTagId = sensor, createdAt = Date((day * 86400 + it) * 1000), temperature = 20.0) }
+        }
+        val preparator = ExportDataPreparator(context, tags, history, mock<SensorSettingsRepository>(), mock<UnitsConverter>())
+        val ids = listOf(sensor, "FA:00:00:00:00:02")
+        val expected = ids.map { id -> preparator.prepareExportData(id)!!.rows.map { it.first() } }
+        val workers = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val results = (0 until 40).map { index -> workers.submit<List<Any?>> {
+                preparator.prepareExportData(ids[index % 2])!!.rows.map { it.first() }
+            } }
+            results.forEachIndexed { index, result -> assertEquals(expected[index % 2], result.get()) }
+        } finally { workers.shutdownNow() }
+    }
+
     @Test fun `a reading without humidity or pressure keeps every later value under its header`() {
         val context = mock<Context>()
         whenever(context.getString(any())) doAnswer { "text${it.getArgument<Int>(0)}" }

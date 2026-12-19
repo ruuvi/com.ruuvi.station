@@ -216,9 +216,8 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
 
     /** Backpressured traversal for export. No producer queue and at most one raw page in memory. */
     suspend fun read(sensor: String, window: HistoryWindow, scope: String, refresh: HistoryRefresh?,
-                     consume: suspend (HistoryPage, HistoryWindow) -> Unit) {
+                     consume: suspend (HistoryPage, HistoryWindow) -> Unit): Boolean =
         Reader(sensor, scope, refresh, consume).read(window)
-    }
 
     /** One [read]: the reusable archive and the position in the lane being traversed. */
     private inner class Reader(private val sensor: String, private val scope: String, private val refresh: HistoryRefresh?,
@@ -228,12 +227,13 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
         private val loader = HistoryPageLoader(load)
         private var reusable = emptyList<Pair<HistoryPageCache.Entry, Long>>()
         private var cursor = 0L
+        private val checkedCoverage = HistoryRanges()
 
         private suspend fun candidates() = cache.candidates(scope, sensor, now).mapNotNull { entry ->
             val upper = if (refresh != null && entry.created < refresh.startedMillis) min(entry.upper, refresh.since - 1) else entry.upper
             if (upper >= entry.lower) entry to upper else null
         }
-        suspend fun read(window: HistoryWindow) {
+        suspend fun read(window: HistoryWindow): Boolean {
             reusable = candidates()
             for (mode in HistoryMode.entries) {
                 val lane = laneOf(window, split, mode) ?: continue
@@ -243,6 +243,7 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
                     step(mode, lane.since)
                 }
             }
+            return checkedCoverage.missing(window).isEmpty()
         }
         private suspend fun step(mode: HistoryMode, lower: Long) {
             val matching = reusable.filter { it.second >= lower && it.first.lower <= cursor }
@@ -257,6 +258,7 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
             val start = max(max(lower, entry.lower), newerBoundary)
             val checked = HistoryWindow(start, cursor)
             consume(HistoryPage(sensor, cached.page.readings.filter { it.timestamp in checked }), checked)
+            checkedCoverage.insert(checked)
             cursor = start - 1
         }
         private suspend fun download(matching: List<Pair<HistoryPageCache.Entry, Long>>, mode: HistoryMode, lower: Long) {
@@ -268,7 +270,7 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
             val checked = HistoryWindow(page.readings.lastOrNull()?.timestamp ?: start, upper)
             persist(page, query, checked, scope)
             reusable = candidates()
-            consume(page, checked); cursor = checked.since - 1
+            consume(page, checked); checkedCoverage.insert(checked); cursor = checked.since - 1
         }
     }
 }

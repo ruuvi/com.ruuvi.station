@@ -178,10 +178,18 @@ class SensorCardViewModel(
             historySetupFailed.value = sensorId
             HistoryDiagnostics.failure("access", error)
             if (error is HistoryFailure.Access || error is HistoryFailure.Http && error.status in listOf(401, 403)) {
-                historyAccess?.takeIf { it.sensor == sensorId }?.let { repository.remove(it) } ?: repository.remove(sensorId)
+                val revoked = historyAccess?.takeIf { it.sensor == sensorId }
+                revoked?.let(repository::refuse)
+                // Removing access is immediate even when storage is unavailable. Cleanup
+                // can retry on the next allowance check; it must never keep the old graph drawn.
                 historyController.stop(clear = true)
                 historyExportJob?.cancel()
                 historyAccess = null; _historyAllowances.update { it - sensorId }
+                try { revoked?.let { repository.remove(it) } ?: repository.remove(sensorId) }
+                catch (cleanup: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    HistoryDiagnostics.failure("archive_cleanup", cleanup)
+                }
             }
         }
     }

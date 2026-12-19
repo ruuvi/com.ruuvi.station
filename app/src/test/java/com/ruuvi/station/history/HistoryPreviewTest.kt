@@ -83,6 +83,10 @@ class HistoryPreviewTest {
         assertEquals(listOf(200L), shifted.samples.getValue("t").map { it.timestamp })
         assertTrue(shifted.statisticsPartial); assertFalse(shifted.complete)
         assertEquals(listOf(HistoryWindow(150, 200)), shifted.coverage)
+        val clockBehind = store.peek(scope, sensor, "v1:10days", HistoryWindow(50, 150))!!
+        assertEquals(listOf(100L), clockBehind.samples.getValue("t").map { it.timestamp })
+        assertTrue(clockBehind.statistics.isEmpty())
+        assertTrue(clockBehind.statisticsPartial)
         store.prune(sensor, 150)
         val pruned = HistoryPreviewStore(root).read(scope, sensor, "v1:10days", HistoryWindow(150, 250))!!
         assertEquals(listOf(200L), pruned.samples.getValue("t").map { it.timestamp })

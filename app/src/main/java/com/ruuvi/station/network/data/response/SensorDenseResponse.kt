@@ -27,6 +27,7 @@ data class SensorsDenseInfo (
 
 data class SensorSubscription(
     // Nullable: Gson leaves an omitted or null primitive at 0, which retention reads as the free plan.
+    @field:com.google.gson.annotations.JsonAdapter(HistoryDaysAdapter::class)
     val maxHistoryDays: Int?,
     val maxResolutionMinutes: Int,
     val emailAlertAllowed: Boolean,
@@ -35,6 +36,17 @@ data class SensorSubscription(
 ) {
     /** Retention deletes by this number: one the server did not send, or a negative one, is unknown. */
     val historyDays get() = maxHistoryDays?.takeIf { it >= 0 }
+}
+
+/** This value authorizes deletion. Gson's usual numeric/string coercions are unsafe here. */
+class HistoryDaysAdapter : com.google.gson.TypeAdapter<Int?>() {
+    override fun read(reader: com.google.gson.stream.JsonReader): Int? {
+        if (reader.peek() != com.google.gson.stream.JsonToken.NUMBER) { reader.skipValue(); return null }
+        return try { java.math.BigDecimal(reader.nextString()).intValueExact().takeIf { it >= 0 } }
+        catch (_: ArithmeticException) { null }
+        catch (_: NumberFormatException) { null }
+    }
+    override fun write(writer: com.google.gson.stream.JsonWriter, value: Int?) { writer.value(value) }
 }
 
 data class SensorSettings(

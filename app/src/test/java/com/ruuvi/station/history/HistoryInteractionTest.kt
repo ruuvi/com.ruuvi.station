@@ -13,6 +13,60 @@ class HistoryInteractionTest {
         HistoryProgress(HistoryPlot(range, mapOf("t" to listOf(HistorySample(range.until, 20.0, 0))),
             coverage = listOf(range), complete = complete), fraction, 1, 0, downloading = !complete)
 
+    @Test fun `authoritative empty detail breaks the older overview line`() {
+        val bounds = HistoryWindow(0, 20000)
+        val points = (0L..20000L step 60).map { HistorySample(it, 20.0, 0) }
+        val overview = HistoryPlot(bounds, mapOf("t" to points), coverage = listOf(bounds), complete = true)
+        val detailBounds = HistoryWindow(5000, 15000)
+        val detail = HistoryPlot(detailBounds, emptyMap(), coverage = listOf(detailBounds), complete = true)
+        val groups = HistoryController.State(overview = overview, detail = detail, visible = detailBounds).groups("t")
+        val drawn = groups.flatten()
+        val left = drawn.last { it.timestamp < 5000 }; val right = drawn.first { it.timestamp > 15000 }
+        assertNotEquals(left.segment, right.segment)
+        assertFalse(drawn.any { it.timestamp in detailBounds })
+    }
+
+    @Test fun `explicit sync completed during scrolling refreshes immediately after the gesture`() = runTest {
+        val controller = HistoryController(this, clock = { 20000_000L })
+        var loads = 0
+        controller.start("test", "one", window) { range, policy -> flow {
+            if (policy.renderPoints > 400) return@flow
+            loads++; emit(progress(range, true))
+        } }
+        runCurrent()
+        controller.move(300.0, 600.0); advanceTimeBy(201); runCurrent()
+        val before = loads
+        controller.interaction(true); controller.refresh(); runCurrent()
+        assertEquals(before, loads)
+        controller.interaction(false); advanceTimeBy(201); runCurrent()
+        assertEquals(before + 1, loads)
+        assertEquals(HistoryWindow(300, 600), controller.state.value.visible)
+        controller.stop()
+    }
+
+    @Test fun `rolling refresh finishing during vertical scroll keeps the timeline coherent until release`() = runTest {
+        var now = window.until
+        var loads = 0
+        val gate = CompletableDeferred<Unit>()
+        val controller = HistoryController(this, clock = { now * 1000 })
+        controller.start("test", "one", window) { range, policy -> flow {
+            if (policy.renderPoints > 400) return@flow
+            if (++loads > 1) gate.await()
+            emit(progress(range, true))
+        } }
+        runCurrent(); now += 61
+        controller.refresh(silent = true); runCurrent()
+        controller.interaction(true); gate.complete(Unit); runCurrent()
+        assertEquals(window, controller.state.value.timeline)
+        assertEquals(window, controller.state.value.visible)
+        assertFalse(controller.state.value.zoomed)
+        controller.interaction(false); runCurrent()
+        assertEquals(now, controller.state.value.timeline!!.until)
+        assertEquals(controller.state.value.timeline, controller.state.value.visible)
+        assertFalse(controller.state.value.zoomed)
+        controller.stop()
+    }
+
     @Test fun `repeated silent refreshes stay tail only after archive gaps make statistics partial`() = runTest {
         var now = 100_000_000L
         val full = HistoryWindow(now - 730 * 86400L, now)

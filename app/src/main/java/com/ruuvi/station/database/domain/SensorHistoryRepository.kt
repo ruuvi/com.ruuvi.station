@@ -67,6 +67,20 @@ class SensorHistoryRepository(
         }
         return (if (cloud) serverMillis else deviceMillis)?.let { HistoryRetention.cutoffMillis(it, cloud, allowance) }
     }
+    /** Raw archives share the same plan-write lock as local SQL retention. A removed sensor,
+     * unknown plan or upgrade cannot authorize a cutoff captured before that change. */
+    internal fun authorizeArchivePrune(sensor: String, cutoff: Long, nowMillis: Long, publish: () -> Unit): Boolean {
+        val database = FlowManager.getDatabase(LocalDatabase::class.java).writableDatabase
+        database.beginTransaction()
+        try {
+            val exists = database.rawQuery("SELECT id FROM SensorSettings WHERE id = ?", arrayOf(sensor)).use { it.moveToFirst() }
+            val current = if (exists) retentionCutoff(database, sensor, nowMillis, nowMillis) else null
+            val allowed = current != null && current >= cutoff
+            if (allowed) publish()
+            database.setTransactionSuccessful()
+            return allowed
+        } finally { database.endTransaction() }
+    }
     private fun sensorsWithHistory(database: DatabaseWrapper): List<String?> {
         // Readings can outlive their settings. Include null IDs and seek once per sensor.
         val sensors = mutableListOf<String?>(null)

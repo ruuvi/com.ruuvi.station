@@ -28,8 +28,6 @@ class ExportDataPreparator(
     private val unitsConverter: UnitsConverter
 ) {
 
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-
     fun prepareExportData(sensorId: String): ExportData? {
         val tag = repository.getTagById(sensorId) ?: return null
         val sensorSettings = sensorSettingsRepository.getSensorSettings(sensorId)
@@ -54,7 +52,8 @@ class ExportDataPreparator(
         val isAir = dataFormatIsAir(dataFormat)
 
         val columns = buildColumns(tag, dataFormat, isAir)
-        val rows = readings.map { reading -> buildRow(tag, reading, dataFormat, isAir) }
+        val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+        val rows = readings.map { reading -> buildRow(tag, reading, dataFormat, isAir, formatter) }
 
         return ExportData(
             sensorName = sensorName,
@@ -166,7 +165,7 @@ class ExportDataPreparator(
         unitsConverter.getPressureValue(pressure, UnitType.PressureUnit.MmHg),
         unitsConverter.getPressureValue(pressure, UnitType.PressureUnit.InchHg))
 
-    private fun buildRow(tagEntity: RuuviTagEntity, reading: TagSensorReading, dataFormat: Int, isAir: Boolean, formatter: SimpleDateFormat = dateFormat,
+    private fun buildRow(tagEntity: RuuviTagEntity, reading: TagSensorReading, dataFormat: Int, isAir: Boolean, formatter: SimpleDateFormat,
                          humidity: Boolean = tagEntity.humidity != null,
                          pressure: Boolean = tagEntity.pressure != null): List<Any?> {
         val row = mutableListOf<Any?>()

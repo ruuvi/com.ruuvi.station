@@ -206,6 +206,20 @@ class SensorCardHistoryViewModelTest {
         nextObserver.cancelAndJoin(); nextCollector.cancelAndJoin()
     }
 
+    @Test fun `revoked access clears the graph even when archive cleanup fails`() = runBlocking {
+        val refused = AtomicBoolean()
+        whenever(repository.access(any(), any(), any())) doAnswer { if (refused.get()) throw HistoryFailure.Access() else access }
+        whenever(repository.remove(any<ProgressiveHistoryRepository.Access>())) doAnswer { throw java.io.IOException("Synthetic storage failure") }
+        val viewModel = viewModel()
+        val observer = launch(main) { viewModel.observeLongerHistory(sensor.id) }
+        await { viewModel.historyState.value.overview?.complete == true }
+        refused.set(true)
+        await { viewModel.historySetupError.value == sensor.id && viewModel.historyState.value.overview == null }
+        assertTrue(viewModel.historyAllowances.value.isEmpty())
+        assertTrue(observer.isActive)
+        observer.cancelAndJoin()
+    }
+
     @Test fun `a refused allowance empties the graph instead of drawing stored readings`() = runBlocking {
         whenever(details.getTagReadings(any())).thenReturn(listOf(TagSensorReading(createdAt = Date(now * 1000 - 60_000), temperature = 1.0)))
         val refused = AtomicBoolean()

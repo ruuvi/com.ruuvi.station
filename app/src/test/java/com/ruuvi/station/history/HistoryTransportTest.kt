@@ -43,8 +43,8 @@ class HistoryTransportTest {
             assertEquals(mapOf("sensor" to sensor,"since" to "9","until" to "10","limit" to "1500","sort" to "desc","mode" to "sparse", "authorization" to "Bearer synthetic"),requests.last())
         } finally { server.close(); worker.join(1000) }
     }
-    @Test fun `allowance that is not a whole nonnegative number is invalid and a large one is capped`() = runBlocking {
-        val values = listOf("-1", "1.5", "\"92\"", "null", "0", "92", "100000")
+    @Test fun `allowance retains custom owner days and rejects malformed or overflowing values`() = runBlocking {
+        val values = listOf("-1", "1.5", "\"92\"", "null", "0", "92", "100000", "2147483648")
         val server = ServerSocket(0)
         val worker = thread(isDaemon = true) {
             for (value in values) server.accept().use { socket ->
@@ -61,7 +61,7 @@ class HistoryTransportTest {
             val endpoint = "http://127.0.0.1:${server.localPort}/"
             val transport = HistoryTransport()
             val results = values.map { try { transport.allowance(sensor, endpoint, "synthetic") } catch (_: HistoryFailure.Invalid) { null } }
-            assertEquals(listOf(null, null, null, null, 0, 92, HistoryWindow.MAX_DAYS), results)
+            assertEquals(listOf(null, null, null, null, 0, 92, 100000, null), results)
         } finally { server.close(); worker.join(1000) }
     }
     @Test fun `malformed duplicate or out of window rows cannot mark coverage complete`() {

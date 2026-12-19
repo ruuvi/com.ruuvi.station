@@ -32,7 +32,7 @@ class HistoryDatabaseTest {
         .apply { timeZone = java.util.TimeZone.getTimeZone("GMT") }.format(Date(seconds * 1000))
 
     /** The real repository over the Robolectric database, with only the HTTP transport replaced. */
-    private inner class Fixture(wallMillis: Long = 1_700_000_000_000L, enabled: Boolean = true) {
+    private inner class Fixture(wallMillis: Long = 1_700_000_000_000L, enabled: Boolean = true, elapsed: () -> Long = { 0L }) {
         val archive = folder.newFolder()
         val clock = HistoryClock({ 0 }, { wallMillis })
         val transport = org.mockito.kotlin.mock<HistoryTransport>()
@@ -50,11 +50,101 @@ class HistoryDatabaseTest {
             org.mockito.kotlin.whenever(transport.clock).thenReturn(clock)
             com.ruuvi.station.database.tables.SensorSettings(id = cloudSensor, networkSensor = true, maxHistoryDays = 92).save()
             repository = ProgressiveHistoryRepository(context, tokens, preferences,
-                com.ruuvi.station.database.domain.SensorSettingsRepository(), local, flags, transport)
+                com.ruuvi.station.database.domain.SensorSettingsRepository(), local, flags, transport, elapsedMillis = elapsed)
         }
         fun pages() = HistoryPageCache(java.io.File(archive, "RuuviGraphHistory-v4"))
     }
     @After fun cleanup() { FlowManager.destroy() }
+    @Test fun `archive pruning rechecks upgraded unknown and removed plans before publishing`() {
+        val now = 1_800_000_000_000L
+        val cutoff = now - 10 * 86_400_000L
+        val repository = SensorHistoryRepository()
+        val settings = com.ruuvi.station.database.tables.SensorSettings(id = cloudSensor, networkSensor = true, maxHistoryDays = 10)
+        settings.save()
+        var commits = 0
+        assertTrue(repository.authorizeArchivePrune(cloudSensor, cutoff, now) { commits++ })
+        for (days in listOf(1096, null)) {
+            settings.maxHistoryDays = days; settings.update()
+            assertFalse(repository.authorizeArchivePrune(cloudSensor, cutoff, now) { commits++ })
+        }
+        settings.delete()
+        assertFalse(repository.authorizeArchivePrune(cloudSensor, cutoff, now) { commits++ })
+        assertEquals(1, commits)
+    }
+
+    @Test fun `custom owner retention remains larger than the three year graph selection cap`() = kotlinx.coroutines.runBlocking {
+        val fixture = Fixture()
+        fixture.clock.observe(endpoint, httpDate(1_800_000_000L))
+        org.mockito.kotlin.whenever(fixture.transport.allowance(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.any())).thenReturn(5000)
+        val access = fixture.repository.access(cloudSensor, fresh = true)
+        assertEquals(1096, access.days)
+        val settings = com.ruuvi.station.database.domain.SensorSettingsRepository().getSensorSettings(cloudSensor)
+        assertEquals(5000, settings!!.maxHistoryDays)
+    }
+
+    @Test fun `ordinary polls skip archive pruning but a changed allowance runs it immediately`() = kotlinx.coroutines.runBlocking {
+        var elapsed = 0L; var days = 92; var publications = 0
+        val fixture = Fixture(elapsed = { elapsed })
+        fixture.clock.observe(endpoint, httpDate(1_800_000_000))
+        org.mockito.kotlin.whenever(fixture.transport.allowance(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.any())) doAnswer { days }
+        org.mockito.kotlin.whenever(fixture.local.authorizeArchivePrune(org.mockito.kotlin.any(), org.mockito.kotlin.any(),
+            org.mockito.kotlin.any(), org.mockito.kotlin.any())) doAnswer {
+            publications++; it.getArgument<() -> Unit>(3).invoke(); true
+        }
+        fixture.repository.access(cloudSensor)
+        assertEquals(1, publications)
+        repeat(20) { elapsed += 1000; fixture.repository.access(cloudSensor) }
+        assertEquals(1, publications)
+        days = 30; fixture.repository.access(cloudSensor, fresh = true)
+        assertEquals(2, publications)
+        elapsed += 3_600_000; fixture.repository.access(cloudSensor)
+        assertEquals(3, publications)
+    }
+
+    @Test fun `allowance cooldown uses elapsed time through offline checks and server clock corrections`() = kotlinx.coroutines.runBlocking {
+        var elapsed = 0L; var online = false; var calls = 0
+        val fixture = Fixture(wallMillis = 1_900_000_000_000L, elapsed = { elapsed })
+        org.mockito.kotlin.whenever(fixture.transport.allowance(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.any())) doAnswer {
+            calls++
+            if (!online) throw java.io.IOException("offline")
+            fixture.clock.observe(endpoint, httpDate(1_800_000_000)); 92
+        }
+        repeat(20) { fixture.repository.access(cloudSensor); elapsed += 1000 }
+        assertEquals(1, calls)
+        online = true; fixture.repository.access(cloudSensor, fresh = true)
+        assertEquals(2, calls)
+        elapsed += 59_999; fixture.repository.access(cloudSensor); assertEquals(2, calls)
+        elapsed += 1; fixture.repository.access(cloudSensor); assertEquals(3, calls)
+    }
+
+    @Test fun `refused allowance survives graph reopening and clears only after a successful server check`() = kotlinx.coroutines.runBlocking {
+        val fixture = Fixture()
+        org.mockito.kotlin.whenever(fixture.transport.allowance(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.any())) doAnswer {
+            throw HistoryFailure.Http(403)
+        }
+        try { fixture.repository.access(cloudSensor, fresh = true); fail("Must refuse") } catch (_: HistoryFailure.Http) { }
+        org.mockito.kotlin.whenever(fixture.transport.allowance(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.any())) doAnswer {
+            throw java.io.IOException("offline")
+        }
+        try { fixture.repository.access(cloudSensor, cachedFirst = true); fail("Cached plan cannot reopen refused history") }
+        catch (_: java.io.IOException) { }
+        org.mockito.kotlin.whenever(fixture.transport.allowance(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.any())).thenReturn(92)
+        assertEquals(92, fixture.repository.access(cloudSensor, cachedFirst = true).days)
+    }
+
+    @Test fun `custom export cannot succeed with an unconfirmed future tail`() = kotlinx.coroutines.runBlocking {
+        val fixture = Fixture(); val now = 1_800_000_000L
+        fixture.clock.observe(endpoint, httpDate(now))
+        val access = fixture.repository.access(cloudSensor, cachedFirst = true)
+        org.mockito.kotlin.whenever(fixture.local.readHistoryPage(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.anyOrNull()))
+            .thenReturn(HistoryLocalPage(emptyList(), null))
+        org.mockito.kotlin.whenever(fixture.transport.load(org.mockito.kotlin.any(), org.mockito.kotlin.any(), org.mockito.kotlin.any())) doAnswer {
+            HistoryPage(cloudSensor, emptyList(), checkedUntil = now)
+        }
+        try { fixture.repository.records(access, HistoryWindow(now - 60, now + 60)) { }; fail("Incomplete export must fail") }
+        catch (_: HistoryFailure.Invalid) { }
+    }
+
     @Test fun `keyset pages preserve equal timestamp records without pulling another sensor`() {
         val database = FlowManager.getDatabase(LocalDatabase::class.java).writableDatabase
         database.beginTransaction()

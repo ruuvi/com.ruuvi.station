@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.foundation.background
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -134,6 +135,13 @@ class HistorySyncControlTest {
                 compose.onNodeWithTag("statistics").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 assertFalse("state=$state width=$size size=${layouts.single().size} paragraph=${layouts.single().multiParagraph.width}x${layouts.single().multiParagraph.height} font=${layouts.single().layoutInput.style.fontSize}", layouts.single().hasVisualOverflow)
                 assertEquals("Min: 1 Max: 9 Average: 4", layouts.single().layoutInput.text.text)
+                val semantics = compose.onNodeWithTag("statistics").fetchSemanticsNode().config
+                val description = semantics.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.StateDescription)
+                assertEquals(when (state) {
+                    com.ruuvi.station.history.HistoryStatisticsPhase.READY -> null
+                    com.ruuvi.station.history.HistoryStatisticsPhase.FAILED -> "Error"
+                    else -> "Updating..."
+                }, description)
                 // White photo beneath the actual history overlay is the brightest background.
                 val background = Color(0xE6001D1B).compositeOver(Color.White)
                 val text = layouts.single().layoutInput.style.color

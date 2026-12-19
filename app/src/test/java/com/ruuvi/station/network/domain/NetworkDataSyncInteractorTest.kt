@@ -1241,7 +1241,9 @@ class NetworkDataSyncInteractorTest {
             "subscription":{"maxResolutionMinutes":1,"emailAlertAllowed":true,"pushAlertAllowed":true,"subscriptionName":"pro"$allowance}}""",
             SensorsDenseInfo::class.java)
         for ((allowance, expected) in listOf("" to null, ""","maxHistoryDays":null""" to null, ""","maxHistoryDays":-1""" to null,
-            ""","maxHistoryDays":0""" to 0, ""","maxHistoryDays":731""" to 731)) {
+            ""","maxHistoryDays":"0"""" to null, ""","maxHistoryDays":0.5""" to null,
+            ""","maxHistoryDays":2147483648""" to null, ""","maxHistoryDays":true""" to null,
+            ""","maxHistoryDays":{}""" to null, ""","maxHistoryDays":0""" to 0, ""","maxHistoryDays":731""" to 731)) {
             // Stored as a paid plan: retention would cut it to ten days on a zero.
             val settings = stubSensor(parsed(allowance), localSettings().copy(maxHistoryDays = 92))
             syncAndJoin()

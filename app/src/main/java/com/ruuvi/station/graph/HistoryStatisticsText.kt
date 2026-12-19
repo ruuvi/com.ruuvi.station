@@ -9,6 +9,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.sp
@@ -30,7 +32,13 @@ internal fun HistoryStatisticsText(display: HistoryStatisticsDisplay, format: (D
         Spacer(modifier.height(rowHeight))
         return
     }
-    BasicText(values, modifier.height(rowHeight),
+    // Accessibility also distinguishes retained values; the visible row keeps its existing fade.
+    val state = when (display.phase) {
+        HistoryStatisticsPhase.READY -> null
+        HistoryStatisticsPhase.FAILED -> stringResource(R.string.error)
+        else -> stringResource(R.string.updating)
+    }
+    BasicText(values, modifier.height(rowHeight).semantics { if (state != null) stateDescription = state },
         style = style.copy(color = Color.White.copy(alpha = if (display.phase == HistoryStatisticsPhase.READY) .6f else .5f)),
         maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(9.sp, style.fontSize))
 }

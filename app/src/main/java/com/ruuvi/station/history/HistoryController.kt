@@ -68,6 +68,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
     private var timer: Job? = null
     private var activeGesture = false
     private var cleared = false
+    private var pendingRefresh: Boolean? = null
     private var pendingPlot: Pair<HistoryPlot, Boolean>? = null
     private var runningWindow: HistoryWindow? = null
     private var identity: String? = null
@@ -171,7 +172,7 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
     fun stop(clear: Boolean = false) {
         cleared = false
         generation++; runId++; contextTask?.cancel(); contextTask = null; contextWindow = null; task?.cancel(); task = null; timer?.cancel(); timer = null; activeGesture = false
-        pendingPlot = null; runningWindow = null
+        pendingPlot = null; pendingRefresh = null; runningWindow = null
         if (clear) { identity = null; source = null; mutable.value = State() }
         else { identity = null; mutable.value = mutable.value.copy(progress = null) }
     }
@@ -200,9 +201,15 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
     private fun settle() {
         pendingPlot?.let { (plot, detail) ->
             val state = mutable.value
-            mutable.value = if (detail) state.copy(detail = plot) else state.copy(overview = plot)
+            mutable.value = if (detail) state.copy(detail = plot) else state.copy(overview = plot,
+                visible = if (state.zoomed) state.visible else plot.window)
         }
         pendingPlot = null
+        pendingRefresh?.let { reportFailure ->
+            pendingRefresh = null
+            refresh(reportFailure = reportFailure)
+            return
+        }
         val state = mutable.value
         // Keep an unchanged in-flight request, including its producer and progress.
         if (task != null && runningWindow == state.visible) return
@@ -252,7 +259,11 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
     fun refresh(silent: Boolean = false, reportFailure: Boolean = true) {
         if (cleared && silent) return
         cleared = false
-        if (activeGesture) { schedule(); return }
+        if (activeGesture) {
+            if (!silent) pendingRefresh = pendingRefresh == true || reportFailure
+            schedule()
+            return
+        }
         val state = mutable.value; var window = state.visible ?: return
         if (!state.zoomed && rolling && state.overview?.complete == true && clock() / 1000 - window.until >= 60) {
             val until = clock() / 1000
@@ -346,11 +357,10 @@ class HistoryController(private val scope: CoroutineScope, private val previews:
         private fun settled(previous: State, plot: HistoryPlot): State {
             val retained = if (plot.complete && !plot.statisticsPartial) plot.statistics
                 else previous.retainedStatistics + plot.statistics
-            return previous.copy(retainedStatistics = retained, error = 0, failed = false,
-                visible = if (silent && !detail) window else previous.visible)
+            return previous.copy(retainedStatistics = retained, error = 0, failed = false)
         }
         private fun placed(old: State, plot: HistoryPlot, progress: Float?) = if (detail) old.copy(detail = plot, progress = progress)
-            else old.copy(overview = plot, progress = progress)
+            else old.copy(overview = plot, progress = progress, visible = if (old.zoomed) old.visible else plot.window)
         private fun finish() {
             task = null; runningWindow = null; schedule()
             if (detail) prepareContext(network = true) else reopening = null
@@ -404,6 +414,15 @@ private fun retryAfter(error: Exception): Long? = when (error) {
 private class HistoryStitch(private val plots: List<HistoryPlot>, private val bounds: HistoryWindow, private val metric: String) {
     private data class Located(val sample: HistorySample, val source: Int)
     private val coverage = HistoryRanges()
+    private val empty = plots.flatMapIndexed { index, plot ->
+        val populated = HistoryRanges()
+        plot.samples[metric].orEmpty().groupBy { it.segment }.values.forEach {
+            populated.insert(HistoryWindow(it.first().timestamp, it.last().timestamp))
+        }
+        val newer = HistoryRanges()
+        plots.drop(index + 1).flatMap { it.coverage }.forEach(newer::insert)
+        plot.coverage.flatMap(populated::missing).flatMap(newer::missing)
+    }
 
     fun groups(): List<List<HistorySample>> {
         val points = points()
@@ -451,6 +470,8 @@ private class HistoryStitch(private val plots: List<HistoryPlot>, private val bo
             else range.until - range.since <= 3600 || continuous.any {
                 it.since <= range.since && it.until >= range.until
             }
-        return contiguous && coverage.missing(range).isEmpty()
+        return contiguous && coverage.missing(range).isEmpty() && empty.none {
+            minOf(it.until, range.until) - maxOf(it.since, range.since) >= 3600
+        }
     }
 }

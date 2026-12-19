@@ -175,8 +175,10 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
     suspend fun candidates(scope: String, sensor: String, nowMillis: Long): List<Entry> = mutex.withLock {
         open()
         // Clock corrections must never hide already downloaded raw readings.
-        repairCoverage(scope, sensor, nowMillis)
-            .sortedWith(compareBy<Entry> { if (it.mode == HistoryMode.DENSE) 0 else 1 }.thenByDescending { it.created })
+        repairCoverage(scope, sensor, nowMillis).asReversed()
+            // A newer authoritative answer replaces older rows, including an empty answer.
+            // Density only breaks ties when both versions were fetched together.
+            .sortedWith(compareByDescending<Entry> { it.created }.thenBy { if (it.mode == HistoryMode.DENSE) 0 else 1 })
     }
     private fun load(entry: Entry, sensor: String): Cached? {
         require(entry.sensor == hash(sensor))
@@ -232,16 +234,17 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
                                     private var combined: Cached, private var bounds: HistoryWindow, private var created: Long) {
         private val sensorKey = hash(query.sensor)
         private val current = repairCoverage(scope, query.sensor, created)
-        private val replaced = current.filter { it.mode == query.mode && it.lower >= bounds.since && it.upper <= bounds.until }.toMutableSet()
+        private val replaced = current.filter { it.mode == query.mode && it.created <= created && it.lower >= bounds.since && it.upper <= bounds.until }.toMutableSet()
         fun commit() {
-            for (entry in current.asReversed().filter { it.mode == query.mode && it !in replaced }.take(32)) compact(entry)
+            for (entry in current.asReversed().filter { it.mode == query.mode && it.created <= created && it !in replaced }.take(32)) compact(entry)
             val bytes = gson.toJson(combined).toByteArray(Charsets.UTF_8)
             require(bytes.size <= MAX_PAGE_BYTES)
             if (maximumBytes != null && bytes.size > maximumBytes) return
             val remaining = retained(bytes.size)
             val entry = Entry(UUID.randomUUID().toString(), scope, sensorKey, query.mode, bounds.since, bounds.until, created, bytes.size.toLong())
             atomic(file(entry), bytes)
-            commit(scope, sensorKey, remaining + entry)
+            try { commit(scope, sensorKey, remaining + entry) }
+            catch (error: Exception) { file(entry).discard(); throw error }
             replaced.forEach { file(it).discard() }
         }
         private fun compact(entry: Entry) {
@@ -269,9 +272,9 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
         }
     }
     /** Trim raw rows, prepared values and coverage together, across saved session scopes. */
-    suspend fun prune(sensor: String, cutoff: Long) = mutex.withLock {
+    suspend fun prune(sensor: String, cutoff: Long, authorize: (() -> Unit) -> Boolean = { it(); true }): Boolean = mutex.withLock {
         open()
-        previews.prune(sensor, cutoff)
+        if (!previews.prune(sensor, cutoff, authorize)) return@withLock false
         val sensorKey = hash(sensor)
         for (scopeDirectory in root.listFiles().orEmpty().filter { it.isDirectory }) {
             val dir = File(scopeDirectory, sensorKey)
@@ -279,19 +282,39 @@ class HistoryPageCache(private val root: File, private val maximumBytes: Long? =
             val current = buckets[dir] ?: decodeIndex(File(dir, INDEX_NAME))
             val expired = current.filter { it.lower < cutoff }
             if (expired.isEmpty()) continue
-            val updated = current.filterNot { it in expired }.toMutableList()
-            for (entry in expired) if (entry.upper >= cutoff) {
-                val old = load(entry, sensor) ?: continue
-                val keep = old.page.readings.indices.filter { old.page.readings[it].timestamp >= cutoff }
-                val trimmed = Cached(old.page.copy(readings = keep.map { old.page.readings[it] }),
-                    old.decoderKey, old.values?.let { values -> keep.map { values[it] } })
-                val bytes = gson.toJson(trimmed).toByteArray(Charsets.UTF_8)
-                val next = entry.copy(id = UUID.randomUUID().toString(), lower = cutoff, bytes = bytes.size.toLong())
-                atomic(file(next), bytes); updated += next
-            }
-            commit(expired.first().scope, sensorKey, updated)
-            expired.forEach { file(it).discard() }
+            if (!pruneEntries(sensor, cutoff, current, expired, authorize)) return@withLock false
         }
+        true
+    }
+    private fun pruneEntries(sensor: String, cutoff: Long, current: List<Entry>, expired: List<Entry>,
+                             authorize: (() -> Unit) -> Boolean): Boolean {
+        val staged = mutableListOf<Entry>()
+        var committed = false
+        try {
+            // Encoding/reading pages is outside the database's short plan transaction.
+            val replacements = expired.associateWith { entry ->
+                if (entry.upper >= cutoff) stageTrim(entry, sensor, cutoff)?.also(staged::add) else null
+            }
+            // Index order breaks timestamp ties, so trimming must preserve it.
+            val updated = current.mapNotNull { if (it in replacements) replacements[it] else it }
+            val allowed = authorize {
+                commit(expired.first().scope, hash(sensor), updated)
+                // A database transaction can fail after this file index was published.
+                // Its referenced pages must survive even when authorization then throws.
+                committed = true
+            }
+            return allowed
+        } finally { (if (committed) expired else staged).forEach { file(it).discard() } }
+    }
+    private fun stageTrim(entry: Entry, sensor: String, cutoff: Long): Entry? {
+        val old = load(entry, sensor) ?: return null
+        val keep = old.page.readings.indices.filter { old.page.readings[it].timestamp >= cutoff }
+        val trimmed = Cached(old.page.copy(readings = keep.map { old.page.readings[it] }),
+            old.decoderKey, old.values?.let { values -> keep.map { values[it] } })
+        val bytes = gson.toJson(trimmed).toByteArray(Charsets.UTF_8)
+        val next = entry.copy(id = UUID.randomUUID().toString(), lower = cutoff, bytes = bytes.size.toLong())
+        atomic(file(next), bytes)
+        return next
     }
     /** Whether any downloaded history, current or awaiting import, is on this device. */
     fun exists() = root.isDirectory || legacyRoot?.isDirectory == true

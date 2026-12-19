@@ -19,6 +19,110 @@ class HistoryArchiveTest {
     private val decode: HistoryDecode = { mapOf("t" to 20.0) }
     private fun page(sensor: String, times: List<Long>) = HistoryPage(sensor, times.map { HistoryReading(it, "00", null) })
 
+    @Test fun `delayed older responses never replace newer readings or empty coverage`() = runBlocking {
+        for (empty in listOf(false, true)) {
+            val archive = HistoryPageCache(folder.newFolder())
+            val bounds = HistoryWindow(100, 300)
+            val query = HistoryQuery(sensor, bounds, HistoryMode.DENSE)
+            archive.save(HistoryPage(sensor, if (empty) emptyList() else listOf(HistoryReading(200, "02", null))), query, bounds, scope, 2000)
+            archive.save(HistoryPage(sensor, listOf(HistoryReading(200, "01", null))), query, bounds, scope, 1000)
+            val rows = mutableListOf<HistoryReading>()
+            val complete = HistoryStream(archive, { error("Already covered") }, { 3_000_000L }).read(sensor, bounds, scope, null) { page, _ -> rows += page.readings }
+            assertTrue(complete)
+            assertEquals(if (empty) emptyList() else listOf("02"), rows.map { it.data })
+        }
+    }
+
+    @Test fun `equal timestamp write order survives pruning and restart`() = runBlocking {
+        val root = folder.newFolder(); val archive = HistoryPageCache(root)
+        for ((bounds, value) in listOf(HistoryWindow(100, 1700) to "01", HistoryWindow(1000, 2600) to "02")) {
+            val rows = (0 until 1500).reversed().map { HistoryReading(bounds.since + it, value, null) }
+            archive.save(HistoryPage(sensor, rows), HistoryQuery(sensor, bounds, HistoryMode.DENSE), bounds, scope, 3000)
+        }
+        archive.prune(sensor, 500)
+        val rows = mutableListOf<HistoryReading>()
+        val complete = HistoryStream(HistoryPageCache(root), { error("Already covered") }, { 4_000_000L })
+            .read(sensor, HistoryWindow(1000, 1100), scope, null) { page, _ -> rows += page.readings }
+        assertTrue(complete); assertEquals(101, rows.size); assertTrue(rows.all { it.data == "02" })
+    }
+
+    @Test fun `failed index publication removes only the unpublished page`() = runBlocking {
+        val root = folder.newFolder(); val archive = HistoryPageCache(root)
+        val bounds = HistoryWindow(100, 200); val query = HistoryQuery(sensor, bounds, HistoryMode.DENSE)
+        archive.save(page(sensor, listOf(200)), query, bounds, scope, 1000)
+        val index = root.walkTopDown().single { it.name == "index.json" }
+        val original = index.readBytes(); check(index.delete()); check(index.mkdir()); File(index, "block").writeText("blocked")
+        try { archive.save(page(sensor, listOf(200)), query, bounds, scope, 2000); fail("Expected publication failure") }
+        catch (_: Exception) { }
+        check(index.deleteRecursively()); index.writeBytes(original)
+        assertEquals(2, index.parentFile!!.listFiles()!!.count { it.extension == "json" })
+        val reopened = HistoryPageCache(root); val entry = reopened.candidates(scope, sensor, 3000).single()
+        assertNotNull(reopened.read(entry, sensor))
+    }
+
+    @Test fun `failure after publishing a pruned index never removes its replacement pages`() = runBlocking {
+        val root = folder.newFolder()
+        val archive = HistoryPageCache(root)
+        val bounds = HistoryWindow(100, 200)
+        archive.save(page(sensor, listOf(200, 100)), HistoryQuery(sensor, bounds, HistoryMode.DENSE), bounds, scope, 1000)
+        var publications = 0
+        try {
+            archive.prune(sensor, 150) { publish ->
+                publish()
+                if (++publications == 2) throw java.io.IOException("Synthetic transaction completion failure")
+                true
+            }
+            fail("Expected transaction completion to fail")
+        } catch (_: java.io.IOException) { }
+        val reopened = HistoryPageCache(root)
+        val entry = reopened.candidates(scope, sensor, 1000).single()
+        assertEquals(HistoryWindow(150, 200), entry.window)
+        assertEquals(listOf(200L), reopened.read(entry, sensor)!!.page.readings.map { it.timestamp })
+        assertEquals(2, root.walkTopDown().count { it.isFile && it.extension == "json" })
+    }
+
+    @Test fun `pruning denied after preparation preserves archive and both disk and memory previews`() = runBlocking {
+        val root = folder.newFolder()
+        val archive = HistoryPageCache(root)
+        val bounds = HistoryWindow(100, 200)
+        archive.save(page(sensor, listOf(200, 100)), HistoryQuery(sensor, bounds, HistoryMode.DENSE), bounds, scope, 1000)
+        val plot = HistoryPlot(bounds, mapOf("t" to listOf(HistorySample(100, 1.0, 0), HistorySample(200, 2.0, 0))),
+            coverage = listOf(bounds), complete = true)
+        archive.previews.save(scope, sensor, "v", plot)
+        fun files() = root.walkTopDown().filter { it.isFile }.associate { it.relativeTo(root).path to it.readText() }
+        val before = files()
+        assertFalse(archive.prune(sensor, 150) { false })
+        assertEquals(before, files())
+        assertEquals(2, archive.previews.peek(scope, sensor, "v", bounds)!!.samples.getValue("t").size)
+        // Preview preparation may succeed, then a plan upgrade can refuse the raw index commit.
+        var checks = 0
+        assertFalse(archive.prune(sensor, 150) { publish -> if (++checks == 1) { publish(); true } else false })
+        val entry = archive.candidates(scope, sensor, 1000).single()
+        assertEquals(bounds, entry.window)
+        assertEquals(listOf(200L, 100L), archive.read(entry, sensor)!!.page.readings.map { it.timestamp })
+        assertTrue(root.walkTopDown().none { it.extension == "tmp" })
+        assertEquals(1, root.walkTopDown().count { it.name.matches(Regex("[0-9a-f-]{36}\\.json")) })
+        assertTrue(archive.prune(sensor, 150))
+        val retained = archive.candidates(scope, sensor, 1000).single()
+        assertEquals(HistoryWindow(150, 200), retained.window)
+        assertEquals(listOf(200L), archive.read(retained, sensor)!!.page.readings.map { it.timestamp })
+    }
+
+    @Test fun `newer sparse response wins over dense archive for graph and export even when empty`() = runBlocking {
+        for (replacement in listOf(emptyList(), listOf(150L))) {
+            val archive = HistoryPageCache(folder.newFolder())
+            val bounds = HistoryWindow(100, 200)
+            archive.save(page(sensor, listOf(200, 100)), HistoryQuery(sensor, bounds, HistoryMode.DENSE), bounds, scope, 1000)
+            archive.save(page(sensor, replacement), HistoryQuery(sensor, bounds, HistoryMode.SPARSE), bounds, scope, 2000)
+            val stream = HistoryStream(archive, { error("Covered history must not be downloaded") }, { 3_000_000L })
+            val plot = stream.snapshots(HistoryRequest(sensor, bounds, listOf("t"), scope, "v"), null, local, decode).last().plot
+            assertEquals(replacement.sorted(), plot.samples["t"].orEmpty().map { it.timestamp })
+            val exported = mutableListOf<Long>()
+            stream.read(sensor, bounds, scope, null) { page, _ -> exported += page.readings.map { it.timestamp } }
+            assertEquals(replacement, exported)
+        }
+    }
+
     @Test fun `three year A B A navigation and app restart reuse archive then request only the unsettled tail`() = runBlocking {
         val root = folder.newFolder()
         var now = 1_800_000_000L

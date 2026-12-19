@@ -85,8 +85,9 @@ class HistoryTransport(private val client: OkHttpClient = OkHttpClient.Builder()
             val sensors = json.getAsJsonObject("data").getAsJsonArray("sensors")
             val item = sensors.firstOrNull { it.asJsonObject.get("sensor").asString.equals(sensor, true) } ?: throw HistoryFailure.Access()
             val days = integer(item.asJsonObject.getAsJsonObject("subscription").get("maxHistoryDays"))
-            if (days < 0) throw HistoryFailure.Invalid()
-            minOf(days, HistoryWindow.MAX_DAYS.toLong()).toInt()
+            if (days < 0 || days > Int.MAX_VALUE) throw HistoryFailure.Invalid()
+            // Keep the owner's full retention policy. Access clamps only graph selection.
+            days.toInt()
         } catch (e: HistoryFailure.Access) { throw e }
         catch (_: Exception) { throw HistoryFailure.Invalid() }
     }
