@@ -7,6 +7,7 @@ import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.bluetooth.BluetoothInteractor
 import com.ruuvi.station.dashboard.DashboardTapAction
 import com.ruuvi.station.dashboard.DashboardType
+import com.ruuvi.station.dashboard.domain.DashboardSensorLink
 import com.ruuvi.station.dashboard.domain.SensorsSortingInteractor
 import com.ruuvi.station.feature.domain.RuntimeBehavior
 import com.ruuvi.station.feature.data.FeatureFlag
@@ -303,6 +304,18 @@ class DashboardActivityViewModel(
     }
 
     fun isCustomOrderEnabled() = sortingInteractor.isCustomOrderEnabled()
+
+    /**
+     * The sensor an opened link names, with the id this app stores it under.
+     * Null when the link names no sensor or the sensor is not in the app.
+     */
+    fun findLinkedSensor(link: String?): DashboardSensorLink? {
+        val sensorLink = DashboardSensorLink.parse(link) ?: return null
+        val sensor = _sensorsList.value
+            .firstOrNull { it.id.equals(sensorLink.sensorId, ignoreCase = true) }
+            ?: return null
+        return sensorLink.copy(sensorId = sensor.id)
+    }
 
     fun getDefaultImageResource(sensor: RuuviTag): Int {
         return imageInteractor.getDefaultBackgroundById(sensor.defaultBackground, sensor.isAir())

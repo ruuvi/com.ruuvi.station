@@ -8,6 +8,7 @@ import com.ruuvi.station.calibration.domain.CalibrationViewModelArgs
 import com.ruuvi.station.calibration.ui.CalibrateHumidityViewModel
 import com.ruuvi.station.calibration.ui.CalibratePressureViewModel
 import com.ruuvi.station.calibration.ui.CalibrateTemperatureViewModel
+import com.ruuvi.station.dashboard.ui.DashboardActivityViewModel
 import com.ruuvi.station.settings.ui.AlertNotificationsSettingsViewModel
 import com.ruuvi.station.settings.ui.AppSettingsListViewModel
 import com.ruuvi.station.settings.ui.AppearanceSettingsViewModel
@@ -42,6 +43,7 @@ class UiTestApplication : Application(), DIAware {
     lateinit var developerSettingsViewModel: DeveloperSettingsViewModel
     lateinit var globalUnitsAndResolutionViewModel: GlobalUnitsAndResolutionViewModel
     lateinit var shareSensorViewModel: ShareSensorViewModel
+    lateinit var dashboardViewModel: DashboardActivityViewModel
 
     override fun onCreate() {
         super.onCreate()
@@ -71,5 +73,6 @@ class UiTestApplication : Application(), DIAware {
         bindProvider { developerSettingsViewModel }
         bindProvider { globalUnitsAndResolutionViewModel }
         bind<ShareSensorViewModel>() with factory { _: String -> shareSensorViewModel }
+        bindProvider { dashboardViewModel }
     }
 }

@@ -142,6 +142,10 @@ class DashboardActivity : NfcActivity(), DIAware {
 
         observeSyncStatus()
 
+        // A recreated activity still holds the link it was started with, so only a
+        // first creation opens the sensor that link names.
+        if (savedInstanceState == null) openLinkedSensor(intent)
+
         setContent {
             var bluetoothCheckReady by remember {
                 mutableStateOf(false)
@@ -339,6 +343,21 @@ class DashboardActivity : NfcActivity(), DIAware {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openLinkedSensor(intent)
+    }
+
+    /**
+     * Opens the sensor an alert email link names, on the card or on the tab the link names.
+     * Any other intent, and a sensor that is not in the app, leaves the dashboard as it is.
+     */
+    private fun openLinkedSensor(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val link = dashboardViewModel.findLinkedSensor(intent.dataString) ?: return
+        SensorCardActivity.start(this, link.sensorId, link.openType)
     }
 
     private fun observeSyncStatus() {
