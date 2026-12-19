@@ -18,7 +18,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Date
@@ -231,7 +230,7 @@ class ProgressiveHistoryRepository(
                 previewKey = previewKey,
                 initialLocal = { HistoryLocalPreview.load(window, metrics, localLoad) }))
         }
-    }.onEach { authorize(access) }.flowOn(ioDispatcher)
+    }.onEach { authorize(access) }.historyFlowOn(ioDispatcher)
 
     suspend fun records(access: Access, window: HistoryWindow, consume: suspend (List<TagSensorReading>) -> Unit) = withContext(ioDispatcher) {
         authorize(access)

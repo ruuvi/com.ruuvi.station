@@ -13,6 +13,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.toList
 import okhttp3.Interceptor
@@ -302,6 +303,33 @@ class HistoryClockTest {
         try { stream.snapshots(HistoryRequest(sensor, HistoryWindow(1, 400), listOf("t"), scope, "v"), null, local, decode).toList(updates); fail() }
         catch (_: HistoryFailure.Http) { }
         assertTrue(updates.any { it.plot.readings == 2L })
+    }
+
+    @Test fun `an immediate failure drains the cached plot even while its collector is busy`() = runBlocking {
+        val root = folder.newFolder(); legacy(root, HistoryWindow(1, 300), listOf(200, 100))
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val failed = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val updates = mutableListOf<HistoryProgress>()
+        val stream = HistoryStream(HistoryPageCache(root), {
+            started.await(); failed.complete(Unit); throw HistoryFailure.Http(400)
+        }, { 400_000 })
+        try {
+            stream.snapshots(HistoryRequest(sensor, HistoryWindow(1, 400), listOf("t"), scope, "v"),
+                null, { range, cursor -> started.await(); local(range, cursor) }, decode,
+                previewKey = null, initialLocal = { HistoryPlot(HistoryWindow(1, 400)) })
+                .historyFlowOn(kotlinx.coroutines.Dispatchers.IO) // The repository also crosses a background boundary.
+                .collect { update ->
+                    updates += update
+                    if (updates.size == 1) {
+                        started.complete(Unit)
+                        failed.await()
+                        kotlinx.coroutines.delay(50)
+                    }
+                }
+            fail("The network failure still has to reach the caller")
+        } catch (_: HistoryFailure.Http) { }
+        assertEquals(0L, updates.first().plot.readings)
+        assertEquals(2L, updates.last().plot.readings)
     }
 
     @Test fun `export never saves or consumes unconfirmed future coverage`() = runBlocking {

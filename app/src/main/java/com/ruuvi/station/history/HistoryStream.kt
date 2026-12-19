@@ -1,12 +1,15 @@
 package com.ruuvi.station.history
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlin.math.max
@@ -50,7 +53,7 @@ class HistoryStream(private val cache: HistoryPageCache, private val load: suspe
             ?.let { cache.previews.read(request.scope, request.sensor, it, request.window) }
         savedPreview?.let { emit(HistoryProgress(it, 0f, 0, 0, preview = true)) }
         Snapshots(request, refresh, local, decode, savedPreview, this).emitAll(previewKey, initialLocal)
-    }.flowOn(Dispatchers.IO).buffer(Channel.CONFLATED)
+    }.historyFlowOn(Dispatchers.IO)
 
     /** One collection of [snapshots] after its saved preview: the state its steps share. */
     private inner class Snapshots(private val request: HistoryRequest, private val refresh: HistoryRefresh?,
@@ -286,4 +289,15 @@ private fun laneOf(window: HistoryWindow, split: Long, mode: HistoryMode): Histo
     val lower = if (mode == HistoryMode.DENSE) max(window.since, split + 1) else window.since
     val upper = if (mode == HistoryMode.SPARSE) min(window.until, split) else window.until
     return if (lower <= upper) HistoryWindow(lower, upper) else null
+}
+
+/** Drain the latest cached plot before reporting a producer failure. Ordinary flowOn
+ * cancels its channel on failure and can discard that plot while the UI is busy. */
+internal fun Flow<HistoryProgress>.historyFlowOn(dispatcher: CoroutineDispatcher): Flow<HistoryProgress> = flow {
+    var failure: Throwable? = null
+    this@historyFlowOn.catch { error ->
+        currentCoroutineContext().ensureActive()
+        failure = error
+    }.flowOn(dispatcher).buffer(Channel.CONFLATED).collect { emit(it) }
+    failure?.let { throw it }
 }
