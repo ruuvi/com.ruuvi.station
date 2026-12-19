@@ -99,12 +99,7 @@ class HistoryPreviewStore(private val root: File) {
             root.listFiles().orEmpty().filter { it.extension == "json" && it.name.startsWith("$sensorKey.") }.forEach(staged::prepare)
             authorize {
                 staged.publish()
-                synchronized(memoryLock) {
-                    for ((key, item) in memory.toMap()) if (removal.matches(item)) {
-                        val clipped = removal.retained(item)
-                        if (clipped == null) memory.remove(key) else memory[key] = clipped
-                    }
-                }
+                removal.applyMemory()
             }
         } finally { staged.cleanup() }
     }
@@ -128,12 +123,7 @@ class HistoryPreviewStore(private val root: File) {
     }
     private fun discard(sensor: String, scope: String?, cutoff: Long?) = synchronized(diskLock) {
         val removal = Removal(sensor, scope, cutoff)
-        synchronized(memoryLock) {
-            for ((key, item) in memory.toMap()) if (removal.matches(item)) {
-                val clipped = removal.retained(item)
-                if (clipped == null) memory.remove(key) else memory[key] = clipped
-            }
-        }
+        removal.applyMemory()
         root.listFiles().orEmpty().filter { it.extension == "json" && it.name.startsWith("$sensor.") }
             .forEach(removal::apply)
     }
@@ -147,6 +137,12 @@ class HistoryPreviewStore(private val root: File) {
                 samples = item.plot.samples.mapValues { (_, rows) -> rows.filter { it.timestamp >= cutoff } },
                 statistics = emptyMap(), coverage = item.plot.coverage.mapNotNull { it.intersect(range) },
                 readings = 0, statisticsPartial = true))
+        }
+        fun applyMemory() = synchronized(memoryLock) {
+            for ((key, item) in memory.toMap()) if (matches(item)) {
+                val clipped = retained(item)
+                if (clipped == null) memory.remove(key) else memory[key] = clipped
+            }
         }
         fun apply(file: File) {
             try {

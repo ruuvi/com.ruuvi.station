@@ -234,6 +234,8 @@ class ProgressiveHistoryRepository(
         val now = transport.clock.serverMillis(access.endpoint)?.div(1000) ?: return@withContext window
         HistoryWindow(maxOf(0, now - (window.until - window.since)), now)
     }
+    // The cache suspends to acquire its mutex, but its file reads/writes/deletes are blocking.
+    @Suppress("kotlin:S6311")
     suspend fun remove(access: Access) = withContext(ioDispatcher) { cache.remove(access.scope, access.sensor) }
     /** Delete a cloud sensor's downloaded pages and previews in the current session. It needs
      * neither the feature switched on nor an allowance: Clear and refused access also apply
