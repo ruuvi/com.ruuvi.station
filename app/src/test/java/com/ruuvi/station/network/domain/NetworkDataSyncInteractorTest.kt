@@ -1,5 +1,6 @@
 package com.ruuvi.station.network.domain
 
+import com.ruuvi.station.history.ProgressiveHistoryRepository
 import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.bluetooth.contract.FoundRuuviTag
 import com.ruuvi.station.calibration.domain.CalibrationInteractor
@@ -72,7 +73,10 @@ import java.io.IOException
 import java.util.Date
 import java.util.concurrent.TimeUnit
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(application = android.app.Application::class, sdk = [35])
 class NetworkDataSyncInteractorTest {
+    private val progressiveHistory = mock<ProgressiveHistoryRepository>()
     private val preferencesRepository = mock<PreferencesRepository>()
     // Avoid creating relaxed DBFlow model mocks for absent tags.
     private val tagRepository = mock<TagRepository>()
@@ -107,10 +111,12 @@ class NetworkDataSyncInteractorTest {
         subscriptionInfoSyncInteractor = subscriptionSyncInteractor,
         decodeMeasurement = decodeMeasurement,
         fileUri = { fileUriFor(it) },
+        progressiveHistory = progressiveHistory,
     )
 
     @Before
     fun setUp() {
+        com.raizlabs.android.dbflow.config.FlowManager.init(org.robolectric.RuntimeEnvironment.getApplication())
         whenever(networkInteractor.signedIn).thenReturn(true)
         whenever(networkInteractor.getEmail()).thenReturn(SYNC_USER_EMAIL)
         whenever(sensorSettingsRepository.getSensorSettings()).thenReturn(emptyList())
@@ -130,6 +136,9 @@ class NetworkDataSyncInteractorTest {
             )
         }
     }
+
+    @org.junit.After
+    fun tearDownDatabase() { com.raizlabs.android.dbflow.config.FlowManager.destroy() }
 
     @Test
     fun `signed out sync does not start work or mark sync in progress`() = runBlocking<Unit> {
@@ -1190,6 +1199,87 @@ class NetworkDataSyncInteractorTest {
             limit = 250,
             mode = SensorDataMode.MIXED,
             )) }
+    }
+
+    @Test
+    fun `longer history login and account refresh retain latest values without a second history download`() = runBlocking<Unit> {
+        whenever(progressiveHistory.enabled()).thenReturn(true)
+        val sensor = subscribedSensor().copy(subscription = subscribedSensor().subscription.copy(maxHistoryDays = 1096),
+            measurements = listOf(measurement(3L)))
+        val settings = stubSensor(sensor)
+        repeat(2) { syncAndJoin() }
+        verifyBlocking(networkInteractor, never()) { getSensorData(any()) }
+        verify(sensorSettingsRepository, never()).updateNetworkHistoryLastSync(any(), any())
+        verify(tagRepository, times(2)).activateSensor(argThat { createdAt == Date(3_000L) })
+        assertEquals(1096, settings.maxHistoryDays)
+        verifyBlocking(subscriptionSyncInteractor, times(2)) { syncSubscriptionInfo() }
+        verifyBlocking(applicationSettings, times(2)) { updateSettingsFromNetwork() }
+    }
+
+    @Test
+    fun `disabling longer history keeps main on-demand loading without restoring login backfill`() = runBlocking<Unit> {
+        whenever(progressiveHistory.enabled()).thenReturn(true)
+        stubSensor(subscribedSensor())
+        syncAndJoin()
+        whenever(progressiveHistory.enabled()).thenReturn(false)
+        syncAndJoin()
+        verifyBlocking(networkInteractor, never()) { getSensorData(any()) }
+        assertTrue(syncHistory())
+        verifyBlocking(networkInteractor, times(1)) { getSensorData(any()) }
+    }
+
+    @Test
+    fun `longer history free plan keeps latest readings locally without cloud backfill`() = runBlocking<Unit> {
+        whenever(progressiveHistory.enabled()).thenReturn(true)
+        stubSensor(denseSensor().copy(measurements = listOf(measurement(3L))))
+        syncAndJoin()
+        verify(sensorHistoryRepository, times(1)).bulkInsert(eq(SYNC_SENSOR_ID), argThat { single().createdAt == Date(3_000L) })
+        verifyBlocking(networkInteractor, never()) { getSensorData(any()) }
+        verify(sensorSettingsRepository, never()).updateNetworkHistoryLastSync(any(), any())
+    }
+
+    @Test
+    fun `an allowance the server did not send is stored as unknown and only an explicit zero as the free plan`() = runBlocking<Unit> {
+        // Parsed as the API client parses it: Gson leaves an omitted or null primitive at zero.
+        fun parsed(allowance: String) = com.google.gson.Gson().fromJson("""{"sensor":"$SYNC_SENSOR_ID","owner":"$SYNC_USER_EMAIL",
+            "name":"Cloud sensor","picture":"","public":false,"canShare":true,"offsetTemperature":0,"offsetHumidity":0,
+            "offsetPressure":0,"measurements":[],"alerts":[],"lastUpdated":200,"sharedTo":[],"sharedToPending":[],
+            "subscription":{"maxResolutionMinutes":1,"emailAlertAllowed":true,"pushAlertAllowed":true,"subscriptionName":"pro"$allowance}}""",
+            SensorsDenseInfo::class.java)
+        for ((allowance, expected) in listOf("" to null, ""","maxHistoryDays":null""" to null, ""","maxHistoryDays":-1""" to null,
+            ""","maxHistoryDays":"0"""" to null, ""","maxHistoryDays":0.5""" to null,
+            ""","maxHistoryDays":2147483648""" to null, ""","maxHistoryDays":true""" to null,
+            ""","maxHistoryDays":{}""" to null, ""","maxHistoryDays":0""" to 0, ""","maxHistoryDays":731""" to 731)) {
+            // Stored as a paid plan: retention would cut it to ten days on a zero.
+            val settings = stubSensor(parsed(allowance), localSettings().copy(maxHistoryDays = 92))
+            syncAndJoin()
+            assertEquals(allowance, expected, settings.maxHistoryDays)
+            // Metadata-only updates must preserve the allowance committed by its ordered writer.
+            val newer = spy(localSettings().copy(maxHistoryDays = 92))
+            doReturn(true).whenever(newer).update()
+            newer.updateFromNetwork(parsed(allowance))
+            assertEquals(allowance, 92, newer.maxHistoryDays)
+        }
+    }
+
+    @Test fun `delayed account response preserves the plan already refreshed by the graph`() = runBlocking {
+        val response = denseSensor().copy(lastUpdated = 500)
+        val saved = stubSensor(response, localSettings().copy(maxHistoryDays = 92))
+        val started = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        whenever(networkInteractor.getSensorDenseLastData(any())) doSuspendableAnswer {
+            started.complete(Unit); release.await(); denseResponse(response)
+        }
+        val sync = interactor.syncNetworkData()
+        withTimeout(5000) { started.await() }
+        com.ruuvi.station.history.HistoryAllowanceUpdates.begin().use { newer ->
+            newer.apply(SYNC_SENSOR_ID) { fresh -> assertTrue(fresh); saved.maxHistoryDays = 1096 }
+        }
+        release.complete(Unit); withTimeout(5000) { sync.join() }
+        assertSame(NetworkSyncEvent.Success, interactor.lastResult)
+        assertEquals(1096, saved.maxHistoryDays)
+        assertEquals(500, saved.lastUpdated)
+        verify(progressiveHistory).schedulePruning()
+        verifyBlocking(progressiveHistory, never()) { pruneCache(any()) }
     }
 
     private suspend fun syncAndJoin(expectSuccess: Boolean = true) {

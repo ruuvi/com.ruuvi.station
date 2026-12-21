@@ -14,6 +14,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.Date
+import org.mockito.kotlin.*
 
 /** The sync's and the history download's timestamps, against a real SQLite database. */
 @RunWith(RobolectricTestRunner::class)
@@ -50,6 +51,51 @@ class SensorSettingsSyncTimestampsTest {
         repository.updateNetworkHistoryLastSync(SENSOR_ID, Date(10_000L))
 
         assertNull(repository.getSensorSettings(SENSOR_ID))
+    }
+
+    @Test
+    fun `unrelated settings writers cannot restore an allowance from a stale row`() {
+        SensorSettings(SENSOR_ID, Date(0), maxHistoryDays = 10).insert()
+        val stale = repository.getSensorSettings(SENSOR_ID)!!
+        val writer = spy(repository)
+        doReturn(stale).whenever(writer).getSensorSettings(SENSOR_ID)
+        repository.updateHistoryAllowance(SENSOR_ID, 1096)
+        val writes = listOf<() -> Unit>(
+            { writer.updateSensorName(SENSOR_ID, "Renamed") },
+            { writer.setSensorTemperatureCalibrationOffset(SENSOR_ID, 2.0) },
+            { writer.clearTemperatureCalibration(SENSOR_ID) },
+            { writer.setSensorPressureCalibrationOffset(SENSOR_ID, 3.0) },
+            { writer.clearPressureCalibration(SENSOR_ID) },
+            { writer.setSensorHumidityOffset(SENSOR_ID, 4.0) },
+            { writer.clearHumidityCalibration(SENSOR_ID) },
+            { writer.setDefaultSensorBackground(SENSOR_ID, 1) },
+            { writer.updateSensorBackground(SENSOR_ID, "local", 2, null) },
+            { writer.updateNetworkBackground(SENSOR_ID, "network") },
+            { writer.setSensorOwner(SENSOR_ID, "synthetic@example.invalid", true) },
+            { writer.updateLastSync(SENSOR_ID, Date(123)) },
+            { writer.clearLastSync(SENSOR_ID) },
+            { writer.setSensorFirmware(SENSOR_ID, "1.0") },
+            { writer.updateUseDefaultSensorOrder(SENSOR_ID, false, 100) },
+            { writer.newDisplayOrder(SENSOR_ID, "temperature", 100) },
+            { writer.newDescription(SENSOR_ID, "Description", 100) },
+            { stale.updateImageUrlFromNetwork("synthetic.png") }
+        )
+        writes.forEach { write ->
+            write()
+            assertEquals(1096, repository.getSensorSettings(SENSOR_ID)!!.maxHistoryDays)
+        }
+        val stored = repository.getSensorSettings(SENSOR_ID)!!
+        assertEquals("Renamed", stored.name)
+        assertEquals("Description", stored.description)
+        assertEquals("synthetic.png", stored.imageUrl)
+        val info = com.ruuvi.station.network.data.response.SensorsDenseInfo(SENSOR_ID,
+            "synthetic@example.invalid", "Cloud name", "", false, false, 1.0, 2.0, 3.0,
+            emptyList(), emptyList(), 200,
+            com.ruuvi.station.network.data.response.SensorSubscription(10, 1, false, false, "Basic"),
+            null, emptyList(), emptyList())
+        stale.updateFromNetwork(info)
+        assertEquals(1096, repository.getSensorSettings(SENSOR_ID)!!.maxHistoryDays)
+        assertEquals("Cloud name", repository.getSensorSettings(SENSOR_ID)!!.name)
     }
 
     private companion object {

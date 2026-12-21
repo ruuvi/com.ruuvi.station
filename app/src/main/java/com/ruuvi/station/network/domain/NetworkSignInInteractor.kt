@@ -21,6 +21,7 @@ class NetworkSignInInteractor (
     private val sensorSettingsRepository: SensorSettingsRepository,
     private val pushRegisterInteractor: PushRegisterInteractor,
     private val preferencesRepository: PreferencesRepository,
+    private val progressiveHistory: com.ruuvi.station.history.ProgressiveHistoryRepository? = null,
 ) {
     fun signIn(token: String, email: String, onResult: (UiText?) -> Unit) {
         networkInteractor.verifyUser(token, email) { response ->
@@ -53,6 +54,8 @@ class NetworkSignInInteractor (
                         tagRepository.deleteSensorAndRelatives(sensor.id)
                     }
                 }
+                // The token is gone: no session can read the downloaded history again.
+                progressiveHistory?.removeObsolete()
             }
             stopJob.join()
             withContext(Dispatchers.Main){
