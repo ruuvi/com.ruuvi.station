@@ -1,6 +1,8 @@
 package com.ruuvi.station.bluetooth
 
 import android.app.Application
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.raizlabs.android.dbflow.config.FlowManager
@@ -138,7 +140,7 @@ class DefaultOnTagFoundListenerTest {
         assertEquals(listOf(SENSOR_ID, SENSOR_ID), refreshedSensors)
         verify(dataForwardingSender, times(2)).sendData(any(), eq(settings))
         verify(repository, org.mockito.kotlin.times(3)).updateTag(any())
-        verify(alarmCheckInteractor, times(3)).checkAlarmsForSensor(any(), eq(settings), eq(false))
+        verify(alarmCheckInteractor, times(3)).checkAlarmsForSensor(any(), eq(settings))
     }
 
     @Test
@@ -186,9 +188,7 @@ class DefaultOnTagFoundListenerTest {
 
         verify(automaticGattSyncInteractor).syncIfEligible(SENSOR_ID, null, false, true)
         verify(repository, never()).updateTag(any())
-        // The cloud handles the other alerts; only those without a cloud code are checked here.
-        verify(alarmCheckInteractor, never()).checkAlarmsForSensor(anyOrNull(), anyOrNull(), eq(false))
-        verify(alarmCheckInteractor).checkAlarmsForSensor(any(), eq(settings), eq(true))
+        verify(alarmCheckInteractor, never()).checkAlarmsForSensor(anyOrNull(), anyOrNull())
         assertTrue(persistedReadings.isEmpty())
     }
 
@@ -236,7 +236,7 @@ class DefaultOnTagFoundListenerTest {
         val settings = SensorSettings(id = SENSOR_ID, lastSync = Date(500L))
         whenever(repository.getTagById(SENSOR_ID)).thenReturn(RuuviTagEntity(id = SENSOR_ID))
         whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
-        whenever(alarmCheckInteractor.checkAlarmsForSensor(any(), eq(settings), eq(false))).thenThrow(IllegalStateException())
+        whenever(alarmCheckInteractor.checkAlarmsForSensor(any(), eq(settings))).thenThrow(IllegalStateException())
         val listener = listener().apply { isForeground = true }
 
         listener.onTagFound(tag(dataFormat = AIR_DATA_FORMAT))
@@ -251,19 +251,47 @@ class DefaultOnTagFoundListenerTest {
     }
 
     @Test
-    fun `legacy air format updates sensor and alarms without saving history`() {
+    fun `legacy air readings are forwarded at the normal interval without saving history`() {
+        setExtendedAdvertisingSupport(false)
         val settings = SensorSettings(id = SENSOR_ID)
         whenever(repository.getTagById(SENSOR_ID)).thenReturn(RuuviTagEntity(id = SENSOR_ID))
         whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
         val listener = listener()
 
-        listener.onTagFound(tag(dataFormat = 0xF0))
+        listener.onTagFound(tag(dataFormat = 0x06, pm25 = 2.5))
+        scope.advanceUntilIdle()
+        listener.onTagFound(tag(dataFormat = 0x06, pm25 = 3.0))
+        scope.advanceUntilIdle()
+        now += 61_000L
+        listener.onTagFound(tag(dataFormat = 0xF0, pm25 = 4.0))
         scope.advanceUntilIdle()
 
-        verify(repository).updateTag(any())
-        verify(alarmCheckInteractor).checkAlarmsForSensor(any(), eq(settings), eq(false))
+        verify(dataForwardingSender).sendData(argThat { dataFormat == 0x06 && pm25 == 2.5 }, eq(settings))
+        verify(dataForwardingSender).sendData(argThat { dataFormat == 0xF0 && pm25 == 4.0 }, eq(settings))
+        verify(dataForwardingSender, times(2)).sendData(any(), eq(settings))
+        verify(repository, times(3)).updateTag(any())
+        verify(alarmCheckInteractor, times(3)).checkAlarmsForSensor(any(), eq(settings))
         assertTrue(persistedReadings.isEmpty())
-        verifyNoInteractions(dataForwardingSender)
+        assertTrue(refreshedSensors.isEmpty())
+    }
+
+    @Test
+    fun `extended air reading is forwarded and saved after legacy readings`() {
+        val settings = SensorSettings(id = SENSOR_ID)
+        whenever(repository.getTagById(SENSOR_ID)).thenReturn(RuuviTagEntity(id = SENSOR_ID))
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
+        val listener = listener()
+
+        listener.onTagFound(tag(dataFormat = 0x06, pm25 = 2.5))
+        scope.advanceUntilIdle()
+        now += 61_000L
+        listener.onTagFound(tag(dataFormat = 0xE1, pm1 = 1.0, pm25 = 2.5, pm4 = 3.0, pm10 = 4.0))
+        scope.advanceUntilIdle()
+
+        verify(dataForwardingSender).sendData(argThat { dataFormat == 0x06 && pm25 == 2.5 }, eq(settings))
+        verify(dataForwardingSender).sendData(argThat { dataFormat == 0xE1 && pm1 == 1.0 }, eq(settings))
+        assertEquals(1, persistedReadings.size)
+        assertEquals(listOf(SENSOR_ID), refreshedSensors)
     }
 
     @Test
@@ -276,6 +304,73 @@ class DefaultOnTagFoundListenerTest {
         scope.advanceUntilIdle()
 
         verify(sensorHistoryRepository, times(1)).removeOlderThan(GlobalSettings.historyLengthHours)
+    }
+
+    @Test
+    fun `legacy air packets are dropped when extended advertising is supported`() {
+        setExtendedAdvertisingSupport(true)
+        val listener = listener()
+
+        listener.onTagFound(tag(dataFormat = 0x06))
+        listener.onTagFound(tag(dataFormat = 0xF0))
+        scope.advanceUntilIdle()
+
+        verifyNoInteractions(repository, alarmCheckInteractor, dataForwardingSender)
+        assertTrue(persistedReadings.isEmpty())
+    }
+
+    @Test
+    fun `legacy air reading can be forwarded when the Bluetooth adapter is unavailable`() {
+        val manager = mock<BluetoothManager>()
+        whenever(context.getSystemService(BluetoothManager::class.java)).thenReturn(manager)
+        val settings = SensorSettings(id = SENSOR_ID)
+        whenever(repository.getTagById(SENSOR_ID)).thenReturn(RuuviTagEntity(id = SENSOR_ID))
+        whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
+
+        listener().onTagFound(tag(dataFormat = 0x06, pm25 = 2.5))
+        scope.advanceUntilIdle()
+
+        verify(dataForwardingSender).sendData(argThat { dataFormat == 0x06 && pm25 == 2.5 }, eq(settings))
+    }
+
+    @Test
+    fun `extended advertising support is read from the adapter only once`() {
+        setExtendedAdvertisingSupport(true)
+        val listener = listener()
+
+        repeat(3) { listener.onTagFound(tag(dataFormat = 0x06)) }
+        scope.advanceUntilIdle()
+
+        verify(context, times(1)).getSystemService(BluetoothManager::class.java)
+        verifyNoInteractions(repository, dataForwardingSender)
+    }
+
+    @Test
+    fun `support is not cached while Bluetooth is off`() {
+        val manager = mock<BluetoothManager>()
+        val adapter = mock<BluetoothAdapter>()
+        whenever(context.getSystemService(BluetoothManager::class.java)).thenReturn(manager)
+        whenever(manager.adapter).thenReturn(adapter)
+        whenever(adapter.isEnabled).thenReturn(false, true)
+        whenever(adapter.isLeExtendedAdvertisingSupported).thenReturn(true)
+        whenever(repository.getTagById(SENSOR_ID)).thenReturn(null)
+        val listener = listener()
+
+        listener.onTagFound(tag(dataFormat = 0x06))
+        scope.advanceUntilIdle()
+        listener.onTagFound(tag(dataFormat = 0x06))
+        scope.advanceUntilIdle()
+
+        verify(repository, times(1)).saveTag(any())
+    }
+
+    private fun setExtendedAdvertisingSupport(supported: Boolean) {
+        val manager = mock<BluetoothManager>()
+        val adapter = mock<BluetoothAdapter>()
+        whenever(context.getSystemService(BluetoothManager::class.java)).thenReturn(manager)
+        whenever(manager.adapter).thenReturn(adapter)
+        whenever(adapter.isEnabled).thenReturn(true)
+        whenever(adapter.isLeExtendedAdvertisingSupported).thenReturn(supported)
     }
 
     private fun listener(

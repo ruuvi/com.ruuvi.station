@@ -203,7 +203,7 @@ fun ChartViewPrototype(
                         text = if (unitType is UnitType.AirQuality || unitType is UnitType.MouldRisk) {
                             "/100"
                         } else {
-                            stringResource(unitType.unit)
+                            unitsConverter.getUnitStringForUnitType(unitType)
                         },
                         color = RuuviStationTheme.colors.buttonText
                     )

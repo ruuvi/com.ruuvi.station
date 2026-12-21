@@ -158,6 +158,7 @@ class NetworkDataSyncInteractor (
             try {
                 Timber.d("Sync job started")
                 sendSyncEvent(NetworkSyncEvent.InProgress)
+                networkApplicationSettings.uploadChangedAppLanguage()
                 Timber.d("executeScheduledRequests")
                 networkRequestExecutor.executeScheduledRequests()
 

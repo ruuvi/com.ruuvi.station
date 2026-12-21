@@ -1,5 +1,9 @@
 package com.ruuvi.station.bluetooth
 
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.os.Build
 import com.ruuvi.station.alarm.domain.AlarmCheckInteractor
 import com.ruuvi.station.app.preferences.GlobalSettings
 import com.ruuvi.station.app.preferences.PreferencesRepository
@@ -16,7 +20,6 @@ import com.ruuvi.station.database.tables.isAir
 import com.ruuvi.station.dataforwarding.domain.DataForwardingSender
 import com.ruuvi.station.util.extensions.logData
 import com.ruuvi.station.widgets.update.WidgetRefreshScheduler
-import android.content.Context
 import kotlinx.coroutines.*
 import timber.log.Timber
 import java.util.Date
@@ -47,7 +50,11 @@ class DefaultOnTagFoundListener(
     private val lastLogged = ConcurrentHashMap<String, Long>()
     private var lastCleanedDate: Long = currentTimeMillis()
 
+    @Volatile
+    private var extendedAdvertisingSupported: Boolean? = null
+
     override fun onTagFound(tag: FoundRuuviTag) {
+        if (tag.dataFormat in legacyAirDataformats && supportsExtendedAdvertising()) return
         Timber.d("onTagFound: ${tag.logData()}")
         saveReading(RuuviTagEntity(tag))
         cleanUpOldData()
@@ -68,8 +75,8 @@ class DefaultOnTagFoundListener(
                     try {
                         if (!shouldSkipForCloudMode(sensorSettings)) {
                             repository.updateTag(ruuviTag)
-                            if (sensorSettings != null && ruuviTag.dataFormat !in legacyAirDataformats) {
-                                saveFavoriteReading(ruuviTag, sensorSettings)
+                            if (sensorSettings != null) {
+                                processFavoriteReading(sensorId, ruuviTag, sensorSettings)
                             }
                             sensorSettings?.let {
                                 alarmCheckInteractor.checkAlarmsForSensor(ruuviTag, sensorSettings)
@@ -97,17 +104,22 @@ class DefaultOnTagFoundListener(
         }
     }
 
-    private fun saveFavoriteReading(ruuviTag: RuuviTagEntity, sensorSettings: SensorSettings) {
-        ruuviTag.id?.let { sensorId ->
-            if (shouldSaveReading(sensorId)) {
-                Timber.d("saveFavoriteReading actual SAVING for ${ruuviTag.id}")
-                val reading = TagSensorReading(ruuviTag)
-                persistReading(reading)
-                dataForwardingSender.sendData(ruuviTag, sensorSettings)
-                refreshWidgets(context, sensorId)
-            } else {
-                Timber.d("saveFavoriteReading SKIPPED ${ruuviTag.id}")
-            }
+    private fun processFavoriteReading(
+        sensorId: String,
+        ruuviTag: RuuviTagEntity,
+        sensorSettings: SensorSettings,
+    ) {
+        // Legacy Air packets only reach this point on phones without extended advertising,
+        // where they are the only data available.
+        val legacyAirReading = ruuviTag.dataFormat in legacyAirDataformats
+        if (!shouldSaveReading(sensorId)) return
+
+        if (!legacyAirReading) {
+            persistReading(TagSensorReading(ruuviTag))
+        }
+        dataForwardingSender.sendData(ruuviTag, sensorSettings)
+        if (!legacyAirReading) {
+            refreshWidgets(context, sensorId)
         }
     }
 
@@ -143,6 +155,20 @@ class DefaultOnTagFoundListener(
             sensorSettings.networkLastSync != null
     }
 
+    // Android reports no extended support while Bluetooth is off, so only an answer read
+    // with Bluetooth on is cached; BLUETOOTH is declared up to API 30 and not needed after.
+    @SuppressLint("MissingPermission")
+    private fun supportsExtendedAdvertising(): Boolean {
+        extendedAdvertisingSupported?.let { return it }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            extendedAdvertisingSupported = false
+            return false
+        }
+        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter ?: return false
+        if (!adapter.isEnabled) return false
+        return adapter.isLeExtendedAdvertisingSupported.also { extendedAdvertisingSupported = it }
+    }
+
     private fun shouldDropAdvertisement(ruuviTag: RuuviTagEntity): Boolean {
         val rssiFail = ruuviTag.rssi > 0
         val pmFail = ruuviTag.isAir() && ruuviTag.pm1 != null && ruuviTag.pm25 != null
@@ -156,6 +182,6 @@ class DefaultOnTagFoundListener(
     companion object {
         private const val DATA_LOG_INTERVAL = 0
         private const val CLEANUP_INTERVAL_MILLIS = 10 * 60 * 1_000L
-        val legacyAirDataformats = listOf(0xF0, 0x06)
+        val legacyAirDataformats = setOf(0xF0, 0x06)
     }
 }
