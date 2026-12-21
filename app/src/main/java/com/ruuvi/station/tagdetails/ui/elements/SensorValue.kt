@@ -104,7 +104,9 @@ fun SensorValueItem(
                             start = RuuviStationTheme.dimensions.small
                         ),
                     style = RuuviStationTheme.typography.dashboardSecondary,
-                    color = index?.color ?: Color.White,
+                    // As for air quality, an alert colours only the value: the High and Very
+                    // high category colours are too close to the alert orange for "/100".
+                    color = if (alertActive) Color.White else index?.color ?: Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = RuuviStationTheme.fontSizes.compact.limitScaleTo(1.5f),
                     text = unit,

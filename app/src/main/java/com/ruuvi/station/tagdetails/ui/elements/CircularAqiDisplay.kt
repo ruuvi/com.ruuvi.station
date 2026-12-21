@@ -68,6 +68,7 @@ fun CircularIndexDisplay(
                 alertActive -> RuuviStationTheme.colors.activeAlert
                 else -> Color.White
             },
+            maximumTextColor = if (index.score == null) Color.Gray else Color.White,
         )
         Spacer(modifier = Modifier.height(RuuviStationTheme.dimensions.medium))
         Text(

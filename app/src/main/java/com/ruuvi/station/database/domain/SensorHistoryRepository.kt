@@ -1,5 +1,6 @@
 package com.ruuvi.station.database.domain
 
+import com.ruuvi.station.units.domain.mould.MouldRiskCalculator
 import com.raizlabs.android.dbflow.config.FlowManager
 import com.raizlabs.android.dbflow.kotlinextensions.from
 import com.raizlabs.android.dbflow.sql.language.Method
@@ -226,7 +227,7 @@ class SensorHistoryRepository {
                 val temperature = "(temperature + ${mouldRiskCalibration.temperatureOffset})"
                 val humidity = "(humidity + ${mouldRiskCalibration.humidityOffset})"
                 val available = "temperature is not null and humidity is not null and " +
-                    "$temperature > 0 and $temperature < 50 and $humidity >= 0 and $humidity <= 100"
+                    "$temperature > 0 and $temperature < 50 and $humidity >= 0 and $humidity <= ${MouldRiskCalculator.MAX_RELATIVE_HUMIDITY}"
                 ids += " UNION select min(id) as id from TagSensorReading $sampled and not ($available) $bucket"
             }
             return "Select tr.* from ($ids) gr join TagSensorReading tr on gr.id = tr.id " +

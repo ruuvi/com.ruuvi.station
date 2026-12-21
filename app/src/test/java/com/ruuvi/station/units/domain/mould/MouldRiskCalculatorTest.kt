@@ -30,7 +30,7 @@ class MouldRiskCalculatorTest {
             assertNull(MouldRiskCalculator.calculate(invalid, 80.0).score)
             assertNull(MouldRiskCalculator.calculate(20.0, invalid).score)
         }
-        listOf(-0.01, 100.01).forEach { rh ->
+        listOf(-0.01, 105.01).forEach { rh ->
             assertEquals(MouldRiskResult.Unavailable(MouldRiskUnavailableReason.INVALID_INPUT),
                 MouldRiskCalculator.calculate(20.0, rh))
         }
@@ -63,5 +63,12 @@ class MouldRiskCalculatorTest {
             assertTrue(scores.all { it in 0.0..100.0 })
             assertTrue(scores.zipWithNext().all { (a, b) -> a <= b })
         }
+    }
+
+    @Test fun `humidity a little over 100 is treated as 100`() {
+        listOf(100.01, 101.0, 105.0).forEach { rh ->
+            assertEquals(MouldRiskCalculator.calculate(20.0, 100.0), MouldRiskCalculator.calculate(20.0, rh))
+        }
+        assertEquals(100.0, MouldRiskCalculator.calculate(20.0, 101.0).score!!, 0.0)
     }
 }

@@ -1,5 +1,7 @@
 package com.ruuvi.station.tag.domain
 
+import com.ruuvi.station.graph.model.toMouldRiskEntries
+import com.ruuvi.station.vico.model.SegmentType
 import android.content.Context
 import androidx.compose.ui.graphics.Color
 import com.raizlabs.android.dbflow.config.FlowManager
@@ -112,7 +114,8 @@ class MouldRiskIntegrationTest {
             assertEquals(UnitType.MouldRisk.Index, value.unitType)
             assertEquals(50.0, value.value, 0.0)
             assertEquals(historical, value.value, 0.0)
-            assertEquals("50/100", value.valueWithoutUnit)
+            assertEquals("50", value.valueWithoutUnit)
+            assertEquals("/100", value.unitString)
             assertEquals(20.0, sensor.latestMeasurement!!.temperature!!.original, 0.0)
             assertEquals(80.0, sensor.latestMeasurement!!.humidity!!.original, 0.0)
         }
@@ -125,7 +128,8 @@ class MouldRiskIntegrationTest {
         assertEquals(UnitType.MouldRisk.Index, sensor.displayOrder.first())
         val value = sensor.valuesToDisplay.first()
         assertFalse(value.isAvailable)
-        assertEquals("— /100", value.valueWithoutUnit)
+        assertEquals("—", value.valueWithoutUnit)
+        assertEquals("/100", value.unitString)
         assertEquals(R.string.mould_risk_missing_input, value.unavailableReason)
         assertNull(QualityCalculator.calc(value))
         assertNull(value.mouldRiskPresentation().score)
@@ -170,7 +174,7 @@ class MouldRiskIntegrationTest {
     }
 
     @Test fun `invalid live inputs keep the selected measurement unavailable`() {
-        for ((temperature, humidity) in listOf(Double.NaN to 80.0, 20.0 to Double.NaN, 50.0 to 80.0, 20.0 to 101.0)) {
+        for ((temperature, humidity) in listOf(Double.NaN to 80.0, 20.0 to Double.NaN, 50.0 to 80.0, 20.0 to 105.5)) {
             val sensor = converter.fromDatabase(FavouriteSensorQuery(id = "sensor", latestId = "sensor",
                 temperature = temperature, humidity = humidity, defaultDisplayOrder = false,
                 displayOrder = "[\"MOULD_INDEX\"]"))
@@ -210,7 +214,7 @@ class MouldRiskIntegrationTest {
                 val popup = withTimeout(5000) { model.getChartData("sensor", UnitType.MouldRisk.Index, 48).first() }
                 val fullGraph = withTimeout(5000) { model.historyUpdater("sensor").first() }.single()
                 val entries = fullGraph.data!!
-                assertEquals(popup.segments.flatMap { it.values }, entries.map { it.preciseValue })
+                assertEquals(popup.segments.filter { it.segmentType != SegmentType.Dotted }.flatMap { it.values }, entries.map { it.preciseValue })
                 assertEquals(listOf(true, true, false), entries.map { it.startsSegment })
                 assertEquals(listOf(0f, 2000f, 3000f), entries.map { it.x })
                 assertEquals(sensor.valuesToDisplay.single().value, entries.last().preciseValue, 0.0)
@@ -222,6 +226,31 @@ class MouldRiskIntegrationTest {
         }
         verify(historyRepository, atLeastOnce()).getHistory("sensor", 48)
         verify(historyRepository, atLeastOnce()).getCompositeHistory("sensor", 48, 5, SensorHistoryRepository.MouldRiskCalibration(temperatureOffset = 2.0, humidityOffset = 2.0))
+    }
+
+    @Test fun `gaps in readings are bridged with a dotted line but an unavailable index is not`() {
+        val hour = 3_600_000L
+        val history = mouldRiskHistory(listOf(
+            TagSensorReading(createdAt = Date(0), temperature = 20.0, humidity = 80.0),
+            TagSensorReading(createdAt = Date(1000), temperature = 20.0, humidity = 84.0),
+            // More than an hour without readings.
+            TagSensorReading(createdAt = Date(1000 + hour + 1), temperature = 20.0, humidity = 88.0),
+            TagSensorReading(createdAt = Date(2000 + hour), temperature = 20.0, humidity = 88.0),
+            // Index unavailable: a hard break.
+            TagSensorReading(createdAt = Date(3000 + hour), temperature = 20.0, humidity = null),
+            TagSensorReading(createdAt = Date(4000 + hour), temperature = 20.0, humidity = 80.0),
+        ))
+
+        assertEquals(listOf(SegmentType.Solid, SegmentType.Dotted, SegmentType.Solid, SegmentType.Single),
+            history.segments.map { it.segmentType })
+        val bridge = history.segments[1]
+        assertEquals(listOf(1000L, 1000 + hour + 1), bridge.timestamps)
+        assertEquals(listOf(60.0, 70.0), bridge.values)
+
+        // The full graph keeps both sides of the bridge in one data set, so its gap is dashed.
+        val entries = history.toMouldRiskEntries(0)
+        assertEquals(listOf(true, false, false, false, true), entries.map { it.startsSegment })
+        assertEquals(listOf(50.0, 60.0, 70.0, 70.0, 50.0), entries.map { it.preciseValue })
     }
 
     @Test fun `display order sync sends the mould code unchanged through the existing settings field`() {

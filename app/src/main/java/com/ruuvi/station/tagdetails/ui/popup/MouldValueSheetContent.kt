@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.ruuvi.station.R
+import com.ruuvi.station.alarm.domain.AlarmSensorStatus
 import com.ruuvi.station.app.ui.components.MarkupText
 import com.ruuvi.station.app.ui.components.modifier.fadingEdge
 import com.ruuvi.station.app.ui.theme.RuuviStationTheme
@@ -29,6 +30,7 @@ import com.ruuvi.station.vico.model.ChartData
 fun MouldValueSheetContent(
     value: EnvironmentValue,
     inputs: List<EnvironmentValue>,
+    alarmStatus: AlarmSensorStatus = AlarmSensorStatus.NoAlarms,
     maxHeight: Int,
     chartHistory: ChartData?,
     scrollToChart: (UnitType) -> Unit,
@@ -43,7 +45,7 @@ fun MouldValueSheetContent(
             .verticalScroll(scrollState)
             .navigationBarsPadding()
     ) {
-        ValueSheetHeader(value)
+        ValueSheetHeader(value, alertActive = alarmStatus.isTriggeredFor(value))
         Spacer(Modifier.height(RuuviStationTheme.dimensions.medium))
         if (!value.isAvailable) {
             Text(
@@ -75,6 +77,7 @@ fun MouldValueSheetContent(
                 unit = input.unitString,
                 name = stringResource(input.unitType.measurementName),
                 score = null,
+                alertActive = alarmStatus.isTriggeredFor(input),
                 modifier = Modifier.fillMaxWidth()
             ) { onChangeValue(input) }
         }

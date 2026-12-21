@@ -7,6 +7,7 @@ import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.database.domain.SensorSettingsRepository
 import com.ruuvi.station.database.domain.TagRepository
 import com.ruuvi.station.database.tables.Alarm
+import com.ruuvi.station.database.domain.AlarmRepository
 import com.ruuvi.station.database.tables.FavouriteSensorQuery
 import com.ruuvi.station.database.tables.RuuviTagEntity
 import com.ruuvi.station.database.tables.SensorSettings
@@ -27,6 +28,9 @@ import org.junit.Test
 import org.mockito.MockedStatic
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 
@@ -126,6 +130,26 @@ class MouldRiskAlertTest {
 
         assertEquals("${R.string.alert_notification_mould_risk_high_threshold}:60.25", high)
         assertEquals("${R.string.alert_notification_mould_risk_low_threshold}:20", low)
+    }
+
+    @Test fun `in cloud mode only alerts without a cloud code are checked on this device`() {
+        val alarmRepository = mock<AlarmRepository>()
+        val notifications = mock<AlertNotificationInteractor>()
+        val localChecker = AlarmCheckInteractor(context, converter, mock(), alarmRepository, preferences, units, notifications)
+        // Both triggered: at 20 °C and 90% the index is 75 and the temperature is above 10.
+        val temperatureAlarm = Alarm(id = 1, ruuviTagId = "sensor", min = 0.0, max = 10.0,
+            type = AlarmType.TEMPERATURE.value, enabled = true)
+        val mouldAlarm = Alarm(id = 2, ruuviTagId = "sensor", min = 0.0, max = 50.0,
+            type = AlarmType.MOULD_INDEX.value, enabled = true)
+        whenever(alarmRepository.getForSensor("sensor")).thenReturn(listOf(temperatureAlarm, mouldAlarm))
+        val tag = sensor(temperature = 20.0, humidity = 90.0)
+
+        localChecker.checkAlarms(tag, localOnly = true)
+        verify(notifications).notify(eq(2), any())
+        verify(notifications, never()).notify(eq(1), any())
+
+        localChecker.checkAlarms(tag, localOnly = false)
+        verify(notifications).notify(eq(1), any())
     }
 
     private fun sensor(

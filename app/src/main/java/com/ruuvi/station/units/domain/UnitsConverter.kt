@@ -69,7 +69,7 @@ class UnitsConverter (
 
     fun getMouldRiskEnvironmentValue(temperatureCelsius: Double?, relativeHumidity: Double?): EnvironmentValue {
         val result = MouldRiskCalculator.calculate(temperatureCelsius, relativeHumidity)
-        val number = (result as? MouldRiskResult.Available)?.displayedScore?.toString() ?: "— "
+        val number = (result as? MouldRiskResult.Available)?.displayedScore?.toString() ?: "—"
         val reason = (result as? MouldRiskResult.Unavailable)?.reason?.let {
             when (it) {
                 MouldRiskUnavailableReason.MISSING_INPUT -> R.string.mould_risk_missing_input
@@ -81,9 +81,10 @@ class UnitsConverter (
             original = result.score ?: 0.0,
             value = result.score ?: 0.0,
             accuracy = Accuracy.Accuracy0,
+            // Score and "/100" apart, as for air quality, so an alert colours only the score.
             valueWithUnit = "$number/100",
-            valueWithoutUnit = "$number/100",
-            unitString = "",
+            valueWithoutUnit = number,
+            unitString = "/100",
             unitType = MouldRisk.Index,
             isAvailable = result.score != null,
             unavailableReason = reason

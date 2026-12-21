@@ -10,12 +10,19 @@ import kotlin.math.roundToInt
  * The 80% floor, 0–100 mapping and categories are Ruuvi product choices.
  */
 object MouldRiskCalculator {
+    /**
+     * Highest calibrated relative humidity accepted. Readings a little over 100% are common in
+     * condensing air or after a humidity offset, and are treated as 100% (the score is already
+     * 100 there); anything higher is a faulty reading.
+     */
+    const val MAX_RELATIVE_HUMIDITY = 105.0
+
     fun calculate(temperatureCelsius: Double?, relativeHumidity: Double?): MouldRiskResult {
         if (temperatureCelsius == null || relativeHumidity == null) {
             return MouldRiskResult.Unavailable(MouldRiskUnavailableReason.MISSING_INPUT)
         }
         if (!temperatureCelsius.isFinite() || !relativeHumidity.isFinite() ||
-            relativeHumidity !in 0.0..100.0
+            relativeHumidity !in 0.0..MAX_RELATIVE_HUMIDITY
         ) {
             return MouldRiskResult.Unavailable(MouldRiskUnavailableReason.INVALID_INPUT)
         }
@@ -23,12 +30,13 @@ object MouldRiskCalculator {
             return MouldRiskResult.Unavailable(MouldRiskUnavailableReason.TEMPERATURE_OUT_OF_RANGE)
         }
         val t = temperatureCelsius
+        val rh = relativeHumidity.coerceAtMost(100.0)
         val referenceRh = if (t < 20.0) {
             max(80.0, -0.00267 * t * t * t + 0.160 * t * t - 3.13 * t + 100.0)
         } else {
             80.0
         }
-        return MouldRiskResult.Available((50.0 + 2.5 * (relativeHumidity - referenceRh)).coerceIn(0.0, 100.0))
+        return MouldRiskResult.Available((50.0 + 2.5 * (rh - referenceRh)).coerceIn(0.0, 100.0))
     }
 }
 

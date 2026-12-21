@@ -56,8 +56,10 @@ class PrunedHistoryQueryTest {
         insert(2, 10, temperature = 20.0, humidity = 98.0)
         insert(3, 100, temperature = 20.0, humidity = 70.0)
 
-        // 98% + 5% calibration is above 100%, so reading 2 makes the index unavailable.
-        assertEquals(listOf(1, 2, 3), query(MouldRiskCalibration(temperatureOffset = 0.0, humidityOffset = 5.0)))
+        // 98% + 8% calibration is above the 105% limit, so reading 2 makes the index unavailable.
+        assertEquals(listOf(1, 2, 3), query(MouldRiskCalibration(temperatureOffset = 0.0, humidityOffset = 8.0)))
+        // 98% + 5% is a little over 100%, which the calculator treats as 100%: still available.
+        assertEquals(listOf(1, 3), query(MouldRiskCalibration(temperatureOffset = 0.0, humidityOffset = 5.0)))
         // -3 °C calibration takes 20 °C to 17 °C: still available, nothing is added.
         assertEquals(listOf(1, 3), query(MouldRiskCalibration(temperatureOffset = -3.0, humidityOffset = 0.0)))
     }

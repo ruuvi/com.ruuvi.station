@@ -128,6 +128,7 @@ fun ValueBottomSheet(
             MouldValueSheetContent(
                 value = sheetValue,
                 inputs = extraValues,
+                alarmStatus = alarmStatus,
                 maxHeight = maxHeight,
                 chartHistory = chartHistory,
                 scrollToChart = scrollToChart,
@@ -322,7 +323,7 @@ fun NoHistoryData() {
     }
 }
 
-private fun AlarmSensorStatus.isTriggeredFor(value: EnvironmentValue): Boolean =
+internal fun AlarmSensorStatus.isTriggeredFor(value: EnvironmentValue): Boolean =
     value.unitType.alarmType?.let { triggered(it) } ?: false
 
 @Preview

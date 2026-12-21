@@ -21,9 +21,11 @@ class MouldRiskHistoryTest {
         assertEquals(listOf(50.0, 75.0), history.segments.first().values)
     }
 
-    @Test fun `long gaps break lines and raw precision is retained`() {
+    @Test fun `long gaps are bridged with a dotted line and raw precision is retained`() {
         val history = mouldRiskHistory(listOf(reading(0, t = 10.0), reading(3_600_001, t = 10.0)))
-        assertEquals(2, history.segments.size)
+        assertEquals(listOf(SegmentType.Single, SegmentType.Dotted, SegmentType.Single),
+            history.segments.map { it.segmentType })
+        assertEquals(listOf(0L, 3_600_001L), history.segments[1].timestamps)
         assertEquals(44.925, history.segments.first().values.single(), 0.000001)
         assertEquals(0.0, history.minValue, 0.0)
         assertEquals(100.0, history.maxValue, 0.0)

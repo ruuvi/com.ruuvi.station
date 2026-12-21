@@ -74,6 +74,10 @@ class DefaultOnTagFoundListener(
                             sensorSettings?.let {
                                 alarmCheckInteractor.checkAlarmsForSensor(ruuviTag, sensorSettings)
                             }
+                        } else if (sensorSettings != null) {
+                            // The cloud never evaluates alerts without a cloud code, so the app
+                            // checks them on this reading even in cloud mode.
+                            alarmCheckInteractor.checkAlarmsForSensor(ruuviTag, sensorSettings, localOnly = true)
                         }
                     } finally {
                         if (isForeground && sensorSettings != null) {

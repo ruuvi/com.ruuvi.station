@@ -25,7 +25,7 @@ fun EnvironmentValue.mouldRiskPresentation(): IndexPresentation {
     val quality = QualityCalculator.calc(this)
     return IndexPresentation(
         score = value.takeIf { isAvailable },
-        scoreString = valueWithoutUnit.substringBefore('/').trim(),
+        scoreString = valueWithoutUnit,
         maximum = 100,
         color = quality?.color ?: Color.Gray,
         title = unitType.measurementTitle,

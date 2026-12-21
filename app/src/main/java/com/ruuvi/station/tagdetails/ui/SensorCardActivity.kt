@@ -447,7 +447,14 @@ fun TopMeasurement(
     clickAction: () -> Unit = {}
 ) {
     if (value.unitType is UnitType.MouldRisk) {
-        CircularIndexDisplay(value.mouldRiskPresentation(), alertActive = false, modifier = modifier, clickAction = clickAction)
+        CircularIndexDisplay(
+            index = value.mouldRiskPresentation(),
+            alertActive = value.unitType.alarmType?.let {
+                sensor.alarmSensorStatus.triggered(it)
+            } ?: false,
+            modifier = modifier,
+            clickAction = clickAction
+        )
     } else if (value.unitType is UnitType.AirQuality) {
         if (sensor.latestMeasurement != null) {
             CircularAQIDisplay(

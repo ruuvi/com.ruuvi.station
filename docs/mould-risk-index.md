@@ -10,8 +10,10 @@ before temperature in Visible measurements, the widget type list and exports. Hi
 
 `MouldRiskCalculator` accepts calibrated Celsius and relative humidity in percent
 from the same reading. Input units selected for display do not affect the result.
-The supported domain is `0 < T < 50` and `0 <= RH <= 100`. Missing, non-finite or
-out-of-domain values return an explicit unavailable reason, not a score of zero.
+The supported domain is `0 < T < 50` and `0 <= RH <= 105`. Humidity a little over
+100%, common in condensing air or after a humidity offset, is treated as 100%.
+Missing, non-finite or out-of-domain values return an explicit unavailable reason,
+not a score of zero.
 
 For `T < 20`, the reference humidity is
 `max(80, -0.00267*T^3 + 0.160*T^2 - 3.13*T + 100)`; otherwise it is 80.
@@ -42,8 +44,9 @@ which uses a 0–6 index, material characteristics and exposure history.
 The live conversion and both graph paths share the calculator. Existing
 calibration offsets are applied once before calculation. Historical scores are
 derived on demand; there are no new database columns or backend measurement
-fields. Graphs use a fixed 0–100 range and break at invalid readings and gaps
-longer than one hour. No smoothing or collection period is used.
+fields. Graphs use a fixed 0–100 range. Where the index is unavailable the line
+breaks; gaps longer than one hour without readings are bridged with a dotted
+line, as for the other measurements. No smoothing or collection period is used.
 
 MPAndroidChart keeps the original double score alongside its float drawing
 coordinate, so headings and markers round identically to live values even near
@@ -68,8 +71,13 @@ decimals. It compares the calibrated, unrounded score with its limits. An
 unavailable index never triggers it, and the alert stays offered while the
 temperature is out of range, because that is temporary. It is offered while the
 index is a visible measurement. It has no cloud code yet, so it is stored and
-checked on this device only: settings sync and cloud alert requests skip it.
-When the backend supports it, set its `networkCode`.
+checked on this device only: settings sync and cloud alert requests skip it, and
+no push notification comes from the cloud. The app checks it on every Bluetooth
+reading, also in cloud mode, where the other alerts are left to the cloud, and on
+every new point a cloud sync brings, so it still notifies for a sensor out of
+Bluetooth range while the app syncs. When the backend supports it, set its
+`networkCode`; the cloud then sends its notifications and the app stops checking
+it in cloud mode.
 
 The widget type `MOULD_INDEX` (code 32; 31 is the legacy sound code) shows the
 rounded score out of 100 like air quality, with the category colour. Unavailable

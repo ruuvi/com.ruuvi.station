@@ -138,7 +138,7 @@ class DefaultOnTagFoundListenerTest {
         assertEquals(listOf(SENSOR_ID, SENSOR_ID), refreshedSensors)
         verify(dataForwardingSender, times(2)).sendData(any(), eq(settings))
         verify(repository, org.mockito.kotlin.times(3)).updateTag(any())
-        verify(alarmCheckInteractor, times(3)).checkAlarmsForSensor(any(), eq(settings))
+        verify(alarmCheckInteractor, times(3)).checkAlarmsForSensor(any(), eq(settings), eq(false))
     }
 
     @Test
@@ -186,7 +186,9 @@ class DefaultOnTagFoundListenerTest {
 
         verify(automaticGattSyncInteractor).syncIfEligible(SENSOR_ID, null, false, true)
         verify(repository, never()).updateTag(any())
-        verify(alarmCheckInteractor, never()).checkAlarmsForSensor(anyOrNull(), anyOrNull())
+        // The cloud handles the other alerts; only those without a cloud code are checked here.
+        verify(alarmCheckInteractor, never()).checkAlarmsForSensor(anyOrNull(), anyOrNull(), eq(false))
+        verify(alarmCheckInteractor).checkAlarmsForSensor(any(), eq(settings), eq(true))
         assertTrue(persistedReadings.isEmpty())
     }
 
@@ -234,7 +236,7 @@ class DefaultOnTagFoundListenerTest {
         val settings = SensorSettings(id = SENSOR_ID, lastSync = Date(500L))
         whenever(repository.getTagById(SENSOR_ID)).thenReturn(RuuviTagEntity(id = SENSOR_ID))
         whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
-        whenever(alarmCheckInteractor.checkAlarmsForSensor(any(), eq(settings))).thenThrow(IllegalStateException())
+        whenever(alarmCheckInteractor.checkAlarmsForSensor(any(), eq(settings), eq(false))).thenThrow(IllegalStateException())
         val listener = listener().apply { isForeground = true }
 
         listener.onTagFound(tag(dataFormat = AIR_DATA_FORMAT))
@@ -259,7 +261,7 @@ class DefaultOnTagFoundListenerTest {
         scope.advanceUntilIdle()
 
         verify(repository).updateTag(any())
-        verify(alarmCheckInteractor).checkAlarmsForSensor(any(), eq(settings))
+        verify(alarmCheckInteractor).checkAlarmsForSensor(any(), eq(settings), eq(false))
         assertTrue(persistedReadings.isEmpty())
         verifyNoInteractions(dataForwardingSender)
     }

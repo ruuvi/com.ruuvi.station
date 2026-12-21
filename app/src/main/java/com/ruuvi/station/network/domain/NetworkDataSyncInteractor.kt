@@ -1,5 +1,6 @@
 package com.ruuvi.station.network.domain
 
+import com.ruuvi.station.alarm.domain.AlarmCheckInteractor
 import android.net.Uri
 import com.ruuvi.station.app.preferences.GlobalSettings
 import com.ruuvi.station.app.preferences.PreferencesRepository
@@ -58,6 +59,7 @@ class NetworkDataSyncInteractor (
     private val pushRegisterInteractor: PushRegisterInteractor,
     private val networkShareListInteractor: NetworkShareListInteractor,
     private val subscriptionInfoSyncInteractor: SubscriptionInfoSyncInteractor,
+    private val alarmCheckInteractor: AlarmCheckInteractor,
     // Passed in so tests can replace these static calls: they run on Dispatchers.IO.
     private val decodeMeasurement: (sensorId: String, data: String, rssi: Int) -> FoundRuuviTag =
         BluetoothLibrary::decode,
@@ -699,6 +701,18 @@ class NetworkDataSyncInteractor (
                 // skips the point if that download stored it already.
                 sensorHistoryRepository.bulkInsert(sensorSettings.id, listOf(lastPoint))
             }
+            if (freshPoint) checkLocalOnlyAlerts(sensorSettings)
+        }
+    }
+
+    // The cloud never evaluates alerts without a cloud code (the mould risk index), and in cloud
+    // mode or out of Bluetooth range no scan checks them either: check them on the synced point.
+    private fun checkLocalOnlyAlerts(sensorSettings: SensorSettings) {
+        try {
+            val tag = tagRepository.getTagById(sensorSettings.id) ?: return
+            alarmCheckInteractor.checkAlarmsForSensor(tag, sensorSettings, localOnly = true)
+        } catch (e: Exception) {
+            Timber.e(e, "Checking local-only alerts failed for ${sensorSettings.id}")
         }
     }
 

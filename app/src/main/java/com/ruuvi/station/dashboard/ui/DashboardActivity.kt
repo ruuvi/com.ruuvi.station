@@ -866,7 +866,12 @@ fun DashboardItem(
                             val bigValue = sensor.valuesToDisplay.firstOrNull()
                             if (bigValue != null) {
                                 if (bigValue.unitType is UnitType.MouldRisk) {
-                                    IndexDisplay(bigValue.mouldRiskPresentation(), alertTriggered = false)
+                                    IndexDisplay(
+                                        value = bigValue.mouldRiskPresentation(),
+                                        alertTriggered = bigValue.unitType.alarmType?.let {
+                                            sensor.alarmSensorStatus.triggered(it)
+                                        } ?: false,
+                                    )
                                     Spacer(modifier = Modifier.height(RuuviStationTheme.dimensions.medium))
                                 } else if (bigValue.unitType is UnitType.AirQuality) {
                                     AQIDisplay(
