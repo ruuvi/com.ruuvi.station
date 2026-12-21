@@ -29,7 +29,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
-import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argThat
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
@@ -140,7 +139,7 @@ class DefaultOnTagFoundListenerTest {
         assertEquals(listOf(SENSOR_ID, SENSOR_ID), refreshedSensors)
         verify(dataForwardingSender, times(2)).sendData(any(), eq(settings))
         verify(repository, org.mockito.kotlin.times(3)).updateTag(any())
-        verify(alarmCheckInteractor, times(3)).checkAlarmsForSensor(any(), eq(settings))
+        verify(alarmCheckInteractor, times(3)).checkAlarmsForSensor(any(), eq(settings), localOnly = eq(false))
     }
 
     @Test
@@ -188,7 +187,8 @@ class DefaultOnTagFoundListenerTest {
 
         verify(automaticGattSyncInteractor).syncIfEligible(SENSOR_ID, null, false, true)
         verify(repository, never()).updateTag(any())
-        verify(alarmCheckInteractor, never()).checkAlarmsForSensor(anyOrNull(), anyOrNull())
+        verify(alarmCheckInteractor).checkAlarmsForSensor(any(), eq(settings), localOnly = eq(true))
+        org.mockito.kotlin.verifyNoMoreInteractions(alarmCheckInteractor)
         assertTrue(persistedReadings.isEmpty())
     }
 
@@ -236,7 +236,7 @@ class DefaultOnTagFoundListenerTest {
         val settings = SensorSettings(id = SENSOR_ID, lastSync = Date(500L))
         whenever(repository.getTagById(SENSOR_ID)).thenReturn(RuuviTagEntity(id = SENSOR_ID))
         whenever(sensorSettingsRepository.getSensorSettings(SENSOR_ID)).thenReturn(settings)
-        whenever(alarmCheckInteractor.checkAlarmsForSensor(any(), eq(settings))).thenThrow(IllegalStateException())
+        whenever(alarmCheckInteractor.checkAlarmsForSensor(any(), eq(settings), localOnly = eq(false))).thenThrow(IllegalStateException())
         val listener = listener().apply { isForeground = true }
 
         listener.onTagFound(tag(dataFormat = AIR_DATA_FORMAT))
@@ -270,7 +270,7 @@ class DefaultOnTagFoundListenerTest {
         verify(dataForwardingSender).sendData(argThat { dataFormat == 0xF0 && pm25 == 4.0 }, eq(settings))
         verify(dataForwardingSender, times(2)).sendData(any(), eq(settings))
         verify(repository, times(3)).updateTag(any())
-        verify(alarmCheckInteractor, times(3)).checkAlarmsForSensor(any(), eq(settings))
+        verify(alarmCheckInteractor, times(3)).checkAlarmsForSensor(any(), eq(settings), localOnly = eq(false))
         assertTrue(persistedReadings.isEmpty())
         assertTrue(refreshedSensors.isEmpty())
     }
