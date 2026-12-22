@@ -19,13 +19,13 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -109,8 +109,8 @@ private fun LineChart.applySharedHighlight(x: Float?) {
 
 @SuppressLint("ClickableViewAccessibility")
 @Composable
-fun ChartViewPrototype(
-    lineChart: LineChart,
+internal fun ChartViewPrototype(
+    chartGroup: HistoryChartGroup,
     modifier: Modifier,
     chartData: MutableList<Entry>,
     unitsConverter: UnitsConverter,
@@ -122,11 +122,11 @@ fun ChartViewPrototype(
     from: Long,
     to: Long,
     sharedX: MutableState<Float?>,
-) {
+) = key(chartGroup, unitType) {
     val context = LocalContext.current
     val title = stringResource(id = unitType.measurementName).substringBefore(" (")
     val icon = unitType.iconRes
-    var description by remember(lineChart, unitsConverter, unitType) { mutableStateOf("") }
+    var description by remember(unitsConverter, unitType) { mutableStateOf("") }
     val getRawValue = remember(unitsConverter, unitType) { unitsConverter.rawValueFormatter(unitType) }
 
     val latestPoint = chartData.lastOrNull()
@@ -227,23 +227,19 @@ fun ChartViewPrototype(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .onGloballyPositioned {
-                    Timber.d("setLabelCount onGloballyPositioned")
-                    setLabelCount(context, lineChart)
-                    description = getChartDescription(
-                        context,
-                        lineChart,
-                        chartData,
-                        unitsConverter,
-                        unitType
-                    )
-                }
                 .padding(horizontal = RuuviStationTheme.dimensions.medium),
             factory = { context ->
                 Timber.d("ChartView AndroidView - factory")
                 var markerDismissed = false
 
-                val chart = lineChart
+                val chart = LineChart(context)
+                setupChart(chart, unitsConverter, unitType)
+                applyChartStyle(context, chart)
+                normalizeOffsets(chart)
+                chartGroup.register(chart, unitType)
+                chart.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    setLabelCount(context, chart)
+                }
                 setupMarker(
                     context = context,
                     chart = chart,
@@ -316,6 +312,8 @@ fun ChartViewPrototype(
 
                 chart
             },
+            onReset = null,
+            onRelease = { chartGroup.release(it, unitType) },
             update = { view ->
                 Timber.d("ChartView AndroidView - update $from pointsCount = ${chartData.size}")
 
@@ -394,24 +392,6 @@ fun getChartDescription(
         averageFormatted
     )
 }
-
-fun chartsInitialSetup(
-    context: Context,
-    unitsConverter: UnitsConverter,
-    charts: List<Pair<UnitType, LineChart>>
-) {
-    for (chartPair in charts) {
-        setupChart(chartPair.second, unitsConverter, chartPair.first)
-        applyChartStyle(
-            context = context,
-            chart = chartPair.second,
-        )
-    }
-
-    normalizeOffsets(charts)
-    synchronizeChartGestures(charts.map { it.second }.toSet())
-}
-
 
 fun applyChartStyle(
     context: Context,
@@ -595,12 +575,10 @@ private fun setLabelCount(context: Context, chart: LineChart) {
 }
 
 // Manually setting offsets to be sure that all of the charts have equal offsets. This is needed for synchronous zoom and dragging.
-fun normalizeOffsets(charts: List<Pair<UnitType, LineChart>>) {
-    if (charts.isEmpty()) return
-
+private fun normalizeOffsets(chart: LineChart) {
     val computePaint = Paint(1)
-    computePaint.typeface = charts.first().second.axisLeft.typeface
-    computePaint.textSize = charts.first().second.axisLeft.textSize
+    computePaint.typeface = chart.axisLeft.typeface
+    computePaint.textSize = chart.axisLeft.textSize
     val computeSize = Utils.calcTextSize(computePaint, "0,000.00")
     val computeHeight = Utils.calcTextHeight(computePaint, "Q").toFloat()
 
@@ -611,36 +589,52 @@ fun normalizeOffsets(charts: List<Pair<UnitType, LineChart>>) {
 
     Timber.d("Offsets top = $offsetTop bottom = $offsetBottom left = $offsetLeft right = $offsetRight computeSize = $computeSize computeHeight = $computeHeight")
 
-    for (chart in charts) {
-        chart.second.setViewPortOffsets(
-            offsetLeft,
-            offsetTop,
-            offsetRight,
-            offsetBottom
-        )
-    }
+    chart.setViewPortOffsets(offsetLeft, offsetTop, offsetRight, offsetBottom)
 }
 
-fun synchronizeChartGestures(charts: Set<LineChart>) {
-    fun synchronizeCharts(sourceChart: LineChart) {
-        val sourceMatrixValues = FloatArray(9)
-        sourceChart.viewPortHandler.matrixTouch.getValues(sourceMatrixValues)
+// Compose owns each LineChart. Only the viewport survives disposal of a lazy item.
+internal class HistoryChartGroup {
+    private val charts = mutableSetOf<LineChart>()
+    private val savedTransforms = mutableMapOf<UnitType, Matrix>()
+    private val shared = FloatArray(9).also { Matrix().getValues(it) }
+    private val values = FloatArray(9)
 
-        charts.forEach { targetChart: LineChart ->
-            if (targetChart != sourceChart) {
-                val targetMatrix = targetChart.viewPortHandler.matrixTouch
-                val targetMatrixValues = FloatArray(9)
-                targetMatrix.getValues(targetMatrixValues)
-                targetMatrixValues[Matrix.MSCALE_X] = sourceMatrixValues[Matrix.MSCALE_X]
-                targetMatrixValues[Matrix.MTRANS_X] = sourceMatrixValues[Matrix.MTRANS_X]
-                targetMatrixValues[Matrix.MSKEW_X] = sourceMatrixValues[Matrix.MSKEW_X]
-                targetMatrix.setValues(targetMatrixValues)
-                targetChart.viewPortHandler.refresh(targetMatrix, targetChart, true)
-            }
+    fun reset() {
+        savedTransforms.clear()
+        Matrix().getValues(shared)
+        charts.forEach { it.fitScreen() }
+    }
+
+    fun release(chart: LineChart, unit: UnitType) {
+        chart.onChartGestureListener = null
+        if (charts.remove(chart)) {
+            savedTransforms[unit] = Matrix(chart.viewPortHandler.matrixTouch)
         }
     }
 
-    charts.forEach { chart: LineChart ->
+    private fun applyHorizontal(chart: LineChart) {
+        val matrix = chart.viewPortHandler.matrixTouch
+        matrix.getValues(values)
+        values[Matrix.MSCALE_X] = shared[Matrix.MSCALE_X]
+        values[Matrix.MTRANS_X] = shared[Matrix.MTRANS_X]
+        values[Matrix.MSKEW_X] = shared[Matrix.MSKEW_X]
+        matrix.setValues(values)
+        chart.viewPortHandler.refresh(matrix, chart, true)
+    }
+
+    private fun synchronizeCharts(source: LineChart) {
+        source.viewPortHandler.matrixTouch.getValues(shared)
+        charts.forEach { if (it !== source) applyHorizontal(it) }
+    }
+
+    fun register(chart: LineChart, unit: UnitType) {
+        // Lazy prefetch can lay out a chart at 0 x 0, which would clamp its pan to zero.
+        chart.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (chart.width > 0 && chart.height > 0 && charts.add(chart)) {
+                savedTransforms.remove(unit)?.let { chart.viewPortHandler.matrixTouch.set(it) }
+                applyHorizontal(chart)
+            }
+        }
         chart.onChartGestureListener = object : OnChartGestureListener {
             override fun onChartGestureEnd(
                 me: MotionEvent?,
@@ -658,8 +652,8 @@ fun synchronizeChartGestures(charts: Set<LineChart>) {
                 me: MotionEvent?,
                 lastPerformedGesture: ChartTouchListener.ChartGesture?
             ) {
-                charts.minus(chart).forEach {
-                    it.setTouchEnabled(false)
+                charts.forEach {
+                    if (it !== chart) it.setTouchEnabled(false)
                 }
             }
 

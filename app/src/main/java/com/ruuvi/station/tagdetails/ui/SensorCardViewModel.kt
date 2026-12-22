@@ -255,10 +255,6 @@ class SensorCardViewModel(
                 val to = Date().time
                 val alarms = getActiveAlarms(sensorId)
 
-//            if (history.isEmpty() ||
-//                (tempChart?.uiComponent != null && tempChart.uiComponent.highestVisibleX >= (tempChart.uiComponent.data?.xMax ?: Float.MIN_VALUE))) {
-//                history = freshHistory
-
                 val displayOrder = ruuviTag.displayOrder.filter { it !is  MovementUnit }
                 val datasetsByUnit: Map<UnitType, MutableList<Entry>> = displayOrder.associateWith { mutableListOf<Entry>() }
 
@@ -365,7 +361,6 @@ class SensorCardViewModel(
                                 limits = alarmLimit,
                                 from = from,
                                 to = to,
-                                uiComponent = null
                             )
                         )
                     }
