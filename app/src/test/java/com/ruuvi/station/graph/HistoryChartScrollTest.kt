@@ -22,7 +22,9 @@ import com.ruuvi.station.units.domain.UnitsConverter
 import com.ruuvi.station.units.model.Accuracy
 import com.ruuvi.station.units.model.UnitType
 import com.ruuvi.station.util.Period
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
@@ -46,7 +48,9 @@ class HistoryChartScrollTest {
 
     private val cleared = MutableSharedFlow<String>(extraBufferCapacity = 1)
 
-    private fun showHistory(): List<ChartContainer> {
+    private fun showHistory(
+        history: ((List<ChartContainer>) -> Flow<MutableList<ChartContainer>>)? = null,
+    ): List<ChartContainer> {
         val sensor = mock<RuuviTag> {
             on { id } doReturn "air"
             on { alarmSensorStatus } doReturn AlarmSensorStatus.NoAlarms
@@ -60,14 +64,8 @@ class HistoryChartScrollTest {
             UnitType.CO2.Ppm, UnitType.PM.PM10, UnitType.PM.PM25, UnitType.PM.PM40,
             UnitType.PM.PM100, UnitType.VOC.VocIndex, UnitType.NOX.NoxIndex,
             UnitType.Luminosity.Lux, UnitType.SignalStrengthUnit.SignalDbm,
-        ).mapIndexedTo(mutableListOf()) { index, unit ->
-            ChartContainer(
-                unitType = unit,
-                data = mutableListOf(Entry(0f, index.toFloat()), Entry(60_000f, index + 5f)),
-                from = 0L,
-                to = 60_000L,
-            )
-        }
+        ).mapIndexedTo(mutableListOf()) { index, unit -> container(unit, index, from = 0L) }
+        val updates = history?.invoke(charts) ?: flowOf(charts)
         compose.setContent {
             RuuviTheme {
                 ChartsView(
@@ -82,7 +80,7 @@ class HistoryChartScrollTest {
                     size = Size(1080f, 1800f),
                     chartSizeLevel = 1,
                     scrollToChartEvent = emptyFlow(),
-                    historyUpdater = { flowOf(charts) },
+                    historyUpdater = { updates },
                 )
             }
         }
@@ -182,6 +180,58 @@ class HistoryChartScrollTest {
             assertEquals(-120f, prefetched.viewPortHandler.transX, 0.001f)
         }
     }
+
+    @Test
+    fun `a chart recreated after a history update shows the same time range as its panned neighbours`() {
+        val history = MutableStateFlow<MutableList<ChartContainer>>(mutableListOf())
+        val charts = showHistory { charts -> history.also { it.value = charts.toMutableList() } }
+        val list = compose.onNode(hasScrollToIndexAction())
+        val firstTitle = compose.activity.getString(charts.first().unitType.measurementName).substringBefore(" (")
+        compose.onNodeWithText(firstTitle).assertIsDisplayed()
+        compose.runOnIdle {
+            val chart = chartAt(0)
+            val viewport = chart.viewPortHandler
+            viewport.matrixTouch.setScale(2f, 1f)
+            viewport.matrixTouch.postTranslate(-120f, 0f)
+            viewport.refresh(viewport.matrixTouch, chart, true)
+            chart.onChartGestureListener.onChartTranslate(null, -120f, 0f)
+        }
+        list.performScrollToIndex(charts.lastIndex)
+        compose.onNodeWithText(firstTitle).assertDoesNotExist()
+
+        // A rolling period moves on 30 s while the first chart is off screen.
+        compose.runOnIdle {
+            history.value = charts.mapIndexedTo(mutableListOf()) { index, it ->
+                container(it.unitType, index, from = 30_000L)
+            }
+        }
+        // The panned chart on screen keeps the range it was panned in.
+        val (lowestVisible, highestVisible) = compose.runOnIdle {
+            val neighbour = chartAt(charts.lastIndex)
+            assertEquals(0f, neighbour.data.xMin, 0.001f)
+            neighbour.lowestVisibleX to neighbour.highestVisibleX
+        }
+        list.performScrollToIndex(0)
+        compose.onNodeWithText(firstTitle).assertIsDisplayed()
+
+        compose.runOnIdle {
+            val restored = chartAt(0)
+            assertEquals(60_000f, restored.xAxis.axisMaximum, 0.001f)
+            // The new point at time 30 000 is drawn at that time; the one after the range is left out.
+            assertEquals(30_000f, restored.data.xMin, 0.001f)
+            assertEquals(30_000f, restored.data.xMax, 0.001f)
+            assertEquals(lowestVisible, restored.lowestVisibleX, 0.001f)
+            assertEquals(highestVisible, restored.highestVisibleX, 0.001f)
+        }
+    }
+
+    // Points at times from and from + 60 s; the y values tell the charts apart.
+    private fun container(unit: UnitType, index: Int, from: Long) = ChartContainer(
+        unitType = unit,
+        data = mutableListOf(Entry(0f, index.toFloat()), Entry(60_000f, index + 5f)),
+        from = from,
+        to = from + 60_000L,
+    )
 
     private fun chartAt(index: Int): LineChart =
         (compose.activity.window.decorView as ViewGroup).descendants

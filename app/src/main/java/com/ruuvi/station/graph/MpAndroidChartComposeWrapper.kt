@@ -317,9 +317,13 @@ internal fun ChartViewPrototype(
             update = { view ->
                 Timber.d("ChartView AndroidView - update $from pointsCount = ${chartData.size}")
 
-                if (view.data == null || view.highestVisibleX >= view.data.xMax) {
-                    addDataToChart(context, chartData, view, "", graphDrawDots, limits, from, to)
-                    (view.marker as ChartMarkerView).getFrom = { from }
+                val latest = ChartFrame(from, to)
+                val frame = chartGroup.frameFor(from, to)
+                if (chartGroup.needsData(view, frame, latest)) {
+                    val data = chartData.inFrame(from, frame)
+                    addDataToChart(context, data, view, "", graphDrawDots, limits, frame.from, frame.to)
+                    (view.marker as ChartMarkerView).getFrom = { frame.from }
+                    chartGroup.shown(view, frame)
                 }
 
                 if (view.data != null) {
@@ -332,10 +336,14 @@ internal fun ChartViewPrototype(
                 }
 
                 view.post {
+                    // The entries the chart shows, which are in its frame rather than in chartData's.
+                    val shownEntries = view.data?.getDataSetByIndex(0)?.let { set ->
+                        (0 until set.entryCount).map(set::getEntryForIndex)
+                    } ?: chartData
                     description = getChartDescription(
                         context,
                         view,
-                        chartData,
+                        shownEntries,
                         unitsConverter,
                         unitType
                     )
@@ -346,10 +354,25 @@ internal fun ChartViewPrototype(
     }
 }
 
+/**
+ * The entries measured from [dataFrom], as x values in [frame]: shifted to its start and without the
+ * ones after its end, which a chart frozen in an older frame does not show yet.
+ */
+internal fun MutableList<Entry>.inFrame(dataFrom: Long, frame: ChartFrame): MutableList<Entry> {
+    if (isEmpty()) return this
+    val shift = (dataFrom - frame.from).toFloat()
+    val end = (frame.to - frame.from).toFloat()
+    if (shift == 0f && last().x <= end) return this
+    return mapNotNullTo(mutableListOf()) { entry ->
+        val x = entry.x + shift
+        if (x <= end) Entry(x, entry.y) else null
+    }
+}
+
 fun getChartDescription(
     context: Context,
     lineChart: LineChart,
-    chartData: MutableList<Entry>,
+    chartData: List<Entry>,
     unitsConverter: UnitsConverter,
     unitType: UnitType
 ): String {
@@ -592,21 +615,46 @@ private fun normalizeOffsets(chart: LineChart) {
     chart.setViewPortOffsets(offsetLeft, offsetTop, offsetRight, offsetBottom)
 }
 
+/** The time range a chart's x values are measured in: x = timestamp - from, up to to - from. */
+internal data class ChartFrame(val from: Long, val to: Long)
+
 // Compose owns each LineChart. Only the viewport survives disposal of a lazy item.
 internal class HistoryChartGroup {
     private val charts = mutableSetOf<LineChart>()
     private val savedTransforms = mutableMapOf<UnitType, Matrix>()
     private val shared = FloatArray(9).also { Matrix().getValues(it) }
     private val values = FloatArray(9)
+    private val shownFrames = mutableMapOf<LineChart, ChartFrame>()
+
+    // One frame for every chart of the group, so the shared pan and highlight mean the same time in
+    // each of them. It follows each history update unless the charts are panned away from the newest
+    // data; then it stays, and a chart created later shows the new data in it.
+    private var frame: ChartFrame? = null
 
     fun reset() {
         savedTransforms.clear()
+        frame = null
         Matrix().getValues(shared)
         charts.forEach { it.fitScreen() }
     }
 
+    /** The frame [chart] has to show for an update whose data runs from [from] to [to]. */
+    fun frameFor(from: Long, to: Long): ChartFrame {
+        val current = frame
+        val panned = charts.any { it.data != null && it.highestVisibleX < it.data.xMax }
+        return if (current != null && panned) current else ChartFrame(from, to).also { frame = it }
+    }
+
+    fun needsData(chart: LineChart, frame: ChartFrame, latest: ChartFrame): Boolean =
+        chart.data == null || frame == latest || shownFrames[chart] != frame
+
+    fun shown(chart: LineChart, frame: ChartFrame) {
+        shownFrames[chart] = frame
+    }
+
     fun release(chart: LineChart, unit: UnitType) {
         chart.onChartGestureListener = null
+        shownFrames.remove(chart)
         if (charts.remove(chart)) {
             savedTransforms[unit] = Matrix(chart.viewPortHandler.matrixTouch)
         }
