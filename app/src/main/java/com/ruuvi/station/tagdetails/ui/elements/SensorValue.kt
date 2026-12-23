@@ -48,7 +48,7 @@ fun SensorValueItem(
 ) {
     val shape = RoundedCornerShape(itemHeight / 2)
     val alertColor = RuuviStationTheme.colors.activeAlert
-    val valueColor = if (alertActive) alertColor else index?.color ?: Color.White
+    val valueColor = if (alertActive) alertColor else Color.White
 
     val borderModifier = if (alertActive) {
         Modifier.border(
@@ -76,7 +76,7 @@ fun SensorValueItem(
                 .height(24.dp.scaleUpTo(1.5f))
                 .padding(horizontal = RuuviStationTheme.dimensions.medium),
             painter = painterResource(id = icon),
-            tint = index?.color ?: Color(0xff5ebdb2),
+            tint = Color(0xff5ebdb2),
             contentDescription = ""
         )
 
@@ -104,9 +104,7 @@ fun SensorValueItem(
                             start = RuuviStationTheme.dimensions.small
                         ),
                     style = RuuviStationTheme.typography.dashboardSecondary,
-                    // As for air quality, an alert colours only the value: the High and Very
-                    // high category colours are too close to the alert orange for "/100".
-                    color = if (alertActive) Color.White else index?.color ?: Color.White,
+                    color = Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = RuuviStationTheme.fontSizes.compact.limitScaleTo(1.5f),
                     text = unit,

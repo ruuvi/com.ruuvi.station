@@ -45,7 +45,7 @@ fun BigValueDisplay(
     val textColor = if (alertTriggered) {
         RuuviStationTheme.colors.activeAlertThemed
     } else {
-        index?.color ?: RuuviStationTheme.colors.settingsTitleText
+        RuuviStationTheme.colors.settingsTitleText
     }
 
     Row(
@@ -84,7 +84,7 @@ fun BigValueExtDisplay(
     val textColor = if (alertTriggered) {
         RuuviStationTheme.colors.activeAlertThemed
     } else {
-        index?.color ?: RuuviStationTheme.colors.dashboardValue
+        RuuviStationTheme.colors.dashboardValue
     }
 
     val bigValueFontSize = RuuviStationTheme.fontSizes.huge.limitScaleTo(1.5f)

@@ -19,6 +19,7 @@ import com.ruuvi.station.alarm.domain.AlarmSensorStatus
 import com.ruuvi.station.app.ui.components.MarkupText
 import com.ruuvi.station.app.ui.components.modifier.fadingEdge
 import com.ruuvi.station.app.ui.theme.RuuviStationTheme
+import com.ruuvi.station.units.domain.score.QualityCalculator
 import com.ruuvi.station.units.domain.score.QualityRange
 import com.ruuvi.station.units.model.EnvironmentValue
 import com.ruuvi.station.units.model.UnitType
@@ -69,6 +70,9 @@ fun MouldValueSheetContent(
         }
         Spacer(Modifier.height(RuuviStationTheme.dimensions.medium))
         ValueSheetHeaderText(stringResource(R.string.mould_risk_inputs))
+        // Temperature and humidity have no scale of their own: each shows the mould risk
+        // category, since the score comes from both readings together.
+        val category = QualityCalculator.calc(value)
         inputs.forEach { input ->
             Spacer(Modifier.height(RuuviStationTheme.dimensions.small))
             ValueWithIndicator(
@@ -76,7 +80,7 @@ fun MouldValueSheetContent(
                 value = input.valueWithoutUnit,
                 unit = input.unitString,
                 name = stringResource(input.unitType.measurementName),
-                score = null,
+                score = category,
                 alertActive = alarmStatus.isTriggeredFor(input),
                 modifier = Modifier.fillMaxWidth()
             ) { onChangeValue(input) }

@@ -262,7 +262,7 @@ fun SensorValueItemLegacy(
         Icon(
             modifier = Modifier.size(48.dp),
             painter = painterResource(id = icon),
-            tint = index?.color ?: Color.White,
+            tint = Color.White,
             contentDescription = ""
         )
         Column {
@@ -278,7 +278,7 @@ fun SensorValueItemLegacy(
                     fontFamily = ruuviStationFonts.mulishBold,
                     fontWeight = FontWeight.Bold,
                     text = value,
-                    color = index?.color ?: Color.White
+                    color = Color.White
                 )
 
                 Text(
@@ -288,7 +288,7 @@ fun SensorValueItemLegacy(
                             start = RuuviStationTheme.dimensions.small
                         ),
                     style = RuuviStationTheme.typography.dashboardSecondary,
-                    color = index?.color ?: Color.White,
+                    color = Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = RuuviStationTheme.fontSizes.compact,
                     text = unit,
