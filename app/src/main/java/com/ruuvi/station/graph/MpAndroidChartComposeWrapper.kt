@@ -19,13 +19,13 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -42,6 +42,7 @@ import com.github.mikephil.charting.components.LimitLine
 import com.github.mikephil.charting.components.XAxis
 import com.github.mikephil.charting.components.YAxis
 import com.github.mikephil.charting.data.Entry
+import com.ruuvi.station.graph.model.ChartContainer
 import com.github.mikephil.charting.data.LineData
 import com.github.mikephil.charting.data.LineDataSet
 import com.github.mikephil.charting.formatter.IAxisValueFormatter
@@ -109,8 +110,8 @@ private fun LineChart.applySharedHighlight(x: Float?) {
 
 @SuppressLint("ClickableViewAccessibility")
 @Composable
-fun ChartViewPrototype(
-    lineChart: LineChart,
+internal fun ChartViewPrototype(
+    chartGroup: HistoryChartGroup,
     modifier: Modifier,
     chartData: MutableList<Entry>,
     unitsConverter: UnitsConverter,
@@ -122,11 +123,11 @@ fun ChartViewPrototype(
     from: Long,
     to: Long,
     sharedX: MutableState<Float?>,
-) {
+) = key(chartGroup, unitType) {
     val context = LocalContext.current
     val title = stringResource(id = unitType.measurementName).substringBefore(" (")
     val icon = unitType.iconRes
-    var description by remember(lineChart, unitsConverter, unitType) { mutableStateOf("") }
+    var description by remember(unitsConverter, unitType) { mutableStateOf("") }
     val getRawValue = remember(unitsConverter, unitType) { unitsConverter.rawValueFormatter(unitType) }
 
     val latestPoint = chartData.lastOrNull()
@@ -227,23 +228,19 @@ fun ChartViewPrototype(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .onGloballyPositioned {
-                    Timber.d("setLabelCount onGloballyPositioned")
-                    setLabelCount(context, lineChart)
-                    description = getChartDescription(
-                        context,
-                        lineChart,
-                        chartData,
-                        unitsConverter,
-                        unitType
-                    )
-                }
                 .padding(horizontal = RuuviStationTheme.dimensions.medium),
             factory = { context ->
                 Timber.d("ChartView AndroidView - factory")
                 var markerDismissed = false
 
-                val chart = lineChart
+                val chart = LineChart(context)
+                setupChart(chart, unitsConverter, unitType)
+                applyChartStyle(context, chart)
+                normalizeOffsets(chart)
+                chartGroup.register(chart, unitType)
+                chart.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    setLabelCount(context, chart)
+                }
                 setupMarker(
                     context = context,
                     chart = chart,
@@ -316,12 +313,18 @@ fun ChartViewPrototype(
 
                 chart
             },
+            onReset = null,
+            onRelease = { chartGroup.release(it, unitType) },
             update = { view ->
                 Timber.d("ChartView AndroidView - update $from pointsCount = ${chartData.size}")
 
-                if (view.data == null || view.highestVisibleX >= view.data.xMax) {
-                    addDataToChart(context, chartData, view, "", graphDrawDots, limits, from, to)
-                    (view.marker as ChartMarkerView).getFrom = { from }
+                val latest = ChartFrame(from, to)
+                val frame = chartGroup.frameFor(from, to)
+                if (chartGroup.needsData(view, frame, latest)) {
+                    val data = chartGroup.entriesFor(unitType, chartData.inFrame(from, frame), frame != latest)
+                    addDataToChart(context, data, view, "", graphDrawDots, limits, frame.from, frame.to)
+                    (view.marker as ChartMarkerView).getFrom = { frame.from }
+                    chartGroup.shown(view, frame)
                 }
 
                 if (view.data != null) {
@@ -334,10 +337,14 @@ fun ChartViewPrototype(
                 }
 
                 view.post {
+                    // The entries the chart shows, which are in its frame rather than in chartData's.
+                    val shownEntries = view.data?.getDataSetByIndex(0)?.let { set ->
+                        (0 until set.entryCount).map(set::getEntryForIndex)
+                    } ?: chartData
                     description = getChartDescription(
                         context,
                         view,
-                        chartData,
+                        shownEntries,
                         unitsConverter,
                         unitType
                     )
@@ -348,10 +355,36 @@ fun ChartViewPrototype(
     }
 }
 
+/**
+ * The entries measured from [dataFrom], as x values in [frame]: shifted to its start and without the
+ * ones after its end, which a chart frozen in an older frame does not show yet.
+ */
+internal fun MutableList<Entry>.inFrame(dataFrom: Long, frame: ChartFrame): MutableList<Entry> {
+    if (isEmpty()) return this
+    val shift = (dataFrom - frame.from).toFloat()
+    val end = (frame.to - frame.from).toFloat()
+    if (shift == 0f && last().x <= end) return this
+    return mapNotNullTo(mutableListOf()) { entry ->
+        val x = entry.x + shift
+        if (x <= end) Entry(x, entry.y) else null
+    }
+}
+
+/**
+ * [fresh] after the entries in [older] that come before all of it. In a frame that no longer
+ * follows the history, those are the readings the rolling period has since dropped.
+ */
+internal fun withOlderEntries(older: List<Entry>?, fresh: MutableList<Entry>): MutableList<Entry> {
+    if (older.isNullOrEmpty()) return fresh
+    val firstFresh = fresh.firstOrNull()?.x ?: return older.toMutableList()
+    val kept = older.takeWhile { it.x < firstFresh }
+    return if (kept.isEmpty()) fresh else (kept + fresh).toMutableList()
+}
+
 fun getChartDescription(
     context: Context,
     lineChart: LineChart,
-    chartData: MutableList<Entry>,
+    chartData: List<Entry>,
     unitsConverter: UnitsConverter,
     unitType: UnitType
 ): String {
@@ -394,24 +427,6 @@ fun getChartDescription(
         averageFormatted
     )
 }
-
-fun chartsInitialSetup(
-    context: Context,
-    unitsConverter: UnitsConverter,
-    charts: List<Pair<UnitType, LineChart>>
-) {
-    for (chartPair in charts) {
-        setupChart(chartPair.second, unitsConverter, chartPair.first)
-        applyChartStyle(
-            context = context,
-            chart = chartPair.second,
-        )
-    }
-
-    normalizeOffsets(charts)
-    synchronizeChartGestures(charts.map { it.second }.toSet())
-}
-
 
 fun applyChartStyle(
     context: Context,
@@ -595,12 +610,10 @@ private fun setLabelCount(context: Context, chart: LineChart) {
 }
 
 // Manually setting offsets to be sure that all of the charts have equal offsets. This is needed for synchronous zoom and dragging.
-fun normalizeOffsets(charts: List<Pair<UnitType, LineChart>>) {
-    if (charts.isEmpty()) return
-
+private fun normalizeOffsets(chart: LineChart) {
     val computePaint = Paint(1)
-    computePaint.typeface = charts.first().second.axisLeft.typeface
-    computePaint.textSize = charts.first().second.axisLeft.textSize
+    computePaint.typeface = chart.axisLeft.typeface
+    computePaint.textSize = chart.axisLeft.textSize
     val computeSize = Utils.calcTextSize(computePaint, "0,000.00")
     val computeHeight = Utils.calcTextHeight(computePaint, "Q").toFloat()
 
@@ -611,36 +624,127 @@ fun normalizeOffsets(charts: List<Pair<UnitType, LineChart>>) {
 
     Timber.d("Offsets top = $offsetTop bottom = $offsetBottom left = $offsetLeft right = $offsetRight computeSize = $computeSize computeHeight = $computeHeight")
 
-    for (chart in charts) {
-        chart.second.setViewPortOffsets(
-            offsetLeft,
-            offsetTop,
-            offsetRight,
-            offsetBottom
-        )
-    }
+    chart.setViewPortOffsets(offsetLeft, offsetTop, offsetRight, offsetBottom)
 }
 
-fun synchronizeChartGestures(charts: Set<LineChart>) {
-    fun synchronizeCharts(sourceChart: LineChart) {
-        val sourceMatrixValues = FloatArray(9)
-        sourceChart.viewPortHandler.matrixTouch.getValues(sourceMatrixValues)
+/** The time range a chart's x values are measured in: x = timestamp - from, up to to - from. */
+internal data class ChartFrame(val from: Long, val to: Long)
 
-        charts.forEach { targetChart: LineChart ->
-            if (targetChart != sourceChart) {
-                val targetMatrix = targetChart.viewPortHandler.matrixTouch
-                val targetMatrixValues = FloatArray(9)
-                targetMatrix.getValues(targetMatrixValues)
-                targetMatrixValues[Matrix.MSCALE_X] = sourceMatrixValues[Matrix.MSCALE_X]
-                targetMatrixValues[Matrix.MTRANS_X] = sourceMatrixValues[Matrix.MTRANS_X]
-                targetMatrixValues[Matrix.MSKEW_X] = sourceMatrixValues[Matrix.MSKEW_X]
-                targetMatrix.setValues(targetMatrixValues)
-                targetChart.viewPortHandler.refresh(targetMatrix, targetChart, true)
-            }
+// Compose owns each LineChart. Only the viewport survives disposal of a lazy item.
+internal class HistoryChartGroup {
+    private val charts = mutableSetOf<LineChart>()
+    private val savedTransforms = mutableMapOf<UnitType, Matrix>()
+    private val shared = FloatArray(9).also { Matrix().getValues(it) }
+    private val values = FloatArray(9)
+    private val shownFrames = mutableMapOf<LineChart, ChartFrame>()
+
+    // One frame for every chart of the group, so the shared pan and highlight mean the same time in
+    // each of them. It follows each history update unless the charts are panned away from its end;
+    // then it stays, and a chart created later shows the new data in it.
+    private var frame: ChartFrame? = null
+
+    // The entries of each unit in the frame, from every history update whether the unit's chart is
+    // mounted or not. Every update leaves out the readings that have dropped out of the rolling
+    // period, so a chart created in a frame frozen by a pan takes those from here: it then shows
+    // what a chart mounted all along still shows.
+    private val frameEntries = mutableMapOf<UnitType, List<Entry>>()
+
+    // Whether the shared pan stops short of the end of the frame, where every chart's x axis ends.
+    // It is set by the user's pans and zooms only, not from the charts that happen to be mounted:
+    // their newest readings differ, and it outlasts them, like the shared pan does. When every chart
+    // is released at once, such as when the chart size changes the list, the first new chart asks
+    // for its frame before it is registered, and has to get the frozen one its restored pan was
+    // made in.
+    private var panned = false
+
+    fun reset() {
+        savedTransforms.clear()
+        frameEntries.clear()
+        frame = null
+        panned = false
+        Matrix().getValues(shared)
+        charts.forEach { it.fitScreen() }
+    }
+
+    /** The frame [chart] has to show for an update whose data runs from [from] to [to]. */
+    fun frameFor(from: Long, to: Long): ChartFrame {
+        val current = frame
+        if (current != null && panned) return current
+        return ChartFrame(from, to).also {
+            if (it != current) frameEntries.clear()
+            frame = it
         }
     }
 
-    charts.forEach { chart: LineChart ->
+    /**
+     * Keeps every unit of a history update in the frame, so charts that are not mounted yet, or
+     * are off screen, still have the readings later updates leave out.
+     */
+    fun record(containers: List<ChartContainer>) {
+        for (container in containers) {
+            val data = container.data ?: continue
+            val from = container.from ?: continue
+            val to = container.to ?: continue
+            val frame = frameFor(from, to)
+            entriesFor(container.unitType, data.inFrame(from, frame), frame != ChartFrame(from, to))
+        }
+    }
+
+    /**
+     * The entries [unit]'s chart shows: [fresh], already in the frame, and when the frame is
+     * [frozen], before it the older entries the chart was given in this frame.
+     */
+    fun entriesFor(unit: UnitType, fresh: MutableList<Entry>, frozen: Boolean): MutableList<Entry> {
+        val entries = if (frozen) withOlderEntries(frameEntries[unit], fresh) else fresh
+        frameEntries[unit] = entries
+        return entries
+    }
+
+    fun needsData(chart: LineChart, frame: ChartFrame, latest: ChartFrame): Boolean =
+        chart.data == null || frame == latest || shownFrames[chart] != frame
+
+    fun shown(chart: LineChart, frame: ChartFrame) {
+        shownFrames[chart] = frame
+    }
+
+    fun release(chart: LineChart, unit: UnitType) {
+        chart.onChartGestureListener = null
+        shownFrames.remove(chart)
+        if (charts.remove(chart)) {
+            savedTransforms[unit] = Matrix(chart.viewPortHandler.matrixTouch)
+        }
+    }
+
+    // A pixel short of the right edge: as far right as the pan goes, the viewport shows the end.
+    private fun stopsBeforeEnd(chart: LineChart): Boolean {
+        val viewport = chart.viewPortHandler
+        return viewport.transX > -viewport.contentWidth() * (viewport.scaleX - 1f) + 1f
+    }
+
+    private fun applyHorizontal(chart: LineChart) {
+        val matrix = chart.viewPortHandler.matrixTouch
+        matrix.getValues(values)
+        values[Matrix.MSCALE_X] = shared[Matrix.MSCALE_X]
+        values[Matrix.MTRANS_X] = shared[Matrix.MTRANS_X]
+        values[Matrix.MSKEW_X] = shared[Matrix.MSKEW_X]
+        matrix.setValues(values)
+        chart.viewPortHandler.refresh(matrix, chart, true)
+    }
+
+    private fun synchronizeCharts(source: LineChart) {
+        source.viewPortHandler.matrixTouch.getValues(shared)
+        panned = stopsBeforeEnd(source)
+        charts.forEach { if (it !== source) applyHorizontal(it) }
+    }
+
+    fun register(chart: LineChart, unit: UnitType) {
+        // Lazy prefetch can lay out a chart at 0 x 0, which would clamp its pan to zero.
+        chart.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (chart.width > 0 && chart.height > 0 && charts.add(chart)) {
+                savedTransforms.remove(unit)?.let { chart.viewPortHandler.matrixTouch.set(it) }
+                applyHorizontal(chart)
+            }
+        }
         chart.onChartGestureListener = object : OnChartGestureListener {
             override fun onChartGestureEnd(
                 me: MotionEvent?,
@@ -658,8 +762,8 @@ fun synchronizeChartGestures(charts: Set<LineChart>) {
                 me: MotionEvent?,
                 lastPerformedGesture: ChartTouchListener.ChartGesture?
             ) {
-                charts.minus(chart).forEach {
-                    it.setTouchEnabled(false)
+                charts.forEach {
+                    if (it !== chart) it.setTouchEnabled(false)
                 }
             }
 

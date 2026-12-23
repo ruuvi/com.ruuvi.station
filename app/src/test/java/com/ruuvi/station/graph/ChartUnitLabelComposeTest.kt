@@ -8,7 +8,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import com.github.mikephil.charting.charts.LineChart
 import com.github.mikephil.charting.data.Entry
 import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.app.ui.theme.RuuviTheme
@@ -44,7 +43,7 @@ class ChartUnitLabelComposeTest {
         compose.setContent {
             RuuviTheme {
                 ChartViewPrototype(
-                    lineChart = remember { LineChart(activity) },
+                    chartGroup = remember { HistoryChartGroup() },
                     modifier = Modifier,
                     chartData = remember { mutableListOf(Entry(0f, 52f), Entry(60_000f, 54f)) },
                     unitsConverter = converter,

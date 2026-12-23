@@ -14,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -61,17 +60,10 @@ fun ChartsView(
     onChartCountChanged: ((Int) -> Unit)? = null
 ) {
     Timber.d("ChartView - top ${sensor.id} $selected viewPeriod = ${viewPeriod.value}")
-    val context = LocalContext.current
-
-    val chartUIComponents = remember {
-        mutableMapOf<UnitType, LineChart>()
-    }
-
-    var chartContainers by remember {
+    val chartGroup = remember(sensor.id) { HistoryChartGroup() }
+    var chartContainers by remember(sensor.id) {
         mutableStateOf(listOf<ChartContainer>())
     }
-
-    var chartsInitialized by remember { mutableStateOf(false) }
 
     var chartsPerScreen by remember {
         mutableIntStateOf(3)
@@ -81,46 +73,18 @@ fun ChartsView(
         mutableStateOf(true)
     }
 
-    var isLoading by remember {
+    var isLoading by remember(sensor.id) {
         mutableStateOf(true)
     }
 
-    val sharedX = rememberSaveable { mutableStateOf<Float?>(null) }
+    val sharedX = rememberSaveable(sensor.id) { mutableStateOf<Float?>(null) }
 
     LaunchedEffect(key1 = sensor.id) {
-        Timber.d("ChartView - chart containers fill ${sensor.id}")
-        chartsInitialized = false
-
         historyUpdater(sensor.id).collectLatest { data ->
-            Timber.d("ChartView - new data collected ${data.size}")
-            if (chartUIComponents.size != data.size) {
-                chartUIComponents.clear()
-                chartsInitialized = false
-            }
-
-            for (newContainer in data) {
-                var uiComponent = chartUIComponents.get(newContainer.unitType)
-                if (uiComponent == null) {
-                    uiComponent = LineChart(context)
-                    chartUIComponents.put(newContainer.unitType, uiComponent)
-                }
-                newContainer.uiComponent = uiComponent
-            }
+            chartGroup.record(data)
             chartContainers = data
             onChartCountChanged?.invoke(data.size)
-
-            if (!chartsInitialized) {
-                Timber.d("ChartView - initial setup ${sensor.id}")
-                if (chartContainers.isNotEmpty()) {
-                    chartsInitialSetup(
-                        charts = chartContainers.mapNotNull { container -> container.uiComponent?.let { container.unitType to it } },
-                        unitsConverter = unitsConverter,
-                        context = context
-                    )
-                    chartsInitialized = true
-                }
-                isLoading = false
-            }
+            isLoading = false
         }
     }
 
@@ -138,22 +102,18 @@ fun ChartsView(
     }
 
     LaunchedEffect(key1 = sensor.id) {
-        chartCleared.collect{
+        chartCleared.collect {
             Timber.d("ChartView - chart cleared $it")
             sharedX.value = null
-            for (container in chartContainers) {
-                container.data?.clear()
-                container.uiComponent?.fitScreen()
-            }
+            chartGroup.reset()
+            chartContainers = emptyList()
         }
     }
 
     LaunchedEffect(key1 = viewPeriod) {
         Timber.d("ChartView - viewPeriod changed ${sensor.id} $viewPeriod")
         sharedX.value = null
-        for (container in chartContainers) {
-            container.uiComponent?.fitScreen()
-        }
+        chartGroup.reset()
     }
 
     val configuration = LocalConfiguration.current
@@ -168,16 +128,17 @@ fun ChartsView(
             LoadingAnimation3dots()
         }
     } else {
-       if (isLandscape) {
-           LandscapeChartsPrototype(
-               modifier = modifier,
-               chartContainers = chartContainers,
-               alarmStatus = sensor.alarmSensorStatus,
-               unitsConverter = unitsConverter,
-               graphDrawDots = graphDrawDots,
-               scrollToChartEvent = scrollToChartEvent,
-               showChartStats = showChartStats,
-               sharedX = sharedX
+        if (isLandscape) {
+            LandscapeChartsPrototype(
+                modifier = modifier,
+                chartContainers = chartContainers,
+                chartGroup = chartGroup,
+                alarmStatus = sensor.alarmSensorStatus,
+                unitsConverter = unitsConverter,
+                graphDrawDots = graphDrawDots,
+                scrollToChartEvent = scrollToChartEvent,
+                showChartStats = showChartStats,
+                sharedX = sharedX
             )
         } else {
             Box (modifier = modifier.fillMaxSize()) {
@@ -187,6 +148,7 @@ fun ChartsView(
                     VerticalChartsPrototype(
                         modifier = Modifier,
                         chartContainers = chartContainers,
+                        chartGroup = chartGroup,
                         alarmStatus = sensor.alarmSensorStatus,
                         unitsConverter = unitsConverter,
                         graphDrawDots = graphDrawDots,
@@ -202,9 +164,10 @@ fun ChartsView(
 }
 
 @Composable
-fun VerticalChartsPrototype(
+private fun VerticalChartsPrototype(
     modifier: Modifier,
     chartContainers: List<ChartContainer>,
+    chartGroup: HistoryChartGroup,
     alarmStatus: AlarmSensorStatus,
     unitsConverter: UnitsConverter,
     graphDrawDots: Boolean,
@@ -246,7 +209,7 @@ fun VerticalChartsPrototype(
                     if (data != null && to != null && from != null) {
                         item {
                             ChartViewPrototype(
-                                chartContainer.uiComponent!!,
+                                chartGroup,
                                 Modifier
                                     .height(height)
                                     .fillMaxWidth(),
@@ -276,7 +239,7 @@ fun VerticalChartsPrototype(
                     val to  = chartContainer.to
                     if (data != null && to != null && from != null) {
                         ChartViewPrototype(
-                            chartContainer.uiComponent!!,
+                            chartGroup,
                             Modifier
                                 .height(height)
                                 .fillMaxWidth(),
@@ -299,9 +262,10 @@ fun VerticalChartsPrototype(
 }
 
 @Composable
-fun LandscapeChartsPrototype(
+private fun LandscapeChartsPrototype(
     modifier: Modifier,
     chartContainers: List<ChartContainer>,
+    chartGroup: HistoryChartGroup,
     alarmStatus: AlarmSensorStatus,
     unitsConverter: UnitsConverter,
     graphDrawDots: Boolean,
@@ -333,7 +297,7 @@ fun LandscapeChartsPrototype(
         val to  = chartContainer.to
         if (data != null && to != null && from != null) {
             ChartViewPrototype(
-                chartContainer.uiComponent!!,
+                chartGroup,
                 Modifier.fillMaxSize(),
                 data,
                 unitsConverter,
