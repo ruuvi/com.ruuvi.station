@@ -42,6 +42,7 @@ import com.github.mikephil.charting.components.LimitLine
 import com.github.mikephil.charting.components.XAxis
 import com.github.mikephil.charting.components.YAxis
 import com.github.mikephil.charting.data.Entry
+import com.ruuvi.station.graph.model.ChartContainer
 import com.github.mikephil.charting.data.LineData
 import com.github.mikephil.charting.data.LineDataSet
 import com.github.mikephil.charting.formatter.IAxisValueFormatter
@@ -642,9 +643,10 @@ internal class HistoryChartGroup {
     // data; then it stays, and a chart created later shows the new data in it.
     private var frame: ChartFrame? = null
 
-    // The entries each unit's chart was last given in the frame. Every history update leaves out the
-    // readings that have dropped out of the rolling period, so a chart created in a frame frozen by
-    // a pan takes those from here: it then shows what a chart mounted all along still shows.
+    // The entries of each unit in the frame, from every history update whether the unit's chart is
+    // mounted or not. Every update leaves out the readings that have dropped out of the rolling
+    // period, so a chart created in a frame frozen by a pan takes those from here: it then shows
+    // what a chart mounted all along still shows.
     private val frameEntries = mutableMapOf<UnitType, List<Entry>>()
 
     // Whether the charts are panned away from the newest data, as the mounted charts last showed.
@@ -671,6 +673,20 @@ internal class HistoryChartGroup {
         return ChartFrame(from, to).also {
             if (it != current) frameEntries.clear()
             frame = it
+        }
+    }
+
+    /**
+     * Keeps every unit of a history update in the frame, so charts that are not mounted yet, or
+     * are off screen, still have the readings later updates leave out.
+     */
+    fun record(containers: List<ChartContainer>) {
+        for (container in containers) {
+            val data = container.data ?: continue
+            val from = container.from ?: continue
+            val to = container.to ?: continue
+            val frame = frameFor(from, to)
+            entriesFor(container.unitType, data.inFrame(from, frame), frame != ChartFrame(from, to))
         }
     }
 

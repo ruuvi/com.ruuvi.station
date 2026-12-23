@@ -81,6 +81,7 @@ fun ChartsView(
 
     LaunchedEffect(key1 = sensor.id) {
         historyUpdater(sensor.id).collectLatest { data ->
+            chartGroup.record(data)
             chartContainers = data
             onChartCountChanged?.invoke(data.size)
             isLoading = false

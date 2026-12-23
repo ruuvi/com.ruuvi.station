@@ -230,6 +230,39 @@ class HistoryChartScrollTest {
         }
     }
 
+    @Test
+    fun `an offscreen chart keeps the readings that history updates drop while it is away`() {
+        val history = MutableStateFlow<MutableList<ChartContainer>>(mutableListOf())
+        val charts = showHistory { charts -> history.also { it.value = charts.toMutableList() } }
+        val list = compose.onNode(hasScrollToIndexAction())
+        val firstTitle = compose.activity.getString(charts.first().unitType.measurementName).substringBefore(" (")
+        compose.onNodeWithText(firstTitle).assertIsDisplayed()
+        compose.runOnIdle {
+            val chart = chartAt(0)
+            val viewport = chart.viewPortHandler
+            viewport.matrixTouch.setScale(2f, 1f)
+            viewport.refresh(viewport.matrixTouch, chart, true)
+            chart.onChartGestureListener.onChartScale(null, 2f, 1f)
+        }
+
+        // The rolling period moves on twice while the last chart is off screen. The reading at
+        // time 30 000 comes with the first update and has dropped out again by the second.
+        for (from in listOf(30_000L, 45_000L)) {
+            compose.runOnIdle {
+                history.value = charts.mapIndexedTo(mutableListOf()) { index, it ->
+                    container(it.unitType, index, from = from)
+                }
+            }
+        }
+        list.performScrollToIndex(charts.lastIndex)
+
+        compose.runOnIdle {
+            val set = chartAt(charts.lastIndex).data.getDataSetByIndex(0)
+            val xs = (0 until set.entryCount).map { set.getEntryForIndex(it).x }
+            assertEquals(listOf(0f, 30_000f, 45_000f), xs)
+        }
+    }
+
     // Every chart released at once, as when the chart size switches between the scrolling and the
     // fixed list, and then a history update before the new charts are laid out and registered.
     private fun frameAfterRemountingAll(pan: Boolean): ChartFrame = compose.runOnIdle {
