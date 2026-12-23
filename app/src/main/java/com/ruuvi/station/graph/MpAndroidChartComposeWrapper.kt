@@ -320,7 +320,7 @@ internal fun ChartViewPrototype(
                 val latest = ChartFrame(from, to)
                 val frame = chartGroup.frameFor(from, to)
                 if (chartGroup.needsData(view, frame, latest)) {
-                    val data = chartData.inFrame(from, frame)
+                    val data = chartGroup.entriesFor(unitType, chartData.inFrame(from, frame), frame != latest)
                     addDataToChart(context, data, view, "", graphDrawDots, limits, frame.from, frame.to)
                     (view.marker as ChartMarkerView).getFrom = { frame.from }
                     chartGroup.shown(view, frame)
@@ -367,6 +367,17 @@ internal fun MutableList<Entry>.inFrame(dataFrom: Long, frame: ChartFrame): Muta
         val x = entry.x + shift
         if (x <= end) Entry(x, entry.y) else null
     }
+}
+
+/**
+ * [fresh] after the entries in [older] that come before all of it. In a frame that no longer
+ * follows the history, those are the readings the rolling period has since dropped.
+ */
+internal fun withOlderEntries(older: List<Entry>?, fresh: MutableList<Entry>): MutableList<Entry> {
+    if (older.isNullOrEmpty()) return fresh
+    val firstFresh = fresh.firstOrNull()?.x ?: return older.toMutableList()
+    val kept = older.takeWhile { it.x < firstFresh }
+    return if (kept.isEmpty()) fresh else (kept + fresh).toMutableList()
 }
 
 fun getChartDescription(
@@ -631,9 +642,22 @@ internal class HistoryChartGroup {
     // data; then it stays, and a chart created later shows the new data in it.
     private var frame: ChartFrame? = null
 
+    // The entries each unit's chart was last given in the frame. Every history update leaves out the
+    // readings that have dropped out of the rolling period, so a chart created in a frame frozen by
+    // a pan takes those from here: it then shows what a chart mounted all along still shows.
+    private val frameEntries = mutableMapOf<UnitType, List<Entry>>()
+
+    // Whether the charts are panned away from the newest data, as the mounted charts last showed.
+    // It outlasts the charts, like the shared pan does: when every chart is released at once, such
+    // as when the chart size changes the list, the first new chart asks for its frame before it is
+    // registered, and has to get the frozen one its restored pan was made in.
+    private var panned = false
+
     fun reset() {
         savedTransforms.clear()
+        frameEntries.clear()
         frame = null
+        panned = false
         Matrix().getValues(shared)
         charts.forEach { it.fitScreen() }
     }
@@ -641,8 +665,23 @@ internal class HistoryChartGroup {
     /** The frame [chart] has to show for an update whose data runs from [from] to [to]. */
     fun frameFor(from: Long, to: Long): ChartFrame {
         val current = frame
-        val panned = charts.any { it.data != null && it.highestVisibleX < it.data.xMax }
-        return if (current != null && panned) current else ChartFrame(from, to).also { frame = it }
+        val withData = charts.filter { it.data != null }
+        if (withData.isNotEmpty()) panned = withData.any(::isPanned)
+        if (current != null && panned) return current
+        return ChartFrame(from, to).also {
+            if (it != current) frameEntries.clear()
+            frame = it
+        }
+    }
+
+    /**
+     * The entries [unit]'s chart shows: [fresh], already in the frame, and when the frame is
+     * [frozen], before it the older entries the chart was given in this frame.
+     */
+    fun entriesFor(unit: UnitType, fresh: MutableList<Entry>, frozen: Boolean): MutableList<Entry> {
+        val entries = if (frozen) withOlderEntries(frameEntries[unit], fresh) else fresh
+        frameEntries[unit] = entries
+        return entries
     }
 
     fun needsData(chart: LineChart, frame: ChartFrame, latest: ChartFrame): Boolean =
@@ -657,8 +696,11 @@ internal class HistoryChartGroup {
         shownFrames.remove(chart)
         if (charts.remove(chart)) {
             savedTransforms[unit] = Matrix(chart.viewPortHandler.matrixTouch)
+            if (chart.data != null) panned = isPanned(chart)
         }
     }
+
+    private fun isPanned(chart: LineChart) = chart.highestVisibleX < chart.data.xMax
 
     private fun applyHorizontal(chart: LineChart) {
         val matrix = chart.viewPortHandler.matrixTouch

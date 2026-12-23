@@ -13,6 +13,8 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.core.view.descendants
 import com.github.mikephil.charting.charts.LineChart
 import com.github.mikephil.charting.data.Entry
+import com.github.mikephil.charting.data.LineData
+import com.github.mikephil.charting.data.LineDataSet
 import com.ruuvi.station.alarm.domain.AlarmSensorStatus
 import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.app.ui.theme.RuuviTheme
@@ -217,12 +219,51 @@ class HistoryChartScrollTest {
         compose.runOnIdle {
             val restored = chartAt(0)
             assertEquals(60_000f, restored.xAxis.axisMaximum, 0.001f)
-            // The new point at time 30 000 is drawn at that time; the one after the range is left out.
-            assertEquals(30_000f, restored.data.xMin, 0.001f)
+            // The point at time 0, which the new history no longer has, is kept as the neighbour
+            // keeps it. The new point at time 30 000 is drawn at that time; the one after the range
+            // is left out.
+            assertEquals(0f, restored.data.xMin, 0.001f)
             assertEquals(30_000f, restored.data.xMax, 0.001f)
+            assertEquals(2, restored.data.getDataSetByIndex(0).entryCount)
             assertEquals(lowestVisible, restored.lowestVisibleX, 0.001f)
             assertEquals(highestVisible, restored.highestVisibleX, 0.001f)
         }
+    }
+
+    // Every chart released at once, as when the chart size switches between the scrolling and the
+    // fixed list, and then a history update before the new charts are laid out and registered.
+    private fun frameAfterRemountingAll(pan: Boolean): ChartFrame = compose.runOnIdle {
+        val group = HistoryChartGroup()
+        val units = listOf(UnitType.CO2.Ppm, UnitType.Luminosity.Lux)
+        val first = group.frameFor(0L, 60_000L)
+        val charts = units.map { unit ->
+            LineChart(compose.activity).also { chart ->
+                group.register(chart, unit)
+                chart.data = LineData(LineDataSet(mutableListOf(Entry(0f, 1f), Entry(60_000f, 2f)), ""))
+                chart.layout(0, 0, 500, 300)
+                group.shown(chart, first)
+            }
+        }
+        if (pan) {
+            val viewport = charts.first().viewPortHandler
+            viewport.matrixTouch.setScale(2f, 1f)
+            viewport.refresh(viewport.matrixTouch, charts.first(), true)
+            charts.first().onChartGestureListener.onChartScale(null, 2f, 1f)
+            assertTrue(charts.all { it.highestVisibleX < it.data.xMax })
+        }
+        charts.zip(units).forEach { (chart, unit) -> group.release(chart, unit) }
+
+        group.frameFor(30_000L, 90_000L)
+    }
+
+    @Test
+    fun `a panned range stays when every chart is recreated after a history update`() {
+        assertEquals(ChartFrame(0L, 60_000L), frameAfterRemountingAll(pan = true))
+    }
+
+    @Test
+    fun `an unpanned range follows a history update when every chart is recreated`() {
+        assertEquals(ChartFrame(30_000L, 90_000L), frameAfterRemountingAll(pan = false))
     }
 
     // Points at times from and from + 60 s; the y values tell the charts apart.
