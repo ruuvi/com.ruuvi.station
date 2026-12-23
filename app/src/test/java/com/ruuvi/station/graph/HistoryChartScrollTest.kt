@@ -299,6 +299,45 @@ class HistoryChartScrollTest {
         assertEquals(ChartFrame(30_000L, 90_000L), frameAfterRemountingAll(pan = false))
     }
 
+    // Two charts in one frame whose newest readings differ, panned to the middle of the frame: the
+    // sparse chart's last reading, at 20 000, is in view, the full chart's, at 60 000, is not. The
+    // given charts are then released in order, the sparse one last if both, before an update.
+    private fun frameAfterReleasingUneven(releaseSparse: Boolean): ChartFrame = compose.runOnIdle {
+        val group = HistoryChartGroup()
+        val first = group.frameFor(0L, 60_000L)
+        fun mount(unit: UnitType, lastX: Float) = LineChart(compose.activity).also { chart ->
+            group.register(chart, unit)
+            chart.xAxis.axisMinimum = 0f
+            chart.xAxis.axisMaximum = 60_000f
+            chart.data = LineData(LineDataSet(mutableListOf(Entry(0f, 1f), Entry(lastX, 2f)), ""))
+            chart.layout(0, 0, 500, 300)
+            group.shown(chart, first)
+        }
+        val full = mount(UnitType.CO2.Ppm, 60_000f)
+        val sparse = mount(UnitType.Luminosity.Lux, 20_000f)
+        val viewport = full.viewPortHandler
+        viewport.matrixTouch.setScale(2f, 1f)
+        viewport.matrixTouch.postTranslate(-viewport.contentWidth() / 2f, 0f)
+        viewport.refresh(viewport.matrixTouch, full, true)
+        full.onChartGestureListener.onChartTranslate(null, 0f, 0f)
+        assertTrue(sparse.highestVisibleX > sparse.data.xMax)
+        assertTrue(full.highestVisibleX < full.data.xMax)
+
+        group.release(full, UnitType.CO2.Ppm)
+        if (releaseSparse) group.release(sparse, UnitType.Luminosity.Lux)
+        group.frameFor(30_000L, 90_000L)
+    }
+
+    @Test
+    fun `scrolling away the chart whose newest reading is out of view keeps the panned range`() {
+        assertEquals(ChartFrame(0L, 60_000L), frameAfterReleasingUneven(releaseSparse = false))
+    }
+
+    @Test
+    fun `remounting every chart keeps the panned range whichever is released last`() {
+        assertEquals(ChartFrame(0L, 60_000L), frameAfterReleasingUneven(releaseSparse = true))
+    }
+
     // Points at times from and from + 60 s; the y values tell the charts apart.
     private fun container(unit: UnitType, index: Int, from: Long) = ChartContainer(
         unitType = unit,

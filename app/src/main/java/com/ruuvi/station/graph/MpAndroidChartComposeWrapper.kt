@@ -639,8 +639,8 @@ internal class HistoryChartGroup {
     private val shownFrames = mutableMapOf<LineChart, ChartFrame>()
 
     // One frame for every chart of the group, so the shared pan and highlight mean the same time in
-    // each of them. It follows each history update unless the charts are panned away from the newest
-    // data; then it stays, and a chart created later shows the new data in it.
+    // each of them. It follows each history update unless the charts are panned away from its end;
+    // then it stays, and a chart created later shows the new data in it.
     private var frame: ChartFrame? = null
 
     // The entries of each unit in the frame, from every history update whether the unit's chart is
@@ -649,10 +649,12 @@ internal class HistoryChartGroup {
     // what a chart mounted all along still shows.
     private val frameEntries = mutableMapOf<UnitType, List<Entry>>()
 
-    // Whether the charts are panned away from the newest data, as the mounted charts last showed.
-    // It outlasts the charts, like the shared pan does: when every chart is released at once, such
-    // as when the chart size changes the list, the first new chart asks for its frame before it is
-    // registered, and has to get the frozen one its restored pan was made in.
+    // Whether the shared pan stops short of the end of the frame, where every chart's x axis ends.
+    // It is set by the user's pans and zooms only, not from the charts that happen to be mounted:
+    // their newest readings differ, and it outlasts them, like the shared pan does. When every chart
+    // is released at once, such as when the chart size changes the list, the first new chart asks
+    // for its frame before it is registered, and has to get the frozen one its restored pan was
+    // made in.
     private var panned = false
 
     fun reset() {
@@ -667,8 +669,6 @@ internal class HistoryChartGroup {
     /** The frame [chart] has to show for an update whose data runs from [from] to [to]. */
     fun frameFor(from: Long, to: Long): ChartFrame {
         val current = frame
-        val withData = charts.filter { it.data != null }
-        if (withData.isNotEmpty()) panned = withData.any(::isPanned)
         if (current != null && panned) return current
         return ChartFrame(from, to).also {
             if (it != current) frameEntries.clear()
@@ -712,11 +712,14 @@ internal class HistoryChartGroup {
         shownFrames.remove(chart)
         if (charts.remove(chart)) {
             savedTransforms[unit] = Matrix(chart.viewPortHandler.matrixTouch)
-            if (chart.data != null) panned = isPanned(chart)
         }
     }
 
-    private fun isPanned(chart: LineChart) = chart.highestVisibleX < chart.data.xMax
+    // A pixel short of the right edge: as far right as the pan goes, the viewport shows the end.
+    private fun stopsBeforeEnd(chart: LineChart): Boolean {
+        val viewport = chart.viewPortHandler
+        return viewport.transX > -viewport.contentWidth() * (viewport.scaleX - 1f) + 1f
+    }
 
     private fun applyHorizontal(chart: LineChart) {
         val matrix = chart.viewPortHandler.matrixTouch
@@ -730,6 +733,7 @@ internal class HistoryChartGroup {
 
     private fun synchronizeCharts(source: LineChart) {
         source.viewPortHandler.matrixTouch.getValues(shared)
+        panned = stopsBeforeEnd(source)
         charts.forEach { if (it !== source) applyHorizontal(it) }
     }
 
