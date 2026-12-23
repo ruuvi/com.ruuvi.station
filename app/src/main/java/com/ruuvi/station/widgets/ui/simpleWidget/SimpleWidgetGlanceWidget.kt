@@ -52,6 +52,7 @@ import com.ruuvi.station.dashboard.ui.DashboardActivity
 import com.ruuvi.station.tagdetails.ui.SensorCardActivity
 import com.ruuvi.station.R
 import com.ruuvi.station.units.domain.aqi.AQI
+import com.ruuvi.station.units.domain.score.ScoreMouldRisk
 import com.ruuvi.station.widgets.data.WidgetType
 import com.ruuvi.station.widgets.ui.glance.CustomFontText
 import com.ruuvi.station.widgets.ui.glance.GlanceColors
@@ -237,7 +238,8 @@ internal fun SimpleWidgetContent(
         timestampFontSize = baseConfig.timestampFontSize.scaledBy(effectiveTypographyScale),
         measurementNameFontSize = baseConfig.measurementNameFontSize.scaledBy(effectiveTypographyScale)
     )
-    val isAirQuality = measurementType == WidgetType.AIR_QUALITY
+    // Indices show "score /100" with a coloured dot instead of a unit.
+    val isAirQuality = measurementType?.isScoreIndex() == true
     val fittedConfig = if (shouldFitSimpleWidgetTypography(renderingMode, observedCellSize)) {
         fitSimpleWidgetConfig(
             context = context,
@@ -283,7 +285,7 @@ internal fun SimpleWidgetContent(
             secondary = timestampHeight
         ),
         hasUnit = unit.isNotBlank(),
-        isAirQuality = measurementType == WidgetType.AIR_QUALITY,
+        isAirQuality = isAirQuality,
         primaryContentMandatory = config.style == SimpleWidgetLayoutStyle.BALANCED_SHORT
     )
 
@@ -332,9 +334,10 @@ internal fun SimpleWidgetContent(
                 Spacer(modifier = GlanceModifier.height(TITLE_VALUE_SPACING))
             }
 
-            if (measurementType == WidgetType.AIR_QUALITY) {
+            if (isAirQuality) {
                 GlanceAQIDisplay(
                     sensorValue = sensorValue,
+                    scoreColor = { score -> measurementType.scoreColor(score) },
                     measurementName = measurementName,
                     config = config,
                     typographyAvailableWidth = typographyAvailableWidth,
@@ -863,6 +866,7 @@ private fun measureSimpleWidgetLayout(
 @Composable
 private fun GlanceAQIDisplay(
     sensorValue: String,
+    scoreColor: (Double) -> Color,
     measurementName: String,
     config: SimpleWidgetLayoutConfig,
     typographyAvailableWidth: Dp,
@@ -873,7 +877,7 @@ private fun GlanceAQIDisplay(
     val context = LocalContext.current
     val aqiText = sensorValue.substringBefore("/")
     val aqiValue = aqiText.toDoubleOrNull()?.takeIf { it.isFinite() }
-    val aqiColor = aqiValue?.let { AQI.CalculatedAQI(it).color } ?: Color.Gray
+    val aqiColor = aqiValue?.let(scoreColor) ?: Color.Gray
     val aqiColorProvider = ColorProvider(day = aqiColor, night = aqiColor)
     val valueMaxWidth = simpleWidgetValueMaxWidth(
         config,
@@ -1075,3 +1079,12 @@ internal fun calculateTimestampMaxWidth(
 
 private fun validDimensionOrFallback(value: Dp, fallback: Dp): Dp =
     value.value.takeIf { it.isFinite() && it > 0f }?.dp ?: fallback
+
+internal fun WidgetType.isScoreIndex(): Boolean =
+    this == WidgetType.AIR_QUALITY || this == WidgetType.MOULD_INDEX
+
+/** Colour of the dot next to an index score: the index's own category colours. */
+internal fun WidgetType?.scoreColor(score: Double): Color = when (this) {
+    WidgetType.MOULD_INDEX -> ScoreMouldRisk.score(score.coerceIn(0.0, 100.0)).color
+    else -> AQI.CalculatedAQI(score).color
+}

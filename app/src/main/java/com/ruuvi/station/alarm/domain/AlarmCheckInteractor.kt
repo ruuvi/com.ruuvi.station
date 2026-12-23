@@ -51,10 +51,19 @@ class AlarmCheckInteractor(
         return AlarmChecker(sensor, alarm).triggered
     }
 
-    fun checkAlarmsForSensor(sensor: RuuviTagEntity, sensorSettings: SensorSettings) {
+    /**
+     * Sends notifications for the sensor's triggered alerts. With [localOnly], only alerts the
+     * cloud cannot evaluate (no cloud code, such as the mould risk index) are checked: in cloud
+     * mode the cloud sends the others, so checking them here too would notify twice.
+     */
+    fun checkAlarmsForSensor(sensor: RuuviTagEntity, sensorSettings: SensorSettings, localOnly: Boolean = false) {
         //TODO REWRITE
-        val ruuviTag = tagConverter.fromDatabase(sensor, sensorSettings)
+        checkAlarms(tagConverter.fromDatabase(sensor, sensorSettings), localOnly)
+    }
+
+    internal fun checkAlarms(ruuviTag: RuuviTag, localOnly: Boolean) {
         getEnabledAlarms(ruuviTag)
+            .filter { !localOnly || it.alarmType.networkCode == null }
             .forEach { alarm ->
                 val checker = AlarmChecker(ruuviTag, alarm)
                 if (checker.triggered && canNotify(alarm)) {
@@ -156,7 +165,7 @@ class AlarmCheckInteractor(
                         val displayThreshold = unitsConverter.getDisplayValue(thresholdValue.toFloat())
                         context.getString(resource, "$displayThreshold ${context.getString(R.string.unit_pm25)}")
                     }
-                    AlarmType.AQI -> {
+                    AlarmType.AQI, AlarmType.MOULD_INDEX -> {
                         val displayThreshold = unitsConverter.getDisplayValue(thresholdValue.toFloat())
                         context.getString(resource, displayThreshold)
                     }
@@ -199,7 +208,8 @@ class AlarmCheckInteractor(
                 AlarmType.NOX,
                 AlarmType.DEW_POINT,
                 AlarmType.ABSOLUTE_HUMIDITY,
-                AlarmType.BATTERY_VOLTAGE-> compareWithAlarmRange()
+                AlarmType.BATTERY_VOLTAGE,
+                AlarmType.MOULD_INDEX -> compareWithAlarmRange()
                 AlarmType.MOVEMENT -> checkMovementData()
                 AlarmType.OFFLINE -> checkOfflineData()
             }
@@ -342,6 +352,20 @@ class AlarmCheckInteractor(
                             it,
                             R.string.alert_notification_battery_voltage_low_threshold to
                                     R.string.alert_notification_battery_voltage_high_threshold
+                        )
+                    }
+                AlarmType.MOULD_INDEX.value ->
+                    // Calibrated inputs, as on the card. An unavailable index never triggers.
+                    ruuviTag.latestMeasurement?.let { measurement ->
+                        unitsConverter.getMouldRiskEnvironmentValue(
+                            measurement.temperature?.original,
+                            measurement.humidity?.original,
+                        ).takeIf { it.isAvailable }
+                    }?.let {
+                        compareValues(
+                            it,
+                            R.string.alert_notification_mould_risk_low_threshold to
+                                    R.string.alert_notification_mould_risk_high_threshold
                         )
                     }
             }

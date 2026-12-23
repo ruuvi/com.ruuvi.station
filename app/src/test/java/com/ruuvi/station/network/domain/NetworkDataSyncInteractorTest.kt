@@ -1,5 +1,6 @@
 package com.ruuvi.station.network.domain
 
+import com.ruuvi.station.alarm.domain.AlarmCheckInteractor
 import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.bluetooth.contract.FoundRuuviTag
 import com.ruuvi.station.calibration.domain.CalibrationInteractor
@@ -86,6 +87,7 @@ class NetworkDataSyncInteractorTest {
     private val firebaseInteractor = mock<FirebaseInteractor>()
     private val shareListInteractor = mock<NetworkShareListInteractor>()
     private val subscriptionSyncInteractor = mock<SubscriptionInfoSyncInteractor>()
+    private val alarmCheckInteractor = mock<AlarmCheckInteractor>()
     private val decodeMeasurement = mock<(String, String, Int) -> FoundRuuviTag>()
     // Like the Android stub of Uri.fromFile, fails unless a test replaces it.
     private var fileUriFor: (File) -> String = { throw IllegalStateException("Uri.fromFile is not available in unit tests") }
@@ -105,6 +107,7 @@ class NetworkDataSyncInteractorTest {
         pushRegisterInteractor = mock<PushRegisterInteractor>(),
         networkShareListInteractor = shareListInteractor,
         subscriptionInfoSyncInteractor = subscriptionSyncInteractor,
+        alarmCheckInteractor = alarmCheckInteractor,
         decodeMeasurement = decodeMeasurement,
         fileUri = { fileUriFor(it) },
     )
@@ -476,6 +479,9 @@ class NetworkDataSyncInteractorTest {
 
         syncAndJoin()
 
+        // Once to mark the sensor favourite, and once more because the cloud never evaluates
+        // alerts without a cloud code: a new point looks up the sensor to check them here.
+        verify(tagRepository, times(2)).getTagById(SYNC_SENSOR_ID)
         val reading = argumentCaptor<TagSensorReading>()
         verify(tagRepository).activateSensor(reading.capture())
         assertEquals(SYNC_SENSOR_ID, reading.firstValue.ruuviTagId)
@@ -514,6 +520,8 @@ class NetworkDataSyncInteractorTest {
 
         verify(tagRepository).activateSensor(any())
         verify(sensorHistoryRepository, never()).bulkInsert(anyOrNull(), anyOrNull())
+        verify(tagRepository, times(1)).getTagById(SYNC_SENSOR_ID)
+        verify(alarmCheckInteractor, never()).checkAlarmsForSensor(anyOrNull(), anyOrNull(), any())
     }
 
     @Test

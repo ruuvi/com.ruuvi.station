@@ -134,6 +134,7 @@ class ComplexWidgetSensorItem(
     var checkedPM25 by mutableStateOf(false)
     var checkedPM40 by mutableStateOf(false)
     var checkedPM100 by mutableStateOf(false)
+    var checkedMouldIndex by mutableStateOf(false)
 
     fun getStateForType(widgetType: WidgetType): Boolean {
         return when (widgetType) {
@@ -167,6 +168,7 @@ class ComplexWidgetSensorItem(
             WidgetType.PM25 -> checkedPM25
             WidgetType.PM40 -> checkedPM40
             WidgetType.PM100 -> checkedPM100
+            WidgetType.MOULD_INDEX -> checkedMouldIndex
         }
     }
 
@@ -202,6 +204,7 @@ class ComplexWidgetSensorItem(
             WidgetType.PM25 -> checkedPM25 = checked
             WidgetType.PM40 -> checkedPM40 = checked
             WidgetType.PM100 -> checkedPM100 = checked
+            WidgetType.MOULD_INDEX -> checkedMouldIndex = checked
         }
     }
 
@@ -272,6 +275,8 @@ class ComplexWidgetSensorItem(
             ?: if (supportedType.any { it.unitType == UnitType.PM.PM40 }) checkedPM40Default else false
         checkedPM100 = savedState?.checkedPM100
             ?: if (supportedType.any { it.unitType == UnitType.PM.PM100 }) checkedPM100Default else false
+        checkedMouldIndex = savedState?.checkedMouldIndex
+            ?: if (supportedType.any { it.unitType == UnitType.MouldRisk.Index }) checkedMouldIndexDefault else false
     }
 
     companion object {
@@ -305,6 +310,7 @@ class ComplexWidgetSensorItem(
         const val checkedPM25Default = true
         const val checkedPM40Default = false
         const val checkedPM100Default = false
+        const val checkedMouldIndexDefault = false
     }
 }
 

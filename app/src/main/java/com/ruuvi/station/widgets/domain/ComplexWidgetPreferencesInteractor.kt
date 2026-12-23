@@ -176,6 +176,7 @@ data class ComplexWidgetPreferenceItem(
     val checkedPM25: Boolean = false,
     val checkedPM40: Boolean = false,
     val checkedPM100: Boolean = false,
+    val checkedMouldIndex: Boolean = false,
 ) {
     constructor(item: ComplexWidgetSensorItem): this (
         sensorId = item.sensor.id,
@@ -209,6 +210,7 @@ data class ComplexWidgetPreferenceItem(
         checkedPM25 = item.checkedPM25,
         checkedPM40 = item.checkedPM40,
         checkedPM100 = item.checkedPM100,
+        checkedMouldIndex = item.checkedMouldIndex,
     )
 
     internal fun isChecked(widgetType: WidgetType): Boolean = when (widgetType) {
@@ -242,6 +244,7 @@ data class ComplexWidgetPreferenceItem(
         WidgetType.PM25 -> checkedPM25
         WidgetType.PM40 -> checkedPM40
         WidgetType.PM100 -> checkedPM100
+        WidgetType.MOULD_INDEX -> checkedMouldIndex
     }
 }
 
@@ -280,6 +283,7 @@ private data class StoredComplexWidgetPreferenceItem(
     val checkedPM25: Boolean = false,
     val checkedPM40: Boolean = false,
     val checkedPM100: Boolean = false,
+    val checkedMouldIndex: Boolean = false,
 ) {
     constructor(item: ComplexWidgetPreferenceItem) : this(
         sensorId = item.sensorId,
@@ -313,6 +317,7 @@ private data class StoredComplexWidgetPreferenceItem(
         checkedPM25 = item.checkedPM25,
         checkedPM40 = item.checkedPM40,
         checkedPM100 = item.checkedPM100,
+        checkedMouldIndex = item.checkedMouldIndex,
     )
 
     fun toPreferenceItem() = ComplexWidgetPreferenceItem(
@@ -347,5 +352,6 @@ private data class StoredComplexWidgetPreferenceItem(
         checkedPM25 = checkedPM25,
         checkedPM40 = checkedPM40,
         checkedPM100 = checkedPM100,
+        checkedMouldIndex = checkedMouldIndex,
     )
 }

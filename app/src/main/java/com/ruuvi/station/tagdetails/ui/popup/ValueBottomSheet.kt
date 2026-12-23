@@ -124,7 +124,18 @@ fun ValueBottomSheet(
             }
         }
 
-        if (sheetValue.unitType == UnitType.AirQuality.AqiIndex) {
+        if (sheetValue.unitType == UnitType.MouldRisk.Index) {
+            MouldValueSheetContent(
+                value = sheetValue,
+                inputs = extraValues,
+                alarmStatus = alarmStatus,
+                maxHeight = maxHeight,
+                chartHistory = chartHistory,
+                scrollToChart = scrollToChart,
+                onChangeValue = onChangeValue,
+                scrollState = scrollState,
+            )
+        } else if (sheetValue.unitType == UnitType.AirQuality.AqiIndex) {
             AirValueSheetContent(
                 sheetValue = sheetValue,
                 extraValues = extraValues,
@@ -312,7 +323,7 @@ fun NoHistoryData() {
     }
 }
 
-private fun AlarmSensorStatus.isTriggeredFor(value: EnvironmentValue): Boolean =
+internal fun AlarmSensorStatus.isTriggeredFor(value: EnvironmentValue): Boolean =
     value.unitType.alarmType?.let { triggered(it) } ?: false
 
 @Preview

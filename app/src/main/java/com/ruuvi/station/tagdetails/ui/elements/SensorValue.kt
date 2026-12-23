@@ -1,5 +1,7 @@
 package com.ruuvi.station.tagdetails.ui.elements
 
+import com.ruuvi.station.app.ui.components.indexSemantics
+import com.ruuvi.station.units.model.IndexPresentation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,6 +43,7 @@ fun SensorValueItem(
     itemHeight: Dp,
     alertActive: Boolean,
     modifier: Modifier = Modifier,
+    index: IndexPresentation? = null,
     clickAction: () -> Unit
 ) {
     val shape = RoundedCornerShape(itemHeight / 2)
@@ -63,6 +66,7 @@ fun SensorValueItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start,
         modifier = modifier
+            .indexSemantics(index)
             .then(internalModifier)
             .then(borderModifier)
             .clickable { clickAction.invoke() }

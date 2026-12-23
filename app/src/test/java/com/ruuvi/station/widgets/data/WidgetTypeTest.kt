@@ -38,10 +38,18 @@ class WidgetTypeTest {
             28 to WidgetType.PM100,
             29 to WidgetType.VOC,
             30 to WidgetType.PRESSURE_INHG,
+            32 to WidgetType.MOULD_INDEX,
         )
 
         assertEquals(expectedTypesByCode, WidgetType.entries.associateBy(WidgetType::code))
         assertEquals(WidgetType.SOUND_AVERAGE, WidgetType.getByCode(31))
         assertTrue(WidgetType.entries.map(WidgetType::code).let { it.size == it.distinct().size })
+    }
+
+    @Test
+    fun `mould risk index sits between NOx index and temperature as in the measurement master list`() {
+        val order = WidgetType.displayOrder
+        assertEquals(order.indexOf(WidgetType.NOX) + 1, order.indexOf(WidgetType.MOULD_INDEX))
+        assertEquals(order.indexOf(WidgetType.TEMPERATURE) - 1, order.indexOf(WidgetType.MOULD_INDEX))
     }
 }

@@ -33,7 +33,10 @@ fun CircularGradientProgress(
     lineColor: Color,
     modifier: Modifier = Modifier,
     progressTextColor: Color = Color.White,
+    // Kept apart from progressTextColor: an alert colours only the score, not "/maximum".
+    maximumTextColor: Color = Color.White,
     size: Dp = 140.dp,
+    maximum: Int = 100,
 ) {
     val density = LocalDensity.current
 
@@ -118,10 +121,10 @@ fun CircularGradientProgress(
                 .padding(bottom = 4.dp)
         ) {
             Text(
-                text = "/100",
+                text = "/$maximum",
                 fontSize = RuuviStationTheme.fontSizes.big.fixedSp(),
                 fontFamily = ruuviStationFonts.oswaldRegular,
-                color = Color.White,
+                color = maximumTextColor,
                 modifier = Modifier
             )
         }

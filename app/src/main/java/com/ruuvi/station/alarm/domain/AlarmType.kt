@@ -26,7 +26,9 @@ enum class AlarmType(
     AQI(15, "aqi", 0.0..100.0, 0.0..100.0),
     ABSOLUTE_HUMIDITY(16, "humidityAbsolute", 0.0..50.0, 0.0..50.0),
     DEW_POINT(17, "dewPoint", -45.0..85.0, -45.0..85.0),
-    BATTERY_VOLTAGE(18, "battery", 1.8..3.6, 1.8..3.6, 0.1, roundPlaces = 1);
+    BATTERY_VOLTAGE(18, "battery", 1.8..3.6, 1.8..3.6, 0.1, roundPlaces = 1),
+    // No cloud code until the backend supports the mould risk index: the alert stays on this device.
+    MOULD_INDEX(19, null, 0.0..100.0, 0.0..100.0);
 
 
     fun valueInRange(value: Double): Boolean = value >= extraRange.start && value <= extraRange.endInclusive

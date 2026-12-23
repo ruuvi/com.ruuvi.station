@@ -1,5 +1,7 @@
 package com.ruuvi.station.dashboard.ui.dashboard_elements
 
+import com.ruuvi.station.units.model.mouldRiskPresentationOrNull
+import com.ruuvi.station.app.ui.components.indexSemantics
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +50,7 @@ fun ValueDisplayExtended(
     alertTriggered: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val index = value.mouldRiskPresentationOrNull()
     val textColor = if (alertTriggered) {
         RuuviStationTheme.colors.activeAlertThemed
     } else {
@@ -56,7 +59,7 @@ fun ValueDisplayExtended(
 
     Column {
         Row(
-            modifier = modifier,
+            modifier = modifier.indexSemantics(index),
             verticalAlignment = Alignment.Bottom
         ) {
             Text(
@@ -93,6 +96,7 @@ fun ValueDisplaySimple(
     alertTriggered: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val index = value.mouldRiskPresentationOrNull()
     val textColor = if (alertTriggered) {
         RuuviStationTheme.colors.activeAlertThemed
     } else {
@@ -100,7 +104,7 @@ fun ValueDisplaySimple(
     }
 
     Row(
-        modifier = modifier,
+        modifier = modifier.indexSemantics(index),
         verticalAlignment = Alignment.Bottom
     ) {
         Text(
