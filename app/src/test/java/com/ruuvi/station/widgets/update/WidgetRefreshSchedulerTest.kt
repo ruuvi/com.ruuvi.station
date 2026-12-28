@@ -84,6 +84,23 @@ class WidgetRefreshSchedulerTest {
     }
 
     @Test
+    fun `settings refresh replaces pending work with same name`() {
+        val workManager = mock<WorkManager>()
+        val target = WidgetRefreshTarget(
+            refreshType = WidgetRefreshType.COMPLEX,
+            refreshTrigger = WidgetRefreshTrigger.SETTINGS,
+        )
+
+        WidgetRefreshScheduler.enqueue(workManager, target)
+
+        verify(workManager).enqueueUniqueWork(
+            eq(target.uniqueWorkName),
+            eq(ExistingWorkPolicy.REPLACE),
+            any<OneTimeWorkRequest>(),
+        )
+    }
+
+    @Test
     fun `refresh request has common and provider tags`() {
         val target = WidgetRefreshTarget(WidgetRefreshType.COMPLEX)
         val request = WidgetRefreshScheduler.createRequest(target)

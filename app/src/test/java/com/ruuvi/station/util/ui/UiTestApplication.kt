@@ -18,6 +18,7 @@ import com.ruuvi.station.settings.ui.CloudSettingsViewModel
 import com.ruuvi.station.settings.ui.DataForwardingSettingsViewModel
 import com.ruuvi.station.settings.ui.DeveloperSettingsViewModel
 import com.ruuvi.station.settings.ui.GlobalUnitsAndResolutionViewModel
+import com.ruuvi.station.settings.ui.WidgetFontSettingsViewModel
 import com.ruuvi.station.network.ui.ShareSensorViewModel
 import org.kodein.di.DI
 import org.kodein.di.DIAware
@@ -36,6 +37,7 @@ class UiTestApplication : Application(), DIAware {
     lateinit var alertNotificationsSettingsViewModel: AlertNotificationsSettingsViewModel
     lateinit var appSettingsListViewModel: AppSettingsListViewModel
     lateinit var appearanceSettingsViewModel: AppearanceSettingsViewModel
+    lateinit var widgetFontSettingsViewModel: WidgetFontSettingsViewModel
     lateinit var backgroundScanSettingsViewModel: BackgroundScanSettingsViewModel
     lateinit var chartSettingsViewModel: ChartSettingsViewModel
     lateinit var cloudSettingsViewModel: CloudSettingsViewModel
@@ -66,6 +68,7 @@ class UiTestApplication : Application(), DIAware {
         bindProvider { alertNotificationsSettingsViewModel }
         bindProvider { appSettingsListViewModel }
         bindProvider { appearanceSettingsViewModel }
+        bindProvider { widgetFontSettingsViewModel }
         bindProvider { backgroundScanSettingsViewModel }
         bindProvider { chartSettingsViewModel }
         bindProvider { cloudSettingsViewModel }

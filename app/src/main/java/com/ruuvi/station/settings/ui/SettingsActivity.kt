@@ -112,6 +112,18 @@ class SettingsActivity : AppCompatActivity(), DIAware {
                                 }
                             }
                             composable(
+                                route = SettingsRoutes.WIDGET_FONTS,
+                                enterTransition = pushEnterTransition,
+                                exitTransition = pushExitTransition,
+                                popEnterTransition = popEnterTransition,
+                                popExitTransition = popExitTransition
+                            ) {
+                                val widgetFontSettingsViewModel: WidgetFontSettingsViewModel by viewModel()
+                                SettingsSubPage {
+                                    WidgetFontSettings(viewModel = widgetFontSettingsViewModel)
+                                }
+                            }
+                            composable(
                                 route = SettingsRoutes.ALERT_NOTIFICATIONS,
                                 enterTransition = pushEnterTransition,
                                 exitTransition = pushExitTransition,

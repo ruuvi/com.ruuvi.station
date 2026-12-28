@@ -108,6 +108,14 @@ fun SettingsList(
 
         item {
             SettingsElement(
+                name = WidgetFontStrings.TITLE,
+                value = null,
+                onClick = { onNavigate.invoke(SettingsRoutes.WIDGET_FONTS) }
+            )
+        }
+
+        item {
+            SettingsElement(
                 name = stringResource(id = R.string.settings_background_scan),
                 value = intervalText,
                 onClick = { onNavigate.invoke(SettingsRoutes.BACKGROUNDSCAN) }

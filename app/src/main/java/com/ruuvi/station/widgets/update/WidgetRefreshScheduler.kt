@@ -43,7 +43,10 @@ internal enum class WidgetRefreshType(
 
 internal enum class WidgetRefreshTrigger(val inputValue: String) {
     AUTOMATIC("automatic"),
-    MANUAL("manual");
+    MANUAL("manual"),
+
+    /** Re-renders with changed settings: replaces pending work, but does not scan for sensors. */
+    SETTINGS("settings");
 
     companion object {
         fun fromInputValue(value: String?): WidgetRefreshTrigger? =
@@ -247,10 +250,10 @@ object WidgetRefreshScheduler {
     }
 
     private fun existingWorkPolicy(target: WidgetRefreshTarget): ExistingWorkPolicy =
-        if (target.refreshTrigger == WidgetRefreshTrigger.MANUAL) {
-            ExistingWorkPolicy.REPLACE
-        } else {
-            ExistingWorkPolicy.KEEP
+        when (target.refreshTrigger) {
+            WidgetRefreshTrigger.MANUAL,
+            WidgetRefreshTrigger.SETTINGS -> ExistingWorkPolicy.REPLACE
+            WidgetRefreshTrigger.AUTOMATIC -> ExistingWorkPolicy.KEEP
         }
 
     internal fun createRequest(target: WidgetRefreshTarget): OneTimeWorkRequest {

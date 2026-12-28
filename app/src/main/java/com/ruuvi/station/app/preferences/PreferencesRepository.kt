@@ -7,6 +7,7 @@ import com.ruuvi.station.app.ui.DarkModeState
 import com.ruuvi.station.database.domain.SensorShareListRepository
 import com.ruuvi.station.dashboard.DashboardTapAction
 import com.ruuvi.station.dashboard.DashboardType
+import com.ruuvi.station.widgets.data.WidgetFontOffsets
 import com.ruuvi.station.network.domain.NetworkSettingNames
 import com.ruuvi.station.units.model.Accuracy
 import com.ruuvi.station.units.model.UnitType.*
@@ -270,6 +271,20 @@ class PreferencesRepository(
 
     fun updateDarkMode(darkMode: DarkModeState) {
         preferences.darkMode = darkMode
+    }
+
+    fun getSimpleWidgetFontOffsets(): WidgetFontOffsets =
+        WidgetFontOffsets.decode(preferences.simpleWidgetFontOffsets)
+
+    fun setSimpleWidgetFontOffsets(offsets: WidgetFontOffsets) {
+        preferences.simpleWidgetFontOffsets = offsets.encode()
+    }
+
+    fun getComplexWidgetFontOffsets(): WidgetFontOffsets =
+        WidgetFontOffsets.decode(preferences.complexWidgetFontOffsets)
+
+    fun setComplexWidgetFontOffsets(offsets: WidgetFontOffsets) {
+        preferences.complexWidgetFontOffsets = offsets.encode()
     }
 
     fun getDashboardType(): DashboardType = preferences.dashboardType

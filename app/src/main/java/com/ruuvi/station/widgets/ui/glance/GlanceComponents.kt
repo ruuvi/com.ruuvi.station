@@ -74,6 +74,12 @@ internal fun TextUnit.scaledBy(scale: Float): TextUnit {
     return (value * safeScale).sp
 }
 
+/** Applies a user-selected size change without making the text unreadably small. */
+internal fun TextUnit.withUserOffset(offset: Int): TextUnit =
+    if (offset == 0) this else (value + offset).coerceAtLeast(minOf(value, MIN_ADJUSTED_FONT_SIZE)).sp
+
+private const val MIN_ADJUSTED_FONT_SIZE = 6f
+
 fun Dp.toWidgetDp(context: Context): Dp = this / getZoomFactor(context)
 
 internal object WidgetRefreshButtonDefaults {

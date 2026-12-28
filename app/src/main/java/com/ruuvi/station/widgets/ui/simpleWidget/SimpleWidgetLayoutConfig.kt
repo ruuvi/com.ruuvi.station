@@ -5,6 +5,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ruuvi.station.app.ui.theme.ruuviStationFontsSizes
+import com.ruuvi.station.widgets.data.WidgetFontElement
+import com.ruuvi.station.widgets.data.WidgetFontOffsets
 import com.ruuvi.station.widgets.ui.glance.WidgetContentPaddingDefaults
 import com.ruuvi.station.widgets.ui.glance.WidgetTextMetrics
 import com.ruuvi.station.widgets.ui.glance.scaledBy
@@ -222,6 +224,30 @@ internal fun fitSimpleWidgetLabelFontSize(
     return lowerSize.sp
 }
 
+/**
+ * Limits enlarged texts to what fits the widget. Reductions always apply; enlargements are granted
+ * one sp at a time in turns, so that a single text cannot take all the free space.
+ */
+internal fun fitSimpleWidgetFontOffsets(
+    requested: WidgetFontOffsets,
+    fits: (WidgetFontOffsets) -> Boolean
+): WidgetFontOffsets {
+    val enlarged = WidgetFontElement.entries.filter { requested[it] > 0 }
+    if (enlarged.isEmpty() || fits(requested)) return requested
+
+    var fitted = enlarged.fold(requested) { offsets, element -> offsets.with(element, 0) }
+    val growing = enlarged.toMutableList()
+    while (growing.isNotEmpty()) {
+        growing.removeAll { element ->
+            val candidate = fitted.with(element, fitted[element] + 1)
+            val accepted = fits(candidate)
+            if (accepted) fitted = candidate
+            !accepted || fitted[element] == requested[element]
+        }
+    }
+    return fitted
+}
+
 internal data class SimpleWidgetLabelHeights(
     val unit: Dp,
     val measurement: Dp
@@ -249,13 +275,23 @@ internal fun calculateSimpleWidgetTextLayout(
     valueMetrics: WidgetTextMetrics,
     unitMetrics: WidgetTextMetrics,
     measurementMetrics: WidgetTextMetrics,
-    density: Float
+    density: Float,
+    keepLabelsApart: Boolean = false
 ): SimpleWidgetTextLayout {
     fun pixels(value: Dp): Int = (value.value * density).roundToInt()
 
     val unitTop = (pixels(valueMetrics.glyphTop) - pixels(unitMetrics.glyphTop)).coerceAtLeast(0)
-    val measurementTop = (pixels(valueMetrics.baseline) - pixels(measurementMetrics.baseline))
+    val alignedMeasurementTop = (pixels(valueMetrics.baseline) - pixels(measurementMetrics.baseline))
         .coerceAtLeast(0)
+    val measurementTop = if (keepLabelsApart) {
+        // Individually sized labels can be taller than the value; move the lower one down.
+        maxOf(
+            alignedMeasurementTop,
+            unitTop + pixels(unitMetrics.glyphBottom) - pixels(measurementMetrics.glyphTop)
+        )
+    } else {
+        alignedMeasurementTop
+    }
     // Native text can extend below the numeric baseline; keep its descenders clear of the timestamp.
     val height = maxOf(
         pixels(valueMetrics.height),

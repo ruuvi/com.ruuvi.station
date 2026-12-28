@@ -4,6 +4,7 @@ import com.ruuvi.station.widgets.complexWidget.ComplexWidgetConfigureViewModel
 import com.ruuvi.station.widgets.complexWidget.ComplexWidgetConfigureViewModelArgs
 import com.ruuvi.station.widgets.domain.ComplexWidgetPreferencesInteractor
 import com.ruuvi.station.widgets.domain.LocalizedWidgetTimestampFormatter
+import com.ruuvi.station.widgets.domain.WidgetFontSettingsInteractor
 import com.ruuvi.station.widgets.domain.WidgetInteractor
 import com.ruuvi.station.widgets.domain.WidgetMeasurementFormatterRegistry
 import com.ruuvi.station.widgets.domain.WidgetPreferencesInteractor
@@ -50,7 +51,11 @@ object WidgetInjectionModule {
         }
 
         bind<WidgetUpdater>() with singleton {
-            WidgetUpdater(instance(), instance(), instance())
+            WidgetUpdater(instance(), instance(), instance(), instance())
+        }
+
+        bind<WidgetFontSettingsInteractor>() with singleton {
+            WidgetFontSettingsInteractor(instance(), instance())
         }
     }
 }

@@ -436,6 +436,18 @@ class Preferences (val context: Context) {
         sharedPreferences.edit { putInt(PREF_DARKMODE, darkMode.code) }
     }
 
+    var simpleWidgetFontOffsets: String?
+        get() = sharedPreferences.getString(PREF_SIMPLE_WIDGET_FONT_OFFSETS, null)
+        set(offsets) {
+            sharedPreferences.edit { putString(PREF_SIMPLE_WIDGET_FONT_OFFSETS, offsets) }
+        }
+
+    var complexWidgetFontOffsets: String?
+        get() = sharedPreferences.getString(PREF_COMPLEX_WIDGET_FONT_OFFSETS, null)
+        set(offsets) {
+            sharedPreferences.edit { putString(PREF_COMPLEX_WIDGET_FONT_OFFSETS, offsets) }
+        }
+
     var dashboardType: DashboardType
         get() {
             return DashboardType.getByCode(sharedPreferences.getString(PREF_DASHBOARD_TYPE, "") ?: "")
@@ -919,6 +931,8 @@ class Preferences (val context: Context) {
         private const val PREF_CLOUD_MODE_LAST_UPDATED = "pref_cloud_mode_last_updated"
         private const val PREF_LAST_APP_UPDATE_REQUEST = "pref_last_app_update_request"
         private const val PREF_DARKMODE = "pref_darkmode"
+        private const val PREF_SIMPLE_WIDGET_FONT_OFFSETS = "pref_simple_widget_font_offsets"
+        private const val PREF_COMPLEX_WIDGET_FONT_OFFSETS = "pref_complex_widget_font_offsets"
         private const val PREF_DASHBOARD_TYPE = "pref_dashboard_type"
         private const val PREF_DASHBOARD_TYPE_LAST_UPDATED = "pref_dashboard_type_last_updated"
         private const val PREF_DASHBOARD_TAP_ACTION = "pref_dashboard_tap_action"

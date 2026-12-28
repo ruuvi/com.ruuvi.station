@@ -2,7 +2,9 @@ package com.ruuvi.station.widgets.ui.complexWidget
 
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ruuvi.station.widgets.ui.glance.WidgetRefreshButtonDefaults
+import com.ruuvi.station.widgets.data.WidgetFontOffsets
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -178,5 +180,15 @@ class ComplexWidgetLayoutTest {
                 textBaselineOffset = 16.dp
             )
         )
+    }
+
+    @Test
+    fun `font offsets change only their own complex widget font`() {
+        val default = complexWidgetTypography()
+        val adjusted = complexWidgetTypography(offsets = WidgetFontOffsets(value = 3))
+
+        assertEquals(default.copy(value = 19.sp), adjusted)
+        assertEquals(19f / 16f, complexWidgetColumnFontScale(WidgetFontOffsets(value = 3)), 0.001f)
+        assertEquals(1f, complexWidgetColumnFontScale(WidgetFontOffsets(value = -3, sensorName = 5)), 0.001f)
     }
 }

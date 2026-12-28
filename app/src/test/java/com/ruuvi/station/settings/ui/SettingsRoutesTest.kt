@@ -33,6 +33,7 @@ class SettingsRoutesTest {
     @Test
     fun `getTitleByRoute returns correct title for all routes`() {
         assertEquals("Appearance", SettingsRoutes.getTitleByRoute(mockContext, SettingsRoutes.APPEARANCE))
+        assertEquals("Widget font settings", SettingsRoutes.getTitleByRoute(mockContext, SettingsRoutes.WIDGET_FONTS))
         assertEquals("App settings", SettingsRoutes.getTitleByRoute(mockContext, SettingsRoutes.LIST))
         assertEquals("Units", SettingsRoutes.getTitleByRoute(mockContext, SettingsRoutes.GLOBAL_UNITS))
         assertEquals("Units", SettingsRoutes.getTitleByRoute(mockContext, SettingsRoutes.GLOBAL_UNIT_SELECT))
