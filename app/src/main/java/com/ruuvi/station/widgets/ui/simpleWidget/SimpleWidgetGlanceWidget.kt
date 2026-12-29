@@ -258,40 +258,56 @@ internal fun SimpleWidgetContent(
     } else {
         scaledConfig
     }
-    val config = previewMaximumValueFontSize?.let { maximum ->
+    val defaultConfig = previewMaximumValueFontSize?.let { maximum ->
         fittedConfig.copy(
             valueFontSize = minOf(fittedConfig.valueFontSize.value, maximum.value).sp
         )
     } ?: fittedConfig
     val defaultReadingLayout = if (isAirQuality) {
-        measureAqiLayout(context, config, measurementName, sensorValue.substringBefore("/"))
+        measureAqiLayout(context, defaultConfig, measurementName, sensorValue.substringBefore("/"))
     } else {
-        measureMeasurementLayout(context, config, unit, measurementName, sensorValue)
+        measureMeasurementLayout(context, defaultConfig, unit, measurementName, sensorValue)
     }
     val widgetSize = DpSize(widgetWidth, widgetHeight)
-    fun adjustTypography(offsets: WidgetFontOffsets) = adjustSimpleWidgetTypography(
+    fun adjustTypography(offsets: WidgetFontOffsets, labelGap: Dp) = adjustSimpleWidgetTypography(
         context = context,
-        config = config,
+        config = defaultConfig,
         defaultLayout = defaultReadingLayout,
         offsets = offsets,
+        labelGap = labelGap,
         sensorValue = sensorValue,
         unit = unit,
         measurementName = measurementName,
         isAirQuality = isAirQuality
     )
-    val appliedFontOffsets = fitSimpleWidgetFontOffsets(fontOffsets) { candidate ->
+    fun fits(offsets: WidgetFontOffsets, labelGap: Dp, spacing: SimpleWidgetVerticalSpacing) =
         adjustedSimpleWidgetTypographyFits(
             context = context,
-            config = config,
-            typography = adjustTypography(candidate),
+            config = defaultConfig,
+            typography = adjustTypography(offsets, labelGap),
+            spacing = spacing,
             size = widgetSize,
             sensorValue = sensorValue,
             unit = unit,
             isAirQuality = isAirQuality,
             embeddedValueColor = embeddedColors.value
         )
+
+    val defaultSpacing = SimpleWidgetVerticalSpacing(
+        padding = defaultConfig.verticalPadding,
+        title = TITLE_VALUE_SPACING
+    )
+    val verticalSpacing = if (WidgetFontElement.entries.any { fontOffsets[it] > 0 }) {
+        fitSimpleWidgetVerticalSpacing(defaultSpacing) { fits(fontOffsets, LABEL_GAP, it) }
+    } else {
+        defaultSpacing
     }
-    val typography = adjustTypography(appliedFontOffsets)
+    val config = defaultConfig.copy(verticalPadding = verticalSpacing.padding)
+    val fittedFonts = fitSimpleWidgetFonts(fontOffsets, LABEL_GAP) { candidate, labelGap ->
+        fits(candidate, labelGap, verticalSpacing)
+    }
+    val appliedFontOffsets = fittedFonts.offsets
+    val typography = adjustTypography(appliedFontOffsets, fittedFonts.labelGap)
     // Enlarged text is fitted to the actual widget instead of the captured 2x1 cell size.
     val widthLimitCellSize = observedCellSize.takeUnless {
         WidgetFontElement.entries.any { appliedFontOffsets[it] > 0 }
@@ -363,7 +379,7 @@ internal fun SimpleWidgetContent(
                     ),
                     maxLines = 1
                 )
-                Spacer(modifier = GlanceModifier.height(TITLE_VALUE_SPACING))
+                Spacer(modifier = GlanceModifier.height(verticalSpacing.title))
             }
 
             if (measurementType == WidgetType.AIR_QUALITY) {
@@ -608,6 +624,7 @@ private val DEFAULT_RUNTIME_TYPOGRAPHY_SIZE = DpSize(180.dp, 110.dp)
 private val TABLET_PREVIEW_MAXIMUM_VALUE_FONT_SIZE = 40.sp
 private val AQI_INDICATOR_SIZE = 8.dp
 private val TITLE_VALUE_SPACING = 7.dp
+private val LABEL_GAP = 2.dp
 private val VALUE_SIZING_TITLE_SPACING = 5.dp
 
 private val SimpleWidgetLayoutConfig.valueLabelSpacing: Dp
@@ -625,7 +642,8 @@ internal data class MeasuredSimpleWidgetLayout(
 
 private data class SimpleWidgetLabelFontSizes(
     val unit: TextUnit,
-    val measurementName: TextUnit
+    val measurementName: TextUnit,
+    val gap: Dp
 )
 
 private data class SimpleWidgetTypography(
@@ -640,6 +658,7 @@ private fun adjustSimpleWidgetTypography(
     config: SimpleWidgetLayoutConfig,
     defaultLayout: MeasuredSimpleWidgetLayout,
     offsets: WidgetFontOffsets,
+    labelGap: Dp,
     sensorValue: String,
     unit: String,
     measurementName: String,
@@ -666,7 +685,8 @@ private fun adjustSimpleWidgetTypography(
                 labelFontSizes = SimpleWidgetLabelFontSizes(
                     unit = defaultLayout.labelFontSize.adjusted(offsets.unit),
                     measurementName =
-                        defaultLayout.measurementNameFontSize.adjusted(offsets.measurementName)
+                        defaultLayout.measurementNameFontSize.adjusted(offsets.measurementName),
+                    gap = labelGap
                 )
             )
         } else {
@@ -679,6 +699,7 @@ private fun adjustedSimpleWidgetTypographyFits(
     context: Context,
     config: SimpleWidgetLayoutConfig,
     typography: SimpleWidgetTypography,
+    spacing: SimpleWidgetVerticalSpacing,
     size: DpSize,
     sensorValue: String,
     unit: String,
@@ -703,9 +724,9 @@ private fun adjustedSimpleWidgetTypographyFits(
             bytesPerPixel = fontBitmapFormat(embeddedValueColor).bytesPerPixel
         )
 
-    val contentHeight = config.verticalPadding * 2 +
+    val contentHeight = spacing.padding * 2 +
         GlanceFontUtils.measureSystemFontHeight(context, typography.displayNameFontSize, bold = true) +
-        TITLE_VALUE_SPACING +
+        spacing.title +
         layout.textLayout.height +
         GlanceFontUtils.measureSystemFontHeight(context, typography.timestampFontSize, bold = false)
     val valueMaxWidth = simpleWidgetValueMaxWidth(
@@ -985,7 +1006,8 @@ private fun measureSimpleWidgetLayout(
         labelHeights = labelHeights,
         textLayout = calculateSimpleWidgetTextLayout(
             valueMetrics, unitMetrics, measurementMetrics, density,
-            keepLabelsApart = labelFontSizes != null
+            keepLabelsApart = labelFontSizes != null,
+            labelGap = labelFontSizes?.gap ?: 0.dp
         ),
         minimumLabelWidth = maxOf(unitMetrics.width + indicatorWidth, minimumMeasurementWidth),
         indicatorSize = fittedIndicatorSize

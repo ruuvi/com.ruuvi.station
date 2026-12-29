@@ -248,6 +248,65 @@ internal fun fitSimpleWidgetFontOffsets(
     return fitted
 }
 
+internal data class FittedSimpleWidgetFonts(
+    val offsets: WidgetFontOffsets,
+    val labelGap: Dp
+)
+
+/**
+ * Keeps [preferredLabelGap] between the unit and the measurement name when the widget has room for
+ * it. The gap is dropped only when it does not fit, or when it would prevent all enlargement.
+ */
+internal fun fitSimpleWidgetFonts(
+    requested: WidgetFontOffsets,
+    preferredLabelGap: Dp,
+    fits: (WidgetFontOffsets, Dp) -> Boolean
+): FittedSimpleWidgetFonts {
+    fun hasEnlarged(offsets: WidgetFontOffsets) = WidgetFontElement.entries.any { offsets[it] > 0 }
+
+    val spaced = fitSimpleWidgetFontOffsets(requested) { fits(it, preferredLabelGap) }
+    val enlargesAsRequested = hasEnlarged(spaced) || !hasEnlarged(requested)
+    if (enlargesAsRequested && fits(spaced, preferredLabelGap)) {
+        return FittedSimpleWidgetFonts(spaced, preferredLabelGap)
+    }
+    return FittedSimpleWidgetFonts(
+        offsets = fitSimpleWidgetFontOffsets(requested) { fits(it, 0.dp) },
+        labelGap = 0.dp
+    )
+}
+
+internal data class SimpleWidgetVerticalSpacing(
+    val padding: Dp,
+    val title: Dp
+)
+
+/**
+ * Lets enlarged fonts use the widget's vertical spacing. Spacing shrinks only as far as [fits]
+ * needs, and never below the minimum that keeps text apart and clear of rounded widget corners.
+ */
+internal fun fitSimpleWidgetVerticalSpacing(
+    default: SimpleWidgetVerticalSpacing,
+    fits: (SimpleWidgetVerticalSpacing) -> Boolean
+): SimpleWidgetVerticalSpacing {
+    val minimum = SimpleWidgetVerticalSpacing(
+        padding = minOf(default.padding, MINIMUM_VERTICAL_PADDING),
+        title = minOf(default.title, MINIMUM_TITLE_SPACING)
+    )
+    for (step in 0 until SPACING_STEPS) {
+        val fraction = step.toFloat() / SPACING_STEPS
+        val candidate = SimpleWidgetVerticalSpacing(
+            padding = default.padding - (default.padding - minimum.padding) * fraction,
+            title = default.title - (default.title - minimum.title) * fraction
+        )
+        if (fits(candidate)) return candidate
+    }
+    return minimum
+}
+
+private const val SPACING_STEPS = 4
+private val MINIMUM_VERTICAL_PADDING = 8.dp
+private val MINIMUM_TITLE_SPACING = 3.dp
+
 internal data class SimpleWidgetLabelHeights(
     val unit: Dp,
     val measurement: Dp
@@ -276,7 +335,8 @@ internal fun calculateSimpleWidgetTextLayout(
     unitMetrics: WidgetTextMetrics,
     measurementMetrics: WidgetTextMetrics,
     density: Float,
-    keepLabelsApart: Boolean = false
+    keepLabelsApart: Boolean = false,
+    labelGap: Dp = 0.dp
 ): SimpleWidgetTextLayout {
     fun pixels(value: Dp): Int = (value.value * density).roundToInt()
 
@@ -287,7 +347,8 @@ internal fun calculateSimpleWidgetTextLayout(
         // Individually sized labels can be taller than the value; move the lower one down.
         maxOf(
             alignedMeasurementTop,
-            unitTop + pixels(unitMetrics.glyphBottom) - pixels(measurementMetrics.glyphTop)
+            unitTop + pixels(unitMetrics.glyphBottom) + pixels(labelGap) -
+                pixels(measurementMetrics.glyphTop)
         )
     } else {
         alignedMeasurementTop

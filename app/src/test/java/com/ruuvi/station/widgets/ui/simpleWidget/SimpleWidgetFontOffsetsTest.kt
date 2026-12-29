@@ -44,6 +44,69 @@ class SimpleWidgetFontOffsetsTest {
         assertEquals(layout.measurementTopPadding + label.height, layout.height)
     }
 
+    @Test
+    fun `label gap separates the unit from the measurement name`() {
+        val label = metrics(18f)
+        val layout = calculateSimpleWidgetTextLayout(
+            metrics(20f), label, label, 1f, keepLabelsApart = true, labelGap = 2.dp
+        )
+
+        assertEquals(
+            layout.unitTopPadding + label.glyphBottom + 2.dp,
+            layout.measurementTopPadding + label.glyphTop
+        )
+    }
+
+    @Test
+    fun `label gap is kept at the cost of some growth`() {
+        val fitted = fitSimpleWidgetFonts(WidgetFontOffsets(unit = 9), 2.dp) { offsets, gap ->
+            offsets.unit + gap.value <= 6f
+        }
+        assertEquals(FittedSimpleWidgetFonts(WidgetFontOffsets(unit = 4), 2.dp), fitted)
+    }
+
+    @Test
+    fun `label gap is dropped when it would prevent all growth`() {
+        val fitted = fitSimpleWidgetFonts(WidgetFontOffsets(unit = 9), 2.dp) { offsets, gap ->
+            offsets.unit + gap.value <= 2f
+        }
+        assertEquals(FittedSimpleWidgetFonts(WidgetFontOffsets(unit = 2), 0.dp), fitted)
+    }
+
+    @Test
+    fun `label gap is dropped when reduced fonts leave no room for it`() {
+        val requested = WidgetFontOffsets(value = -3)
+        val fitted = fitSimpleWidgetFonts(requested, 2.dp) { _, gap -> gap == 0.dp }
+        assertEquals(FittedSimpleWidgetFonts(requested, 0.dp), fitted)
+    }
+
+    @Test
+    fun `vertical spacing is unchanged when enlarged fonts already fit`() {
+        assertEquals(SPACING, fitSimpleWidgetVerticalSpacing(SPACING) { true })
+    }
+
+    @Test
+    fun `vertical spacing shrinks only as far as needed`() {
+        val fitted = fitSimpleWidgetVerticalSpacing(SPACING) { it.padding <= 10.dp }
+        assertEquals(SimpleWidgetVerticalSpacing(padding = 10.dp, title = 5.dp), fitted)
+    }
+
+    @Test
+    fun `vertical spacing stops at its minimum`() {
+        val fitted = fitSimpleWidgetVerticalSpacing(SPACING) { false }
+        assertEquals(SimpleWidgetVerticalSpacing(padding = 8.dp, title = 3.dp), fitted)
+    }
+
+    @Test
+    fun `spacing already below the minimum is not increased`() {
+        val compact = SimpleWidgetVerticalSpacing(padding = 6.dp, title = 2.dp)
+        assertEquals(compact, fitSimpleWidgetVerticalSpacing(compact) { false })
+    }
+
+    private companion object {
+        val SPACING = SimpleWidgetVerticalSpacing(padding = 12.dp, title = 7.dp)
+    }
+
     private fun metrics(height: Float) = WidgetTextMetrics(
         height = height.dp,
         baseline = (height - 2f).dp,
