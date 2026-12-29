@@ -5,6 +5,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ruuvi.station.app.ui.theme.ruuviStationFontsSizes
+import com.ruuvi.station.widgets.data.WidgetFontElement
+import com.ruuvi.station.widgets.data.WidgetFontOffsets
 import com.ruuvi.station.widgets.ui.glance.WidgetContentPaddingDefaults
 import com.ruuvi.station.widgets.ui.glance.WidgetTextMetrics
 import com.ruuvi.station.widgets.ui.glance.scaledBy
@@ -222,6 +224,89 @@ internal fun fitSimpleWidgetLabelFontSize(
     return lowerSize.sp
 }
 
+/**
+ * Limits enlarged texts to what fits the widget. Reductions always apply; enlargements are granted
+ * one sp at a time in turns, so that a single text cannot take all the free space.
+ */
+internal fun fitSimpleWidgetFontOffsets(
+    requested: WidgetFontOffsets,
+    fits: (WidgetFontOffsets) -> Boolean
+): WidgetFontOffsets {
+    val enlarged = WidgetFontElement.entries.filter { requested[it] > 0 }
+    if (enlarged.isEmpty() || fits(requested)) return requested
+
+    var fitted = enlarged.fold(requested) { offsets, element -> offsets.with(element, 0) }
+    val growing = enlarged.toMutableList()
+    while (growing.isNotEmpty()) {
+        growing.removeAll { element ->
+            val candidate = fitted.with(element, fitted[element] + 1)
+            val accepted = fits(candidate)
+            if (accepted) fitted = candidate
+            !accepted || fitted[element] == requested[element]
+        }
+    }
+    return fitted
+}
+
+internal data class FittedSimpleWidgetFonts(
+    val offsets: WidgetFontOffsets,
+    val labelGap: Dp
+)
+
+/**
+ * Keeps [preferredLabelGap] between the unit and the measurement name when the widget has room for
+ * it. The gap is dropped only when it does not fit, or when it would prevent all enlargement.
+ */
+internal fun fitSimpleWidgetFonts(
+    requested: WidgetFontOffsets,
+    preferredLabelGap: Dp,
+    fits: (WidgetFontOffsets, Dp) -> Boolean
+): FittedSimpleWidgetFonts {
+    fun hasEnlarged(offsets: WidgetFontOffsets) = WidgetFontElement.entries.any { offsets[it] > 0 }
+
+    val spaced = fitSimpleWidgetFontOffsets(requested) { fits(it, preferredLabelGap) }
+    val enlargesAsRequested = hasEnlarged(spaced) || !hasEnlarged(requested)
+    if (enlargesAsRequested && fits(spaced, preferredLabelGap)) {
+        return FittedSimpleWidgetFonts(spaced, preferredLabelGap)
+    }
+    return FittedSimpleWidgetFonts(
+        offsets = fitSimpleWidgetFontOffsets(requested) { fits(it, 0.dp) },
+        labelGap = 0.dp
+    )
+}
+
+internal data class SimpleWidgetVerticalSpacing(
+    val padding: Dp,
+    val title: Dp
+)
+
+/**
+ * Lets enlarged fonts use the widget's vertical spacing. Spacing shrinks only as far as [fits]
+ * needs, and never below the minimum that keeps text apart and clear of rounded widget corners.
+ */
+internal fun fitSimpleWidgetVerticalSpacing(
+    default: SimpleWidgetVerticalSpacing,
+    fits: (SimpleWidgetVerticalSpacing) -> Boolean
+): SimpleWidgetVerticalSpacing {
+    val minimum = SimpleWidgetVerticalSpacing(
+        padding = minOf(default.padding, MINIMUM_VERTICAL_PADDING),
+        title = minOf(default.title, MINIMUM_TITLE_SPACING)
+    )
+    for (step in 0 until SPACING_STEPS) {
+        val fraction = step.toFloat() / SPACING_STEPS
+        val candidate = SimpleWidgetVerticalSpacing(
+            padding = default.padding - (default.padding - minimum.padding) * fraction,
+            title = default.title - (default.title - minimum.title) * fraction
+        )
+        if (fits(candidate)) return candidate
+    }
+    return minimum
+}
+
+private const val SPACING_STEPS = 4
+private val MINIMUM_VERTICAL_PADDING = 8.dp
+private val MINIMUM_TITLE_SPACING = 3.dp
+
 internal data class SimpleWidgetLabelHeights(
     val unit: Dp,
     val measurement: Dp
@@ -249,13 +334,25 @@ internal fun calculateSimpleWidgetTextLayout(
     valueMetrics: WidgetTextMetrics,
     unitMetrics: WidgetTextMetrics,
     measurementMetrics: WidgetTextMetrics,
-    density: Float
+    density: Float,
+    keepLabelsApart: Boolean = false,
+    labelGap: Dp = 0.dp
 ): SimpleWidgetTextLayout {
     fun pixels(value: Dp): Int = (value.value * density).roundToInt()
 
     val unitTop = (pixels(valueMetrics.glyphTop) - pixels(unitMetrics.glyphTop)).coerceAtLeast(0)
-    val measurementTop = (pixels(valueMetrics.baseline) - pixels(measurementMetrics.baseline))
+    val alignedMeasurementTop = (pixels(valueMetrics.baseline) - pixels(measurementMetrics.baseline))
         .coerceAtLeast(0)
+    val measurementTop = if (keepLabelsApart) {
+        // Individually sized labels can be taller than the value; move the lower one down.
+        maxOf(
+            alignedMeasurementTop,
+            unitTop + pixels(unitMetrics.glyphBottom) + pixels(labelGap) -
+                pixels(measurementMetrics.glyphTop)
+        )
+    } else {
+        alignedMeasurementTop
+    }
     // Native text can extend below the numeric baseline; keep its descenders clear of the timestamp.
     val height = maxOf(
         pixels(valueMetrics.height),

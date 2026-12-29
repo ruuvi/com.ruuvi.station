@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.state.updateAppWidgetState
 import com.google.gson.Gson
+import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.widgets.domain.ComplexWidgetPreferencesInteractor
 import com.ruuvi.station.widgets.domain.WidgetInteractor
 import com.ruuvi.station.widgets.domain.WidgetPreferencesInteractor
@@ -24,6 +25,7 @@ class WidgetUpdater(
     private val simplePreferences: WidgetPreferencesInteractor,
     private val complexPreferences: ComplexWidgetPreferencesInteractor,
     private val widgetInteractor: WidgetInteractor,
+    private val preferencesRepository: PreferencesRepository,
 ) {
     private val gson = Gson()
     private val simpleWidgetLocks = List(WIDGET_LOCK_STRIPE_COUNT) { Mutex() }
@@ -81,6 +83,8 @@ class WidgetUpdater(
                             widgetData?.updated.orEmpty()
                         preferences[SimpleWidgetPrefKeys.measurementType] =
                             widgetType.code.toString()
+                        preferences[SimpleWidgetPrefKeys.fontOffsets] =
+                            preferencesRepository.getSimpleWidgetFontOffsets().encode()
                         val hasValidCapturedSize =
                             preferences[SimpleWidgetPrefKeys.typographySizeObserved] == true &&
                                 isSimpleWidgetTwoByOneSize(
@@ -164,6 +168,8 @@ class WidgetUpdater(
 
                 updateAppWidgetState(applicationContext, glanceId) { preferences ->
                     preferences[ComplexWidgetPrefKeys.data] = gson.toJson(sensorsData)
+                    preferences[ComplexWidgetPrefKeys.fontOffsets] =
+                        preferencesRepository.getComplexWidgetFontOffsets().encode()
                 }
                 ComplexWidgetGlanceWidget.update(applicationContext, glanceId)
             }

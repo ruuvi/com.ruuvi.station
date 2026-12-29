@@ -30,6 +30,8 @@ object SettingsInjectionModule {
 
         bind<AppearanceSettingsViewModel>() with provider { AppearanceSettingsViewModel(instance()) }
 
+        bind<WidgetFontSettingsViewModel>() with provider { WidgetFontSettingsViewModel(instance()) }
+
         bind<TemperatureSettingsViewModel>() with provider { TemperatureSettingsViewModel(instance()) }
 
         bind<HumiditySettingsViewModel>() with provider { HumiditySettingsViewModel(instance()) }

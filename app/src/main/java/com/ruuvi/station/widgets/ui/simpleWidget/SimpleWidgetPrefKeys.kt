@@ -12,6 +12,7 @@ object SimpleWidgetPrefKeys {
     val measurementName = stringPreferencesKey("measurement_name")
     val updated = stringPreferencesKey("updated")
     val measurementType = stringPreferencesKey("measurement_type")
+    val fontOffsets = stringPreferencesKey("font_offsets")
     val typographySizeObserved = booleanPreferencesKey("typography_size_observed")
     val typographyWidth = intPreferencesKey("typography_width")
     val typographyHeight = intPreferencesKey("typography_height")

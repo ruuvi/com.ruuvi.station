@@ -10,8 +10,10 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.MutableLiveData
@@ -32,6 +34,8 @@ import com.ruuvi.station.units.model.UnitType.PressureUnit
 import com.ruuvi.station.units.model.UnitType.TemperatureUnit
 import com.ruuvi.station.util.BackgroundScanModes
 import com.ruuvi.station.util.ui.UiTestApplication
+import com.ruuvi.station.widgets.data.WidgetFontOffsets
+import com.ruuvi.station.widgets.domain.WidgetFontSettingsInteractor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,6 +47,7 @@ import org.junit.runner.RunWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -59,6 +64,7 @@ class SettingsActivityComposeTest {
 
     private lateinit var settingsListViewModel: AppSettingsListViewModel
     private lateinit var appearanceViewModel: AppearanceSettingsViewModel
+    private lateinit var widgetFontInteractor: WidgetFontSettingsInteractor
     private var oldMode = AppCompatDelegate.MODE_NIGHT_UNSPECIFIED
 
     @Before
@@ -67,6 +73,9 @@ class SettingsActivityComposeTest {
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
 
         val interactor = mock<AppSettingsInteractor>()
+        widgetFontInteractor = mock()
+        whenever(widgetFontInteractor.getSimpleWidgetFontOffsets()).thenReturn(WidgetFontOffsets.DEFAULT)
+        whenever(widgetFontInteractor.getComplexWidgetFontOffsets()).thenReturn(WidgetFontOffsets.DEFAULT)
         val preferences = mock<PreferencesRepository>()
         val runtimeBehavior = mock<RuntimeBehavior>()
         val developerSettings = SharedPreferenceBooleanLiveData(
@@ -113,6 +122,7 @@ class SettingsActivityComposeTest {
             alertNotificationsSettingsViewModel = AlertNotificationsSettingsViewModel(interactor)
             appSettingsListViewModel = settingsListViewModel
             appearanceSettingsViewModel = this@SettingsActivityComposeTest.appearanceViewModel
+            widgetFontSettingsViewModel = WidgetFontSettingsViewModel(widgetFontInteractor)
             backgroundScanSettingsViewModel = BackgroundScanSettingsViewModel(
                 interactor,
                 mock<PowerManagerInterator>(),
@@ -167,13 +177,13 @@ class SettingsActivityComposeTest {
     fun `all settings destinations update title and return to root`() {
         val destinations = listOf(
             R.string.settings_alert_notifications to 1,
-            R.string.settings_background_scan to 3,
-            R.string.settings_global_units to 4,
-            R.string.settings_resolution to 5,
-            R.string.ruuvi_cloud to 6,
-            R.string.settings_chart to 7,
-            R.string.settings_data_forwarding to 8,
-            R.string.settings_developer to 9,
+            R.string.settings_background_scan to 4,
+            R.string.settings_global_units to 5,
+            R.string.settings_resolution to 6,
+            R.string.ruuvi_cloud to 7,
+            R.string.settings_chart to 8,
+            R.string.settings_data_forwarding to 9,
+            R.string.settings_developer to 10,
         )
 
         destinations.forEach { (titleRes, listIndex) ->
@@ -195,6 +205,38 @@ class SettingsActivityComposeTest {
                     throw AssertionError("Failed to navigate to $title", error)
                 }
             }
+        }
+    }
+
+    @Test
+    fun `each widget font can be changed separately and reset`() {
+        withActivity { activity ->
+            compose.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
+            compose.onNode(
+                hasText(WidgetFontStrings.TITLE) and hasClickAction(),
+            ).performClick()
+            compose.waitForIdle()
+
+            val simple = WidgetFontStrings.SIMPLE_WIDGET
+            val complex = WidgetFontStrings.COMPLEX_WIDGET
+            val value = WidgetFontStrings.VALUE
+            val unit = WidgetFontStrings.UNIT
+            compose.onNodeWithContentDescription(
+                WidgetFontStrings.increase(simple, value),
+            ).performScrollTo().performClick()
+            compose.onNodeWithContentDescription(
+                WidgetFontStrings.decrease(complex, unit),
+            ).performScrollTo().performClick()
+
+            compose.onNodeWithText("+1").assertExists()
+            compose.onNodeWithText("\u22121").assertExists()
+            verify(widgetFontInteractor).setSimpleWidgetFontOffsets(WidgetFontOffsets(value = 1))
+            verify(widgetFontInteractor).setComplexWidgetFontOffsets(WidgetFontOffsets(unit = -1))
+
+            compose.onNodeWithText(WidgetFontStrings.RESET)
+                .performScrollTo().performClick()
+            verify(widgetFontInteractor).setSimpleWidgetFontOffsets(WidgetFontOffsets.DEFAULT)
+            verify(widgetFontInteractor).setComplexWidgetFontOffsets(WidgetFontOffsets.DEFAULT)
         }
     }
 

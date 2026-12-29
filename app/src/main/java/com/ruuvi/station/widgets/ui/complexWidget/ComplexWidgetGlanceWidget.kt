@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.os.ConfigurationCompat
@@ -49,6 +50,7 @@ import com.ruuvi.station.dashboard.ui.DashboardActivity
 import com.ruuvi.station.tagdetails.ui.SensorCardActivity
 import com.ruuvi.station.widgets.data.ComplexWidgetData
 import com.ruuvi.station.widgets.data.SensorValue
+import com.ruuvi.station.widgets.data.WidgetFontOffsets
 import com.ruuvi.station.widgets.data.WidgetType
 import com.ruuvi.station.widgets.ui.glance.GlanceColors
 import com.ruuvi.station.widgets.ui.glance.GlanceFontUtils
@@ -59,6 +61,7 @@ import com.ruuvi.station.widgets.ui.glance.WidgetRefreshButtonDefaults
 import com.ruuvi.station.widgets.ui.glance.getZoomFactor
 import com.ruuvi.station.widgets.ui.glance.scaledBy
 import com.ruuvi.station.widgets.ui.glance.toFixedWidgetSp
+import com.ruuvi.station.widgets.ui.glance.withUserOffset
 import com.ruuvi.station.widgets.ui.simpleWidget.SimpleWidget
 import com.ruuvi.station.widgets.update.WidgetRefreshScheduler
 import com.ruuvi.station.widgets.update.resolveAppWidgetId
@@ -76,7 +79,8 @@ object ComplexWidgetGlanceWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideContent {
-            val dataJson = currentState<Preferences>()[ComplexWidgetPrefKeys.data]
+            val prefs = currentState<Preferences>()
+            val dataJson = prefs[ComplexWidgetPrefKeys.data]
             val sensors = dataJson?.takeIf { it.isNotEmpty() }?.let {
                 runCatching {
                     val type = object : TypeToken<List<ComplexWidgetData>>() {}.type
@@ -84,7 +88,10 @@ object ComplexWidgetGlanceWidget : GlanceAppWidget() {
                 }.getOrDefault(emptyList())
             }.orEmpty()
 
-            ComplexWidgetContent(sensors)
+            ComplexWidgetContent(
+                sensors = sensors,
+                fontOffsets = WidgetFontOffsets.decode(prefs[ComplexWidgetPrefKeys.fontOffsets])
+            )
         }
     }
 
@@ -115,13 +122,19 @@ object ComplexWidgetGlanceWidget : GlanceAppWidget() {
 @Composable
 private fun ComplexWidgetContent(
     sensors: List<ComplexWidgetData>,
-    isPreview: Boolean = false
+    isPreview: Boolean = false,
+    fontOffsets: WidgetFontOffsets = WidgetFontOffsets.DEFAULT
 ) {
     val context = LocalContext.current
     val zoomFactor = getZoomFactor(context)
-    val typographyScale = if (isPreview) GENERATED_PREVIEW_TYPOGRAPHY_SCALE else 1f
+    val typography = complexWidgetTypography(
+        scale = if (isPreview) GENERATED_PREVIEW_TYPOGRAPHY_SCALE else 1f,
+        offsets = fontOffsets
+    )
     val layout = complexWidgetLayoutConfig(
         width = LocalSize.current.width,
+        // Larger text needs wider columns; smaller text keeps the default arrangement.
+        fontScale = complexWidgetColumnFontScale(fontOffsets),
         maximumColumns = sensors.maxOfOrNull { it.sensorValues.size } ?: 1
     )
 
@@ -159,7 +172,7 @@ private fun ComplexWidgetContent(
                     sensor = sensors.first(),
                     layout = layout,
                     zoomFactor = zoomFactor,
-                    typographyScale = typographyScale
+                    typography = typography
                 )
             } else {
                 LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
@@ -174,7 +187,7 @@ private fun ComplexWidgetContent(
                                 openAction,
                                 layout,
                                 zoomFactor,
-                                typographyScale
+                                typography
                             )
                         }
 
@@ -195,7 +208,7 @@ private fun ComplexWidgetContent(
                                 action = openAction,
                                 layout = layout,
                                 zoomFactor = zoomFactor,
-                                typographyScale = typographyScale
+                                typography = typography
                             )
                         }
 
@@ -205,7 +218,7 @@ private fun ComplexWidgetContent(
                                 openAction,
                                 layout,
                                 zoomFactor,
-                                typographyScale
+                                typography
                             )
                         }
                     }
@@ -225,11 +238,11 @@ private fun PreviewSensorContent(
     sensor: ComplexWidgetData,
     layout: ComplexWidgetLayoutConfig,
     zoomFactor: Float,
-    typographyScale: Float
+    typography: ComplexWidgetTypography
 ) {
     val openAction = actionStartActivity<DashboardActivity>()
     Column(modifier = GlanceModifier.fillMaxSize()) {
-        SensorHeader(sensor, openAction, layout, zoomFactor, typographyScale)
+        SensorHeader(sensor, openAction, layout, zoomFactor, typography)
         Spacer(
             modifier = GlanceModifier.height(
                 layout.headerBottomSpacing / zoomFactor
@@ -242,10 +255,10 @@ private fun PreviewSensorContent(
                 action = openAction,
                 layout = layout,
                 zoomFactor = zoomFactor,
-                typographyScale = typographyScale
+                typography = typography
             )
         }
-        SensorFooter(sensor, openAction, layout, zoomFactor, typographyScale)
+        SensorFooter(sensor, openAction, layout, zoomFactor, typography)
     }
 }
 
@@ -275,7 +288,7 @@ private fun SensorHeader(
     action: Action,
     layout: ComplexWidgetLayoutConfig,
     zoomFactor: Float,
-    typographyScale: Float
+    typography: ComplexWidgetTypography
 ) {
     val context = LocalContext.current
     Row(
@@ -291,8 +304,7 @@ private fun SensorHeader(
             modifier = GlanceModifier.defaultWeight(),
             style = TextStyle(
                 color = GlanceColors.widgetSensorTitle,
-                fontSize = ruuviStationFontsSizes.extended
-                    .scaledBy(typographyScale)
+                fontSize = typography.sensorName
                     .toFixedWidgetSp(context),
                 fontWeight = FontWeight.Bold
             ),
@@ -308,7 +320,7 @@ private fun MeasurementRow(
     action: Action,
     layout: ComplexWidgetLayoutConfig,
     zoomFactor: Float,
-    typographyScale: Float
+    typography: ComplexWidgetTypography
 ) {
     Row(
         modifier = GlanceModifier
@@ -337,7 +349,7 @@ private fun MeasurementRow(
                     modifier = GlanceModifier.defaultWeight(),
                     layout = layout,
                     zoomFactor = zoomFactor,
-                    typographyScale = typographyScale
+                    typography = typography
                 )
             }
         }
@@ -350,7 +362,7 @@ private fun SensorFooter(
     action: Action,
     layout: ComplexWidgetLayoutConfig,
     zoomFactor: Float,
-    typographyScale: Float
+    typography: ComplexWidgetTypography
 ) {
     val context = LocalContext.current
     val contentEndInset = (layout.outerPadding + layout.horizontalPadding) / zoomFactor
@@ -372,8 +384,7 @@ private fun SensorFooter(
                 modifier = GlanceModifier.defaultWeight(),
                 style = TextStyle(
                     color = GlanceColors.widgetSensorName,
-                    fontSize = ruuviStationFontsSizes.small
-                        .scaledBy(typographyScale)
+                    fontSize = typography.updatedTime
                         .toFixedWidgetSp(context)
                 ),
                 maxLines = 1
@@ -391,42 +402,44 @@ private fun MeasurementItem(
     modifier: GlanceModifier,
     layout: ComplexWidgetLayoutConfig,
     zoomFactor: Float,
-    typographyScale: Float
+    typography: ComplexWidgetTypography
 ) {
     val context = LocalContext.current
-    val valueFontSize = ruuviStationFontsSizes.normal
-        .scaledBy(typographyScale)
-        .toFixedWidgetSp(context)
-    val secondaryFontSize = ruuviStationFontsSizes.miniature
-        .scaledBy(typographyScale)
-        .toFixedWidgetSp(context)
+    val valueFontSize = typography.value.toFixedWidgetSp(context)
+    val unitFontSize = typography.unit.toFixedWidgetSp(context)
+    val descriptionFontSize = typography.measurementName.toFixedWidgetSp(context)
     val valueBaselineOffset = GlanceFontUtils.measureSystemFontBaselineOffset(
         context = context,
         fontSize = valueFontSize,
         bold = true
     )
-    val unitTopPadding = calculateBaselineTopPadding(
-        referenceBaselineOffset = valueBaselineOffset,
-        textBaselineOffset = GlanceFontUtils.measureSystemFontBaselineOffset(
-            context = context,
-            fontSize = secondaryFontSize,
-            bold = true
-        )
+    val unitBaselineOffset = GlanceFontUtils.measureSystemFontBaselineOffset(
+        context = context,
+        fontSize = unitFontSize,
+        bold = true
     )
-    val descriptionTopPadding = calculateBaselineTopPadding(
-        referenceBaselineOffset = valueBaselineOffset,
-        textBaselineOffset = GlanceFontUtils.measureSystemFontBaselineOffset(
-            context = context,
-            fontSize = secondaryFontSize,
-            bold = false
-        )
+    val descriptionBaselineOffset = GlanceFontUtils.measureSystemFontBaselineOffset(
+        context = context,
+        fontSize = descriptionFontSize,
+        bold = false
     )
+    // Any of the texts can be the largest one after the user has adjusted the sizes.
+    val rowBaselineOffset = maxOf(
+        valueBaselineOffset,
+        if (value.unit.isNotBlank()) unitBaselineOffset else 0.dp,
+        descriptionBaselineOffset
+    )
+    val valueTopPadding = calculateBaselineTopPadding(rowBaselineOffset, valueBaselineOffset)
+    val unitTopPadding = calculateBaselineTopPadding(rowBaselineOffset, unitBaselineOffset)
+    val descriptionTopPadding =
+        calculateBaselineTopPadding(rowBaselineOffset, descriptionBaselineOffset)
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.Top
     ) {
         Text(
             text = value.sensorValue,
+            modifier = GlanceModifier.padding(top = valueTopPadding),
             style = TextStyle(
                 color = GlanceColors.valueColor,
                 fontSize = valueFontSize,
@@ -446,7 +459,7 @@ private fun MeasurementItem(
                 modifier = GlanceModifier.padding(top = unitTopPadding),
                 style = TextStyle(
                     color = GlanceColors.widgetSensorName,
-                    fontSize = secondaryFontSize,
+                    fontSize = unitFontSize,
                     fontWeight = FontWeight.Bold
                 ),
                 maxLines = 1
@@ -465,11 +478,45 @@ private fun MeasurementItem(
                 .padding(top = descriptionTopPadding),
             style = TextStyle(
                 color = GlanceColors.widgetSensorName,
-                fontSize = secondaryFontSize
+                fontSize = descriptionFontSize
             ),
             maxLines = 1
         )
     }
+}
+
+internal data class ComplexWidgetTypography(
+    val sensorName: TextUnit,
+    val value: TextUnit,
+    val unit: TextUnit,
+    val measurementName: TextUnit,
+    val updatedTime: TextUnit
+)
+
+internal fun complexWidgetTypography(
+    scale: Float = 1f,
+    offsets: WidgetFontOffsets = WidgetFontOffsets.DEFAULT
+) = ComplexWidgetTypography(
+    sensorName = ruuviStationFontsSizes.extended.scaledBy(scale).withUserOffset(offsets.sensorName),
+    value = ruuviStationFontsSizes.normal.scaledBy(scale).withUserOffset(offsets.value),
+    unit = ruuviStationFontsSizes.miniature.scaledBy(scale).withUserOffset(offsets.unit),
+    measurementName = ruuviStationFontsSizes.miniature.scaledBy(scale)
+        .withUserOffset(offsets.measurementName),
+    updatedTime = ruuviStationFontsSizes.small.scaledBy(scale).withUserOffset(offsets.updatedTime)
+)
+
+/** The growth of the measurement row texts; smaller texts keep the default column arrangement. */
+internal fun complexWidgetColumnFontScale(offsets: WidgetFontOffsets): Float {
+    val default = complexWidgetTypography()
+    val adjusted = complexWidgetTypography(offsets = offsets)
+    return maxOf(
+        1f,
+        adjusted.value.value / default.value.value,
+        maxOf(
+            adjusted.unit.value / default.unit.value,
+            adjusted.measurementName.value / default.measurementName.value
+        )
+    )
 }
 
 internal fun calculateBaselineTopPadding(

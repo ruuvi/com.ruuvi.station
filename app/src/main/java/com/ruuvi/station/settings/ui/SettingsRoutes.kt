@@ -15,6 +15,7 @@ object SettingsRoutes {
     const val RESOLUTION_TARGET_ARG = "resolutionTarget"
     const val RESOLUTION_SELECT = "resolution_select/{$RESOLUTION_TARGET_ARG}"
     const val APPEARANCE = "appearance"
+    const val WIDGET_FONTS = "widget_fonts"
     const val ALERT_NOTIFICATIONS = "alert_notifications"
     const val BACKGROUNDSCAN = "backgroundscan"
     const val CHARTS = "charts"
@@ -26,6 +27,7 @@ object SettingsRoutes {
     fun getTitleByRoute(context: Context, route: String): String {
         return when (route) {
             APPEARANCE -> context.getString(R.string.settings_appearance)
+            WIDGET_FONTS -> WidgetFontStrings.TITLE
             LIST -> context.getString(R.string.menu_app_settings)
             GLOBAL_UNITS -> context.getString(R.string.settings_global_units)
             GLOBAL_UNIT_SELECT -> context.getString(R.string.settings_global_units)
