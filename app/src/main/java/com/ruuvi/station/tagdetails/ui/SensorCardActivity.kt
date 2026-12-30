@@ -9,12 +9,9 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.*
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -24,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.MeasurePolicy
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -81,7 +77,6 @@ import org.kodein.di.DI
 import org.kodein.di.DIAware
 import org.kodein.di.android.closestDI
 import com.ruuvi.station.util.extensions.*
-import com.ruuvi.station.util.ui.pxToDp
 import com.ruuvi.station.vico.model.ChartData
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
@@ -98,7 +93,6 @@ private const val TABLET_COLUMNS = 3
 private const val LANDSCAPE_COLUMNS = 3
 private const val PHONE_COLUMNS = 2
 private val SENSOR_VALUE_ITEM_SPACING = 6.dp
-private val PAGE_INDICATOR_WIDTH = 4.dp
 private const val SENSOR_STATUS_REFRESH_DELAY_MILLIS = 500L
 
 class SensorCardActivity : NfcActivity(), DIAware {
@@ -554,42 +548,6 @@ fun SensorValues(
                 }
             }
         }
-    }
-}
-
-@Composable
-fun VerticalScrollbarOverlay(
-    scrollState: ScrollState,
-    scrollbarProportion: Float,
-    modifier: Modifier = Modifier
-) {
-
-    var boxHeightPx by remember { mutableStateOf(0) }
-    val scrollBarHeight = boxHeightPx.pxToDp() * scrollbarProportion
-    Box(
-        modifier = modifier
-            .fillMaxHeight()
-            .width(PAGE_INDICATOR_WIDTH)
-            .background(Color.LightGray.copy(alpha = 0.3f))
-            .onGloballyPositioned { coordinates ->
-                boxHeightPx = coordinates.size.height
-            }
-
-    ) {
-        val proportion = scrollState.value.toFloat() / scrollState.maxValue.toFloat()
-
-        val offset = (boxHeightPx.pxToDp() - scrollBarHeight) * proportion
-
-        Box(
-            modifier = Modifier
-                .offset(y = offset)
-                .width(PAGE_INDICATOR_WIDTH)
-                .height(scrollBarHeight)
-                .background(
-                    Color.White.copy(alpha = 0.75f),
-                    shape = RoundedCornerShape(2.dp),
-                )
-        )
     }
 }
 

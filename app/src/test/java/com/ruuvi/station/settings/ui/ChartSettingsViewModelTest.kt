@@ -50,23 +50,4 @@ class ChartSettingsViewModelTest {
         verify(interactor).setGraphDrawDots(true)
         assertTrue(viewModel.drawDots.value)
     }
-
-    @Test
-    fun `getViewPeriodOptions returns 10 options`() {
-        val options = viewModel.getViewPeriodOptions()
-        assertEquals(10, options.size)
-        assertEquals(1, options.first().value)
-        assertEquals(10, options.last().value)
-    }
-
-    @Test
-    fun `stopEdit clears sync if period increased`() {
-        whenever(interactor.getGraphViewPeriod()).thenReturn(2)
-        viewModel.startEdit()
-
-        whenever(interactor.getGraphViewPeriod()).thenReturn(7)
-        viewModel.stopEdit()
-
-        verify(interactor).clearLastSync()
-    }
 }

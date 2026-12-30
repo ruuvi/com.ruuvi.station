@@ -51,9 +51,6 @@ class TagInteractor constructor(
     fun getTagEntityById(tagId: String): RuuviTagEntity? =
         tagRepository.getTagById(tagId)
 
-    fun getTagByID(tagId: String): RuuviTag? =
-        tagRepository.getFavoriteSensorById(tagId)
-
     fun getBackgroundScanMode(): BackgroundScanModes =
         preferencesRepository.getBackgroundScanMode()
 

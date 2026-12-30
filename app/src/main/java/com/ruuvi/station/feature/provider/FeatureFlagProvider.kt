@@ -10,4 +10,3 @@ interface FeatureFlagProvider {
 
 const val MAX_PRIORITY = 1
 const val MEDIUM_PRIORITY = 2
-const val MIN_PRIORITY = 3

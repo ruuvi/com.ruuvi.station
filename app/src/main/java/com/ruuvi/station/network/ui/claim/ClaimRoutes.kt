@@ -5,7 +5,6 @@ import com.ruuvi.station.R
 
 object ClaimRoutes {
     const val CHECK_CLAIM_STATE = "check_claim_state"
-    const val IN_PROGRESS = "in_progress"
 
     const val FREE_TO_CLAIM = "free_to_claim"
     const val CLAIM_IN_PROGRESS = "claim_in_progress"

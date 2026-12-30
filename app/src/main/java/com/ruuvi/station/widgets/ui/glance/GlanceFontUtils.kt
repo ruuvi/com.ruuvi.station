@@ -95,17 +95,6 @@ object GlanceFontUtils {
         return image
     }
 
-    internal fun measureCustomFontHeight(
-        context: Context,
-        fontSize: TextUnit,
-        @FontRes fontResId: Int
-    ): Dp {
-        val paint = createTextPaint(context, fontSize, fontResId)
-        val metrics = paint.fontMetrics
-        val heightPx = ceil(metrics.descent - metrics.ascent)
-        return (heightPx / context.resources.displayMetrics.density).dp
-    }
-
     internal fun measureCustomFontWidth(
         context: Context,
         text: String,

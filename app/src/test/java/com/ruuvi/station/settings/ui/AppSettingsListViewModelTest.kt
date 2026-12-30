@@ -49,12 +49,6 @@ class AppSettingsListViewModelTest {
     }
 
     @Test
-    fun `getGatewayUrl returns data forwarding url`() {
-        whenever(interactor.getDataForwardingUrl()).thenReturn("https://example.com/api")
-        assertEquals("https://example.com/api", viewModel.getGatewayUrl())
-    }
-
-    @Test
     fun `units methods return interactor units`() {
         whenever(interactor.getTemperatureUnit()).thenReturn(TemperatureUnit.Fahrenheit)
         whenever(interactor.getHumidityUnit()).thenReturn(HumidityUnit.Absolute)

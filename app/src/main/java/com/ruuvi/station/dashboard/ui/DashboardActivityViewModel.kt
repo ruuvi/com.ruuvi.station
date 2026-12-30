@@ -64,8 +64,6 @@ class DashboardActivityViewModel(
         MutableStateFlow<DashboardTapAction>(preferencesRepository.getDashboardTapAction())
     val dashboardTapAction: StateFlow<DashboardTapAction> = _dashBoardTapAction
 
-    private var manualSyncJob: Job? = null
-
     val syncEvents = networkDataSyncInteractor.syncEvents
 
     val syncInProgress = networkDataSyncInteractor.syncInProgressFlow

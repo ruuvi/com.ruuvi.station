@@ -16,6 +16,5 @@ sealed class UiEvent {
         val duration: ToastDuration = ToastDuration.Short,
         val replaceCurrent: Boolean = false,
     ): UiEvent()
-    data class ShowPopup(val message: UiText): UiEvent()
     data class Progress(val inProgress: Boolean, val message: UiText?): UiEvent()
 }

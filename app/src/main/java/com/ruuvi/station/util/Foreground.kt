@@ -15,15 +15,9 @@ class Foreground : ActivityLifecycleCallbacks {
     private var check: Runnable? = null
 
     var isForeground = false
-    val isBackground: Boolean
-        get() = !isForeground
 
     fun addListener(listener: ForegroundListener) {
         listeners.add(listener)
-    }
-
-    fun removeListener(listener: ForegroundListener) {
-        listeners.remove(listener)
     }
 
     override fun onActivityResumed(activity: Activity) {

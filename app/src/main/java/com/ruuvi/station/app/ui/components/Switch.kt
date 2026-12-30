@@ -30,45 +30,6 @@ fun ruuviSwitchColors() = SwitchDefaults.colors(
     uncheckedTrackAlpha = 1f
 )
 
-@Composable
-fun SwitchRuuvi (
-    text: String,
-    checked: Boolean,
-    onCheckedChange: ((Boolean) -> Unit)?,
-    modifier: Modifier = Modifier
-) {
-    ConstraintLayout(modifier = modifier
-        .fillMaxWidth()
-        .clickable(role = Role.Switch) { onCheckedChange?.invoke(!checked) }
-    ) {
-        val (caption, switch) = createRefs()
-
-        Text(
-            text = text,
-            textAlign = TextAlign.Left,
-            style = RuuviStationTheme.typography.subtitle,
-            modifier = Modifier.constrainAs(caption) {
-                top.linkTo(parent.top)
-                bottom.linkTo(parent.bottom)
-                start.linkTo(parent.absoluteLeft)
-                end.linkTo(switch.start)
-                width = Dimension.fillToConstraints
-            }
-        )
-
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = ruuviSwitchColors(),
-            modifier = Modifier.constrainAs(switch) {
-                top.linkTo(parent.top)
-                bottom.linkTo(parent.bottom)
-                end.linkTo(parent.end)
-            }
-        )
-    }
-}
-
 @OptIn(ExperimentalMaterialApi::class)
 @Composable
 fun SwitchIndicatorRuuvi (

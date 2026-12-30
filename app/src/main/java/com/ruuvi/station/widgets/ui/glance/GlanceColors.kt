@@ -13,7 +13,6 @@ object GlanceColors {
     private val darkSensorTitle = Color.White
 
     val background = ColorProvider(day = lightPalette.background, night = darkPalette.background)
-    val logoColor = ColorProvider(day = lightPalette.dashboardIcons, night = darkPalette.dashboardIcons)
     val widgetSensorName = ColorProvider(day = lightPalette.widgetSensorName, night = darkPalette.widgetSensorName)
     val simpleWidgetSensorTitle = ColorProvider(day = lightPalette.primary, night = darkSensorTitle)
     val widgetSensorTitle = simpleWidgetSensorTitle
@@ -38,14 +37,6 @@ object GlanceColors {
             darkSensorTitle.toArgb()
         } else {
             lightPalette.primary.toArgb()
-        }
-    }
-
-    fun resolvedWidgetSensorNameColor(context: Context): Int {
-        return if (isNightMode(context)) {
-            darkPalette.widgetSensorName.toArgb()
-        } else {
-            lightPalette.widgetSensorName.toArgb()
         }
     }
 

@@ -115,10 +115,6 @@ class SignInViewModel(
         }
     }
 
-    fun requestToSkipSignIn() {
-        goToPage(SignInRoutes.CLOUD_BENEFITS)
-    }
-
     private fun showError(message: UiText) {
         viewModelScope.launch {
             _uiEvent.emit(UiEvent.ShowToast(message))

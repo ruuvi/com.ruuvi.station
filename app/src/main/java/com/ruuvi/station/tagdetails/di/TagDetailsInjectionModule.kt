@@ -4,10 +4,8 @@ import com.ruuvi.station.export.CsvExporter
 import com.ruuvi.station.export.ExportDataPreparator
 import com.ruuvi.station.export.XlsxExporter
 import com.ruuvi.station.tagdetails.domain.TagDetailsInteractor
-import com.ruuvi.station.tagdetails.domain.TagViewModelArgs
 import com.ruuvi.station.tagdetails.ui.SensorCardViewModel
 import com.ruuvi.station.tagdetails.ui.SensorCardViewModelArguments
-import com.ruuvi.station.tagdetails.ui.TagViewModel
 import org.kodein.di.DI
 import org.kodein.di.bind
 import org.kodein.di.factory
@@ -19,10 +17,6 @@ object TagDetailsInjectionModule {
 
         bind<TagDetailsInteractor>() with singleton {
             TagDetailsInteractor(instance(), instance(), instance(), instance(), instance())
-        }
-
-        bind<TagViewModel>() with factory { args: TagViewModelArgs ->
-            TagViewModel(instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), instance(), sensorId = args.tagId)
         }
 
         bind<SensorCardViewModel>() with factory { arguments: SensorCardViewModelArguments ->

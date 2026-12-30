@@ -33,8 +33,6 @@ class RuuviNetworkInteractor (
 
     private fun getToken() = tokenRepository.getTokenInfo()
 
-    private var userInfo: UserInfoResponse? = null
-
     fun registerUser(user: UserRegisterRequest, onResult: (UserRegisterResponse?) -> Unit) {
         networkRepository.registerUser(user) {
             networkResponseLocalizer.localizeResponse(it)
@@ -70,10 +68,6 @@ class RuuviNetworkInteractor (
     fun shouldSendSensorDataToNetworkForOwner(sensorId: String): Boolean {
         val sensorSettings = sensorSettingsRepository.getSensorSettings(sensorId)
         return shouldSendDataToNetwork() && sensorSettings?.owner == getToken()?.email
-    }
-
-    fun getSensorNetworkStatus(mac: String): SensorDataResponse? {
-        return userInfo?.data?.sensors?.firstOrNull {it.sensor == mac}
     }
 
     suspend fun getSensorOwner(sensorId: String, onResult: (CheckSensorResponse?) -> Unit) {

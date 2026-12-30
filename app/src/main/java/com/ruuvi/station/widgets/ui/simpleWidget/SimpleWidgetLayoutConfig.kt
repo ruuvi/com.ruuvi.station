@@ -295,6 +295,3 @@ internal fun calculateSimpleWidgetContentVisibility(
         showTimestamp = true
     )
 }
-
-private fun safeDpValue(value: Dp): Float =
-    value.value.takeIf { it.isFinite() && it >= 0f } ?: 0f

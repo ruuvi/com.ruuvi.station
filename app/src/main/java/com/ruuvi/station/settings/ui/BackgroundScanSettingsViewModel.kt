@@ -18,7 +18,6 @@ class BackgroundScanSettingsViewModel(
 ) : ViewModel() {
 
     private val scanMode = MutableStateFlow<BackgroundScanModes?>(null)
-    val scanModeFlow: StateFlow<BackgroundScanModes?> = scanMode
 
     private val _backgroundScanEnabled = MutableStateFlow<Boolean> (
         interactor.getBackgroundScanMode() == BackgroundScanModes.BACKGROUND
