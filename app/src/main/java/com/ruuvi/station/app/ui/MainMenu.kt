@@ -4,20 +4,28 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.ScaffoldState
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import com.ruuvi.station.R
 import com.ruuvi.station.about.ui.AboutActivity
 import com.ruuvi.station.addtag.ui.AddTagActivity
@@ -35,47 +43,75 @@ import kotlinx.coroutines.launch
 fun MainMenu(
     items: List<MenuItem>,
     onItemClick: (MenuItem) -> Unit,
+    modifier: Modifier = Modifier,
     footer: (@Composable () -> Unit)? = null
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
+    BoxWithConstraints(modifier = modifier.fillMaxHeight()) {
+        // The footer scrolls with the items, so it never takes their space on a short screen.
+        // When everything fits, the minimum height keeps it at the bottom.
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = maxHeight),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            itemsIndexed(items) { index, item ->
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onItemClick.invoke(item)
-                        }
-                        .padding(
-                            top = RuuviStationTheme.dimensions.mediumPlus,
-                            bottom = RuuviStationTheme.dimensions.mediumPlus,
-                            start = RuuviStationTheme.dimensions.extended,
-                            end = RuuviStationTheme.dimensions.extended
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(text = item.title, style = RuuviStationTheme.typography.menuItem)
-                }
-                if (index < items.lastIndex) {
-                    DividerRuuvi()
+            Column(modifier = Modifier.fillMaxWidth()) {
+                items.forEachIndexed { index, item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onItemClick.invoke(item)
+                            }
+                            .padding(
+                                top = RuuviStationTheme.dimensions.mediumPlus,
+                                bottom = RuuviStationTheme.dimensions.mediumPlus,
+                                start = RuuviStationTheme.dimensions.extended,
+                                end = RuuviStationTheme.dimensions.extended
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(text = item.title, style = RuuviStationTheme.typography.menuItem)
+                    }
+                    if (index < items.lastIndex) {
+                        DividerRuuvi()
+                    }
                 }
             }
-        }
 
-        footer?.let {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
             ) {
-                it()
+                footer?.invoke()
             }
         }
+    }
+}
+
+/**
+ * Menu width in landscape: the same as in portrait, where the Material drawer leaves a 56 dp
+ * margin, so the newsletter card keeps its size when the screen rotates. Capped for tablets.
+ */
+fun landscapeMenuWidth(smallestScreenWidthDp: Int): Dp =
+    min(smallestScreenWidthDp.dp - 56.dp, 360.dp)
+
+/**
+ * Limits the drawer to [width] at the start edge. The Material drawer has no width parameter
+ * and otherwise covers the screen up to a 56 dp margin. The scrim shows, and closes the menu
+ * when tapped, in the part this shape cuts off.
+ */
+class MenuDrawerShape(private val width: Dp) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density
+    ): Outline {
+        val widthPx = with(density) { width.toPx() }.coerceAtMost(size.width)
+        val left = if (layoutDirection == LayoutDirection.Ltr) 0f else size.width - widthPx
+        return Outline.Rectangle(Rect(left, 0f, left + widthPx, size.height))
     }
 }
 
@@ -96,6 +132,7 @@ fun DashboardMainMenu(
     val newsletterUrl = stringResource(id = R.string.newsletter_url)
     val scope = rememberCoroutineScope()
     MainMenu(
+        modifier = modifier,
         items = listOf(
             MenuItem(
                 R.string.menu_add_new_sensor,

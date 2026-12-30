@@ -58,6 +58,8 @@ import com.ruuvi.station.app.permissions.BluetoothPermissions
 import com.ruuvi.station.app.permissions.NotificationPermission
 import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.app.ui.DashboardMainMenu
+import com.ruuvi.station.app.ui.MenuDrawerShape
+import com.ruuvi.station.app.ui.landscapeMenuWidth
 import com.ruuvi.station.app.ui.DashboardTopAppBar
 import com.ruuvi.station.app.ui.components.HideToastWhenScreenStopsEffect
 import com.ruuvi.station.app.ui.components.AlertBadgeIcon
@@ -188,6 +190,12 @@ class DashboardActivity : NfcActivity(), DIAware {
                     bluetoothCheckReady = true
                 }
 
+                val menuWidth = if (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                    landscapeMenuWidth(configuration.smallestScreenWidthDp)
+                } else {
+                    null
+                }
+
                 if (bluetoothCheckReady) {
                     BluetoothPermissions(
                         scaffoldState = scaffoldState,
@@ -249,12 +257,14 @@ class DashboardActivity : NfcActivity(), DIAware {
                         },
                         drawerContent = {
                             DashboardMainMenu(
+                                modifier = menuWidth?.let { Modifier.width(it) } ?: Modifier,
                                 scaffoldState = scaffoldState,
                                 signedIn = signedIn,
                                 showNewsletter = dashboardViewModel.isMarketingConsentEnabled() &&
                                     (!signedIn || !marketingConsent)
                             )
                         },
+                        drawerShape = menuWidth?.let { MenuDrawerShape(it) } ?: MaterialTheme.shapes.large,
                         drawerBackgroundColor = RuuviStationTheme.colors.background
                     ) { paddingValues ->
                         Surface(
