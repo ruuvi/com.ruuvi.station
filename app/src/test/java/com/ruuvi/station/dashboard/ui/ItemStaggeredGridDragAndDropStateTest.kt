@@ -659,15 +659,55 @@ class ItemStaggeredGridDragAndDropStateTest {
         assertTrue(gridState.isScrollInProgress)
     }
 
-    /** Sends a press and one long move, [heldFor] ms apart, without letting any timer run. */
-    private fun dispatchWhileTimersAreStalled(heldFor: Long) {
+    @Test
+    fun `a batched move that crossed touch slop before timeout still scrolls`() {
+        setContent(count = 30)
+        dispatchWhileTimersAreStalled(heldFor = 600, sampleY = 80f)
+        assertFalse(state.isDragInProgress)
+        assertTrue(gridState.isScrollInProgress)
+    }
+
+    @Test
+    fun `minor jitter before a delayed move keeps the long press`() {
+        setContent()
+        dispatchWhileTimersAreStalled(heldFor = 600, sampleY = 124f)
+        assertTrue(state.isDragInProgress)
+        assertFalse(gridState.isScrollInProgress)
+    }
+
+    @Test
+    fun `releasing early or leaving the grid before timeout does not reorder cards`() {
+        setContent()
+        compose.onNodeWithTag(GRID).performTouchInput {
+            down(Offset(50f, 25f))
+            up()
+            down(Offset(50f, 25f))
+            moveBy(Offset(-200f, 0f))
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            up()
+        }
+        compose.waitForIdle()
+        assertFalse(state.isDragInProgress)
+        assertTrue(moves.isEmpty())
+        assertEquals(0, doneCount)
+    }
+
+    /** Dispatch the move and its optional historical sample before the timer can run. */
+    private fun dispatchWhileTimersAreStalled(heldFor: Long, sampleY: Float? = null) {
         compose.mainClock.autoAdvance = false
         val bounds = compose.onNodeWithTag(GRID).fetchSemanticsNode().positionInWindow
         compose.runOnUiThread {
             val view = compose.activity.window.decorView
             val downTime = SystemClock.uptimeMillis()
             fun send(action: Int, time: Long, y: Float) {
-                val event = MotionEvent.obtain(downTime, time, action, bounds.x + 50f, bounds.y + y, 0)
+                val x = bounds.x + 50f
+                val event = if (action == MotionEvent.ACTION_MOVE && sampleY != null) {
+                    MotionEvent.obtain(downTime, downTime + 50, action, x, bounds.y + sampleY, 0).apply {
+                        addBatch(time, x, bounds.y + y, 1f, 1f, 0)
+                    }
+                } else {
+                    MotionEvent.obtain(downTime, time, action, x, bounds.y + y, 0)
+                }
                 view.dispatchTouchEvent(event)
                 event.recycle()
             }
