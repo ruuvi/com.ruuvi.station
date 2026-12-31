@@ -6,24 +6,21 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.ScaffoldState
+import androidx.compose.material.DrawerDefaults
+import androidx.compose.material.Surface
 import androidx.compose.material.Text
+import androidx.compose.material3.DrawerState
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import com.ruuvi.station.R
@@ -96,22 +93,44 @@ fun MainMenu(
  * margin, so the newsletter card keeps its size when the screen rotates. Capped for tablets.
  */
 fun landscapeMenuWidth(smallestScreenWidthDp: Int): Dp =
-    min(smallestScreenWidthDp.dp - 56.dp, 360.dp)
+    min(smallestScreenWidthDp.dp - MENU_END_MARGIN, 360.dp)
+
+/** Space left beside the open menu, as in the Material drawer. */
+private val MENU_END_MARGIN = 56.dp
 
 /**
- * Limits the drawer to [width] at the start edge. The Material drawer has no width parameter
- * and otherwise covers the screen up to a 56 dp margin. The scrim shows, and closes the menu
- * when tapped, in the part this shape cuts off.
+ * Drawer that shows [menu] over [content]. The menu is [menuWidth] wide, or as wide as the screen
+ * allows when null.
+ *
+ * Uses the Material 3 drawer because it takes its closed position from the width of its sheet, so
+ * the menu follows the finger from the edge. The Material 2 drawer in Scaffold always starts a
+ * full container width away.
  */
-class MenuDrawerShape(private val width: Dp) : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density
-    ): Outline {
-        val widthPx = with(density) { width.toPx() }.coerceAtMost(size.width)
-        val left = if (layoutDirection == LayoutDirection.Ltr) 0f else size.width - widthPx
-        return Outline.Rectangle(Rect(left, 0f, left + widthPx, size.height))
+@Composable
+fun MenuDrawer(
+    drawerState: DrawerState,
+    menuWidth: Dp?,
+    menu: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val widestMenu = maxWidth - MENU_END_MARGIN
+        val sheetWidth = menuWidth?.let { min(it, widestMenu) } ?: widestMenu
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            scrimColor = DrawerDefaults.scrimColor,
+            drawerContent = {
+                Surface(
+                    modifier = Modifier
+                        .width(sheetWidth)
+                        .fillMaxHeight(),
+                    color = RuuviStationTheme.colors.background,
+                    elevation = DrawerDefaults.Elevation,
+                    content = menu
+                )
+            },
+            content = content
+        )
     }
 }
 
@@ -124,7 +143,7 @@ data class MenuItem(
 @Composable
 fun DashboardMainMenu(
     modifier: Modifier = Modifier,
-    scaffoldState: ScaffoldState,
+    drawerState: DrawerState,
     signedIn: Boolean,
     showNewsletter: Boolean,
 ) {
@@ -172,7 +191,7 @@ fun DashboardMainMenu(
                 R.string.sign_in -> SignInActivity.start(context)
             }
             scope.launch {
-                scaffoldState.drawerState.close()
+                drawerState.close()
             }
         },
         footer = if (showNewsletter) {
@@ -184,7 +203,7 @@ fun DashboardMainMenu(
                         context.openUrl(newsletterUrl)
                     }
                     scope.launch {
-                        scaffoldState.drawerState.close()
+                        drawerState.close()
                     }
                 }
             }
