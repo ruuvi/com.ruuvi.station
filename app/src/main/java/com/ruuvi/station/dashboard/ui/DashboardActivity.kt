@@ -18,6 +18,8 @@ import androidx.compose.material.*
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.ui.AbsoluteAlignment
@@ -58,6 +60,8 @@ import com.ruuvi.station.app.permissions.BluetoothPermissions
 import com.ruuvi.station.app.permissions.NotificationPermission
 import com.ruuvi.station.app.preferences.PreferencesRepository
 import com.ruuvi.station.app.ui.DashboardMainMenu
+import com.ruuvi.station.app.ui.MenuDrawer
+import com.ruuvi.station.app.ui.landscapeMenuWidth
 import com.ruuvi.station.app.ui.DashboardTopAppBar
 import com.ruuvi.station.app.ui.components.HideToastWhenScreenStopsEffect
 import com.ruuvi.station.app.ui.components.AlertBadgeIcon
@@ -153,6 +157,7 @@ class DashboardActivity : NfcActivity(), DIAware {
 
             RuuviTheme {
                 val scaffoldState = rememberScaffoldState()
+                val drawerState = rememberDrawerState(DrawerValue.Closed)
                 val systemBarsColor = colors.dashboardBackground
                 val configuration = LocalConfiguration.current
                 val staleToastMessage = stringResource(R.string.sensor_measurements_outdated)
@@ -186,6 +191,12 @@ class DashboardActivity : NfcActivity(), DIAware {
                     }
                 } else {
                     bluetoothCheckReady = true
+                }
+
+                val menuWidth = if (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                    landscapeMenuWidth(configuration.smallestScreenWidthDp)
+                } else {
+                    null
                 }
 
                 if (bluetoothCheckReady) {
@@ -227,72 +238,76 @@ class DashboardActivity : NfcActivity(), DIAware {
                             },
                         ),
                 ) {
-                    Scaffold(
-                        scaffoldState = scaffoldState,
-                        modifier = Modifier.fillMaxSize(),
-                        backgroundColor = RuuviStationTheme.colors.dashboardBackground,
-                        topBar = {
-                            DashboardTopAppBar(
-                                dashboardType = dashboardType,
-                                dashboardTapAction = dashboardTapAction,
-                                syncInProgress = syncInProgress,
-                                changeDashboardType = dashboardViewModel::changeDashboardType,
-                                changeDashboardTapAction = dashboardViewModel::changeDashboardTapAction,
-                                navigationCallback = {
-                                    scope.launch {
-                                        scaffoldState.drawerState.open()
-                                    }
-                                },
-                                clearSensorOrder = dashboardViewModel::clearSensorOrder,
-                                isCustomOrderEnabled = dashboardViewModel::isCustomOrderEnabled
-                            )
-                        },
-                        drawerContent = {
+                    MenuDrawer(
+                        drawerState = drawerState,
+                        menuWidth = menuWidth,
+                        menu = {
                             DashboardMainMenu(
-                                scaffoldState = scaffoldState,
+                                drawerState = drawerState,
                                 signedIn = signedIn,
                                 showNewsletter = dashboardViewModel.isMarketingConsentEnabled() &&
                                     (!signedIn || !marketingConsent)
                             )
-                        },
-                        drawerBackgroundColor = RuuviStationTheme.colors.background
-                    ) { paddingValues ->
-                        Surface(
-                            color = RuuviStationTheme.colors.dashboardBackground,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(paddingValues)
-                        ) {
-                            sensors.let {
-                                if (it.isEmpty()) {
-                                    EmptyDashboard(
-                                        signedIn,
-                                        signedInOnce
-                                    )
-                                } else {
-                                    Column {
-                                        if (!signedIn && signedInOnce && !bannerDisabled) {
-                                            SignInBanner(
-                                                disableBanner = dashboardViewModel::disableBanner
-                                            )
-                                            Spacer(modifier =  Modifier.height(RuuviStationTheme.dimensions.medium))
+                        }
+                    ) {
+                        Scaffold(
+                            scaffoldState = scaffoldState,
+                            modifier = Modifier.fillMaxSize(),
+                            backgroundColor = RuuviStationTheme.colors.dashboardBackground,
+                            topBar = {
+                                DashboardTopAppBar(
+                                    dashboardType = dashboardType,
+                                    dashboardTapAction = dashboardTapAction,
+                                    syncInProgress = syncInProgress,
+                                    changeDashboardType = dashboardViewModel::changeDashboardType,
+                                    changeDashboardTapAction = dashboardViewModel::changeDashboardTapAction,
+                                    navigationCallback = {
+                                        scope.launch {
+                                            drawerState.open()
                                         }
-                                        DashboardItems(
-                                            items = it,
-                                            staleSensorIds = staleSensorIds,
-                                            userEmail = userEmail,
-                                            dashboardType = dashboardType,
-                                            dashboardTapAction = dashboardTapAction,
-                                            syncCloud = dashboardViewModel::syncCloud,
-                                            setName = dashboardViewModel::setName,
-                                            onMove = dashboardViewModel::moveItem,
-                                            getDefaultImageResource = dashboardViewModel::getDefaultImageResource,
-                                            refreshing = refreshing,
-                                            dragDropListState = dragDropListState,
-                                            onShowStaleToast = {
-                                                showToastIfIdle(this@DashboardActivity, staleToastMessage)
-                                            },
+                                    },
+                                    clearSensorOrder = dashboardViewModel::clearSensorOrder,
+                                    isCustomOrderEnabled = dashboardViewModel::isCustomOrderEnabled
+                                )
+                            },
+                        ) { paddingValues ->
+                            Surface(
+                                color = RuuviStationTheme.colors.dashboardBackground,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(paddingValues)
+                            ) {
+                                sensors.let {
+                                    if (it.isEmpty()) {
+                                        EmptyDashboard(
+                                            signedIn,
+                                            signedInOnce
                                         )
+                                    } else {
+                                        Column {
+                                            if (!signedIn && signedInOnce && !bannerDisabled) {
+                                                SignInBanner(
+                                                    disableBanner = dashboardViewModel::disableBanner
+                                                )
+                                                Spacer(modifier =  Modifier.height(RuuviStationTheme.dimensions.medium))
+                                            }
+                                            DashboardItems(
+                                                items = it,
+                                                staleSensorIds = staleSensorIds,
+                                                userEmail = userEmail,
+                                                dashboardType = dashboardType,
+                                                dashboardTapAction = dashboardTapAction,
+                                                syncCloud = dashboardViewModel::syncCloud,
+                                                setName = dashboardViewModel::setName,
+                                                onMove = dashboardViewModel::moveItem,
+                                                getDefaultImageResource = dashboardViewModel::getDefaultImageResource,
+                                                refreshing = refreshing,
+                                                dragDropListState = dragDropListState,
+                                                onShowStaleToast = {
+                                                    showToastIfIdle(this@DashboardActivity, staleToastMessage)
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }

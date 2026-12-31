@@ -1,13 +1,18 @@
 package com.ruuvi.station.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.ScaffoldState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.DrawerDefaults
+import androidx.compose.material.Surface
 import androidx.compose.material.Text
+import androidx.compose.material3.DrawerState
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -17,7 +22,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import com.ruuvi.station.R
 import com.ruuvi.station.about.ui.AboutActivity
 import com.ruuvi.station.addtag.ui.AddTagActivity
@@ -35,47 +42,105 @@ import kotlinx.coroutines.launch
 fun MainMenu(
     items: List<MenuItem>,
     onItemClick: (MenuItem) -> Unit,
+    modifier: Modifier = Modifier,
     footer: (@Composable () -> Unit)? = null
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
+    BoxWithConstraints(modifier = modifier.fillMaxHeight()) {
+        // The footer scrolls with the items, so it never takes their space on a short screen.
+        // When everything fits, the minimum height keeps it at the bottom.
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = maxHeight),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            itemsIndexed(items) { index, item ->
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onItemClick.invoke(item)
-                        }
-                        .padding(
-                            top = RuuviStationTheme.dimensions.mediumPlus,
-                            bottom = RuuviStationTheme.dimensions.mediumPlus,
-                            start = RuuviStationTheme.dimensions.extended,
-                            end = RuuviStationTheme.dimensions.extended
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(text = item.title, style = RuuviStationTheme.typography.menuItem)
-                }
-                if (index < items.lastIndex) {
-                    DividerRuuvi()
+            Column(modifier = Modifier.fillMaxWidth()) {
+                items.forEachIndexed { index, item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onItemClick.invoke(item)
+                            }
+                            .padding(
+                                top = RuuviStationTheme.dimensions.mediumPlus,
+                                bottom = RuuviStationTheme.dimensions.mediumPlus,
+                                start = RuuviStationTheme.dimensions.extended,
+                                end = RuuviStationTheme.dimensions.extended
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(text = item.title, style = RuuviStationTheme.typography.menuItem)
+                    }
+                    if (index < items.lastIndex) {
+                        DividerRuuvi()
+                    }
                 }
             }
-        }
 
-        footer?.let {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
             ) {
-                it()
+                footer?.invoke()
             }
         }
+    }
+}
+
+/**
+ * Menu width in landscape: the same as in portrait, where the Material drawer leaves a 56 dp
+ * margin, so the newsletter card keeps its size when the screen rotates. Capped for tablets.
+ */
+fun landscapeMenuWidth(smallestScreenWidthDp: Int): Dp =
+    min(smallestScreenWidthDp.dp - MENU_END_MARGIN, 360.dp)
+
+/** Space left beside the open menu, as in the Material drawer. */
+private val MENU_END_MARGIN = 56.dp
+
+/**
+ * Drawer that shows [menu] over [content]. The menu is [menuWidth] wide, or as wide as the screen
+ * allows when null.
+ *
+ * Uses the Material 3 drawer because it takes its closed position from the width of its sheet, so
+ * the menu follows the finger from the edge. The Material 2 drawer in Scaffold always starts a
+ * full container width away.
+ */
+@Composable
+fun MenuDrawer(
+    drawerState: DrawerState,
+    menuWidth: Dp?,
+    menu: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    // The drawer itself does not handle Back. The target value covers a menu still sliding open.
+    BackHandler(
+        enabled = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open
+    ) {
+        scope.launch { drawerState.close() }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val widestMenu = maxWidth - MENU_END_MARGIN
+        val sheetWidth = menuWidth?.let { min(it, widestMenu) } ?: widestMenu
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            scrimColor = DrawerDefaults.scrimColor,
+            drawerContent = {
+                Surface(
+                    modifier = Modifier
+                        .width(sheetWidth)
+                        .fillMaxHeight(),
+                    color = RuuviStationTheme.colors.background,
+                    elevation = DrawerDefaults.Elevation,
+                    content = menu
+                )
+            },
+            content = content
+        )
     }
 }
 
@@ -88,7 +153,7 @@ data class MenuItem(
 @Composable
 fun DashboardMainMenu(
     modifier: Modifier = Modifier,
-    scaffoldState: ScaffoldState,
+    drawerState: DrawerState,
     signedIn: Boolean,
     showNewsletter: Boolean,
 ) {
@@ -96,6 +161,7 @@ fun DashboardMainMenu(
     val newsletterUrl = stringResource(id = R.string.newsletter_url)
     val scope = rememberCoroutineScope()
     MainMenu(
+        modifier = modifier,
         items = listOf(
             MenuItem(
                 R.string.menu_add_new_sensor,
@@ -135,7 +201,7 @@ fun DashboardMainMenu(
                 R.string.sign_in -> SignInActivity.start(context)
             }
             scope.launch {
-                scaffoldState.drawerState.close()
+                drawerState.close()
             }
         },
         footer = if (showNewsletter) {
@@ -147,7 +213,7 @@ fun DashboardMainMenu(
                         context.openUrl(newsletterUrl)
                     }
                     scope.launch {
-                        scaffoldState.drawerState.close()
+                        drawerState.close()
                     }
                 }
             }
