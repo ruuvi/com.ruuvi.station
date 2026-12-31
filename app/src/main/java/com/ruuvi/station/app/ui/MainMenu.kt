@@ -1,5 +1,6 @@
 package com.ruuvi.station.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -10,6 +11,7 @@ import androidx.compose.material.DrawerDefaults
 import androidx.compose.material.Surface
 import androidx.compose.material.Text
 import androidx.compose.material3.DrawerState
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -113,6 +115,14 @@ fun MenuDrawer(
     menu: @Composable () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    // The drawer itself does not handle Back. The target value covers a menu still sliding open.
+    BackHandler(
+        enabled = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open
+    ) {
+        scope.launch { drawerState.close() }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val widestMenu = maxWidth - MENU_END_MARGIN
         val sheetWidth = menuWidth?.let { min(it, widestMenu) } ?: widestMenu

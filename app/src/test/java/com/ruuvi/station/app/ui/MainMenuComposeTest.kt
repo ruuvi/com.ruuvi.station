@@ -1,6 +1,8 @@
 package com.ruuvi.station.app.ui
 
 import android.app.Application
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,6 +41,7 @@ class MainMenuComposeTest {
     val compose = createComposeRule()
 
     private lateinit var drawerState: DrawerState
+    private lateinit var backDispatcher: OnBackPressedDispatcher
 
     @Test
     fun `landscape menu shows every item and scrolls to the footer`() {
@@ -56,6 +59,18 @@ class MainMenuComposeTest {
         compose.waitForIdle()
 
         assertFalse(drawerState.isOpen)
+    }
+
+    @Test
+    fun `back closes the open menu and is left alone when the menu is closed`() {
+        showMenu()
+        assertTrue(backDispatcher.hasEnabledCallbacks())
+
+        compose.runOnIdle { backDispatcher.onBackPressed() }
+        compose.waitForIdle()
+
+        assertFalse(drawerState.isOpen)
+        assertFalse(backDispatcher.hasEnabledCallbacks())
     }
 
     @Test
@@ -133,6 +148,7 @@ class MainMenuComposeTest {
         compose.setContent {
             RuuviTheme {
                 drawerState = rememberDrawerState(initialValue)
+                backDispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
                 MenuDrawer(
                     drawerState = drawerState,
                     menuWidth = menuWidth,
