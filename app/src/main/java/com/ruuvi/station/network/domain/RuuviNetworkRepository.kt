@@ -287,16 +287,6 @@ class RuuviNetworkRepository
         result
     }
 
-    fun <T>parseError(errorBody: ResponseBody?): T? {
-        return try {
-            val type = object : TypeToken<T>() {}.type
-            Gson().fromJson(errorBody?.charStream(), type)
-        } catch (e: Exception) {
-            Timber.e(e)
-            null
-        }
-    }
-
     suspend fun updateUserSettings(
         request: UpdateUserSettingRequest,
         token: String

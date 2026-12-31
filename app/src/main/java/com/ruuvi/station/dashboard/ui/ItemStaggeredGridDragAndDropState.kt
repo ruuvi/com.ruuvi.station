@@ -1,9 +1,11 @@
 package com.ruuvi.station.dashboard.ui
 
+import android.view.MotionEvent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridItemInfo
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridLayoutInfo
@@ -20,13 +22,21 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.isOutOfBounds
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -38,9 +48,8 @@ fun Modifier.dragGestureHandler(
     itemStaggeredGridDragAndDropState: ItemStaggeredGridDragAndDropState,
     overscrollJob: MutableState<Job?>
 ): Modifier = this.pointerInput(Unit) {
-    detectDragGesturesAfterLongPress(
-        onDrag = { change, offset ->
-            change.consume()
+    detectCardDragAfterLongPress(
+        onDrag = { offset ->
             itemStaggeredGridDragAndDropState.onDrag(offset)
             handleOverscrollJob(overscrollJob, scope, itemStaggeredGridDragAndDropState)
         },
@@ -56,6 +65,100 @@ fun Modifier.dragGestureHandler(
             itemStaggeredGridDragAndDropState.onDragInterrupted(true)
         },
     )
+}
+
+/**
+ * Detects a drag that starts with a long press, like detectDragGesturesAfterLongPress, but never
+ * loses it to the grid's own scrolling.
+ *
+ * This modifier wraps the grid, so in the main pass the grid sees each move first. If the first
+ * move after the long press is longer than the touch slop (a quick finger, or moves batched while
+ * the main thread was busy), the grid takes it as a scroll or a pull to refresh and the card is
+ * dropped at once. After the long press the moves are therefore taken in the initial pass, which
+ * runs from the outside in, before the grid gets them.
+ */
+private suspend fun PointerInputScope.detectCardDragAfterLongPress(
+    onDragStart: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
+    onDrag: (Offset) -> Unit,
+) = awaitEachGesture {
+    val down = awaitFirstDown(requireUnconsumed = false)
+    val longPress = awaitCardLongPress(down) ?: return@awaitEachGesture
+    try {
+        onDragStart(longPress.position)
+        longPress.lateMove?.let { onDrag(it.position - longPress.position) }
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull { it.id == down.id }
+            event.changes.forEach { it.consume() }
+            if (change == null) {
+                onDragCancel()
+                break
+            }
+            if (change.changedToUpIgnoreConsumed()) {
+                onDragEnd()
+                break
+            }
+            onDrag(change.positionChangeIgnoreConsumed())
+        }
+    } catch (e: CancellationException) {
+        onDragCancel()
+        throw e
+    }
+}
+
+/** A long press at [position]; [lateMove] is a move that already belongs to the drag after it. */
+private class CardLongPress(val position: Offset, val lateMove: PointerInputChange? = null)
+
+/**
+ * Waits for a long press, or returns null when the finger is lifted or something else, such as
+ * scrolling, takes the gesture first.
+ *
+ * The timeout can fire late when the main thread is busy. A move whose own time is past the
+ * timeout then arrives first and would start a scroll, although the finger was held long enough,
+ * so the time of the events is checked as well.
+ */
+private suspend fun AwaitPointerEventScope.awaitCardLongPress(
+    down: PointerInputChange,
+): CardLongPress? {
+    val timeout = viewConfiguration.longPressTimeoutMillis
+    val deadline = down.uptimeMillis + timeout
+    var position = down.position
+    var finished = false
+    var lateMove: PointerInputChange? = null
+    withTimeoutOrNull(timeout) {
+        while (!finished) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull { it.id == down.id }
+            if (
+                change == null ||
+                change.changedToUpIgnoreConsumed() ||
+                change.isOutOfBounds(size, extendedTouchPadding)
+            ) {
+                finished = true
+                break
+            }
+            // Samples batched into this event tell whether the finger was still until the timeout.
+            val heldStill = change.historical.none {
+                it.uptimeMillis < deadline &&
+                    (it.position - down.position).getDistance() > viewConfiguration.touchSlop
+            }
+            if (change.uptimeMillis >= deadline && heldStill) {
+                event.changes.forEach { it.consume() }
+                lateMove = change
+                break
+            }
+            if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) {
+                finished = true
+                break
+            }
+            position = change.position
+            // The system reports a firm press as a long press before the timeout.
+            if (event.classification == MotionEvent.CLASSIFICATION_DEEP_PRESS) break
+        }
+    }
+    return if (finished) null else CardLongPress(position, lateMove)
 }
 
 private fun handleOverscrollJob(

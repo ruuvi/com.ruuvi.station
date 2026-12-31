@@ -25,24 +25,6 @@ import com.ruuvi.station.app.ui.theme.RuuviStationTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-@ExperimentalMaterialApi
-@Composable
-fun ExpandableTextTitleContainer(
-    title: String,
-    backgroundColor: Color = RuuviStationTheme.colors.background,
-    content: @Composable () -> Unit
-) {
-    ExpandableContainer(
-        header = {
-            Subtitle(
-                    text = title,
-                )
-        },
-        backgroundColor = backgroundColor,
-        content = content
-    )
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @ExperimentalMaterialApi
 @Composable

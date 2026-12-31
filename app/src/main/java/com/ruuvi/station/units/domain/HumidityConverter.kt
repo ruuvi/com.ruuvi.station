@@ -14,7 +14,6 @@ data class HumidityConverter(
 
     private val kelvinTemperature: Double = celsiusTemperature + 273.15 // kelvin K
     private val relativeHumidityFraction: Double = relativeHumidityPercent / 100.0
-    val fahrenheitTemperature: Double = (celsiusTemperature * 9.0 / 5.0) + 32.0 // fahrenheit °F
     val absoluteHumidity: Double by lazy { // absolute humidity g/m³
         cgkJ * (relativeHumidityFraction * saturationPressurePascal()) / kelvinTemperature
     }

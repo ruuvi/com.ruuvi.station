@@ -101,9 +101,6 @@ class PreferencesRepository(
         preferences.deviceId = deviceId
     }
 
-    fun isServiceWakelock() =
-        preferences.serviceWakelock
-
     fun setIsServiceWakeLock(isLocked: Boolean) {
         preferences.serviceWakelock = isLocked
     }
@@ -153,13 +150,6 @@ class PreferencesRepository(
 
     fun setIsFirstGraphVisit(isFirst: Boolean) {
         preferences.isFirstGraphVisit = isFirst
-    }
-
-    fun isExperimentalFeaturesEnabled(): Boolean =
-        preferences.experimentalFeatures
-
-    fun setIsExperimentalFeaturesEnabled(experimentalEnabled: Boolean) {
-        preferences.experimentalFeatures = experimentalEnabled
     }
 
     fun isDeveloperSettingsEnabled(): Boolean =
@@ -250,12 +240,6 @@ class PreferencesRepository(
         preferences.requestForReviewDate = Date().time
     }
 
-    fun getRequestForAppUpdateDate() = preferences.requestForAppUpdateDate
-
-    fun updateRequestForAppUpdateDate() {
-        preferences.requestForAppUpdateDate = Date().time
-    }
-
     fun isCloudModeEnabled(): Boolean =
         preferences.cloudModeEnabled
 
@@ -311,10 +295,6 @@ class PreferencesRepository(
 
     fun getSubscriptionRefreshDate(): Long =
         preferences.subscriptionRefreshDate
-
-    fun setSubscriptionRefreshDate(refreshDate: Long) {
-        preferences.subscriptionRefreshDate = refreshDate
-    }
 
     fun getSubscriptionMaxSharesPerSensor(): Int =
         preferences.subscriptionMaxSharesPerSensor
@@ -375,26 +355,11 @@ class PreferencesRepository(
     fun isNewChartsUI(): Boolean =
         preferences.newChartsUI
 
-    fun setNewChartsUI(newChartsUI: Boolean) {
-        preferences.newChartsUI = newChartsUI
-    }
-
     fun isAcceptTerms(): Boolean =
         preferences.acceptTerms
 
     fun setAcceptTerms(acceptTerms: Boolean) {
         preferences.acceptTerms = acceptTerms
-    }
-
-    fun isIncreasedChartSize(): Boolean =
-        preferences.chartSizeLevel > CHART_SIZE_LEVEL_NORMAL
-
-    fun setIncreasedChartSize(increasedChartSize: Boolean) {
-        preferences.chartSizeLevel = if (increasedChartSize) {
-            CHART_SIZE_LEVEL_INCREASED
-        } else {
-            CHART_SIZE_LEVEL_NORMAL
-        }
     }
 
     fun getChartSizeLevel(): Int =
@@ -652,9 +617,6 @@ NetworkSettingNames.SENSOR_ORDER -> {
             else -> 0L
         }
     }
-
-    fun isDisableTelegramNotifications(): Boolean =
-        preferences.disableTelegramNotifications
 
     fun isBannerDisabled(): Boolean =
         preferences.bannerDisabledForVersion == BuildConfig.VERSION_NAME

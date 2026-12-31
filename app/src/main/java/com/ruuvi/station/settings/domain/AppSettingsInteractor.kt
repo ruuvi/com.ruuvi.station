@@ -142,9 +142,6 @@ class AppSettingsInteractor(
         preferencesRepository.setDeviceId(deviceId)
     }
 
-    fun isServiceWakeLock(): Boolean =
-        preferencesRepository.isServiceWakelock()
-
     fun setIsServiceWakeLock(isLocked: Boolean) =
         preferencesRepository.setIsServiceWakeLock(isLocked)
 

@@ -65,9 +65,6 @@ class TagSettingsInteractor(
         sensorSettingsRepository.updateSensorName(sensorId, name)
     }
 
-    fun updateTagBackground(tagId: String, userBackground: String?, defaultBackground: Int?) =
-        sensorSettingsRepository.updateSensorBackground(tagId, userBackground, defaultBackground, null)
-
     fun updateNetworkBackground(tagId: String, guid: String?) {
         sensorSettingsRepository.updateNetworkBackground(tagId, guid)
     }

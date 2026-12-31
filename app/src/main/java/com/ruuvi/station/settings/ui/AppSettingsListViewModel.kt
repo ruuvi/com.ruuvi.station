@@ -25,9 +25,6 @@ class AppSettingsListViewModel(
     fun getBackgroundScanInterval(): Int =
         interactor.getBackgroundScanInterval()
 
-    fun getGatewayUrl(): String =
-        interactor.getDataForwardingUrl()
-
     fun getTemperatureUnit(): TemperatureUnit =
         interactor.getTemperatureUnit()
 

@@ -16,7 +16,6 @@ import com.ruuvi.station.network.domain.RuuviNetworkInteractor
 import com.ruuvi.station.tag.domain.RuuviTag
 import com.ruuvi.station.tag.domain.isLowBattery
 import com.ruuvi.station.tagsettings.domain.TagSettingsInteractor
-import com.ruuvi.station.units.domain.AccelerationConverter
 import com.ruuvi.station.units.domain.UnitsConverter
 import com.ruuvi.station.units.model.Accuracy
 import com.ruuvi.station.units.model.UnitType.*
@@ -34,7 +33,6 @@ class TagSettingsViewModel(
     private val alarmRepository: AlarmRepository,
     private val sensorFwInteractor: SensorInfoInteractor,
     private val unitsConverter: UnitsConverter,
-    private val accelerationConverter: AccelerationConverter,
     private val shareListRepository: SensorShareListRepository,
     private val preferencesRepository: PreferencesRepository,
     private val runtimeBehavior: RuntimeBehavior
@@ -52,9 +50,6 @@ class TagSettingsViewModel(
 
     private val _sensorShared = MutableStateFlow<UiText> (UiText.EmptyString)
     val sensorShared: StateFlow<UiText> = _sensorShared
-
-    private val operationStatus = MutableLiveData<String> ("")
-    val operationStatusObserve: LiveData<String> = operationStatus
 
     val isLowBattery: Flow<Boolean> = sensorState.mapNotNull {
         Timber.d("isLowBattery")

@@ -1,6 +1,8 @@
 package com.ruuvi.station.dashboard.ui
 
 import android.app.Application
+import android.os.SystemClock
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
@@ -604,6 +606,115 @@ class ItemStaggeredGridDragAndDropStateTest {
 
         assertEquals(0, gridState.firstVisibleItemIndex)
         assertEquals(0, gridState.firstVisibleItemScrollOffset)
+    }
+
+    @Test
+    fun `a long first move after the long press drags the card instead of scrolling`() {
+        setContent()
+        compose.onNodeWithTag(GRID).performTouchInput {
+            down(Offset(50f, 25f))
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, 60f))
+        }
+        compose.waitForIdle()
+        assertTrue(state.isDragInProgress)
+        assertFalse(gridState.isScrollInProgress)
+
+        compose.onNodeWithTag(GRID).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf(0 to 1), moves)
+        assertEquals(1, doneCount)
+    }
+
+    @Test
+    fun `a long first move up after the long press does not scroll the grid`() {
+        setContent(count = 30)
+        compose.onNodeWithTag(GRID).performTouchInput {
+            down(Offset(50f, 125f))
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, -60f))
+        }
+        compose.waitForIdle()
+        assertTrue(state.isDragInProgress)
+        assertEquals(0, gridState.firstVisibleItemScrollOffset)
+
+        compose.onNodeWithTag(GRID).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf(2 to 1), moves)
+    }
+
+    @Test
+    fun `a move past the long press time starts the drag when the timeout fires late`() {
+        setContent()
+        dispatchWhileTimersAreStalled(heldFor = 600)
+        assertTrue(state.isDragInProgress)
+        assertFalse(gridState.isScrollInProgress)
+    }
+
+    @Test
+    fun `a move before the long press time still scrolls`() {
+        setContent(count = 30)
+        dispatchWhileTimersAreStalled(heldFor = 50)
+        assertFalse(state.isDragInProgress)
+        assertTrue(gridState.isScrollInProgress)
+    }
+
+    @Test
+    fun `a batched move that crossed touch slop before timeout still scrolls`() {
+        setContent(count = 30)
+        dispatchWhileTimersAreStalled(heldFor = 600, sampleY = 80f)
+        assertFalse(state.isDragInProgress)
+        assertTrue(gridState.isScrollInProgress)
+    }
+
+    @Test
+    fun `minor jitter before a delayed move keeps the long press`() {
+        setContent()
+        dispatchWhileTimersAreStalled(heldFor = 600, sampleY = 124f)
+        assertTrue(state.isDragInProgress)
+        assertFalse(gridState.isScrollInProgress)
+    }
+
+    @Test
+    fun `releasing early or leaving the grid before timeout does not reorder cards`() {
+        setContent()
+        compose.onNodeWithTag(GRID).performTouchInput {
+            down(Offset(50f, 25f))
+            up()
+            down(Offset(50f, 25f))
+            moveBy(Offset(-200f, 0f))
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            up()
+        }
+        compose.waitForIdle()
+        assertFalse(state.isDragInProgress)
+        assertTrue(moves.isEmpty())
+        assertEquals(0, doneCount)
+    }
+
+    /** Dispatch the move and its optional historical sample before the timer can run. */
+    private fun dispatchWhileTimersAreStalled(heldFor: Long, sampleY: Float? = null) {
+        compose.mainClock.autoAdvance = false
+        val bounds = compose.onNodeWithTag(GRID).fetchSemanticsNode().positionInWindow
+        compose.runOnUiThread {
+            val view = compose.activity.window.decorView
+            val downTime = SystemClock.uptimeMillis()
+            fun send(action: Int, time: Long, y: Float) {
+                val x = bounds.x + 50f
+                val event = if (action == MotionEvent.ACTION_MOVE && sampleY != null) {
+                    MotionEvent.obtain(downTime, downTime + 50, action, x, bounds.y + sampleY, 0).apply {
+                        addBatch(time, x, bounds.y + y, 1f, 1f, 0)
+                    }
+                } else {
+                    MotionEvent.obtain(downTime, time, action, x, bounds.y + y, 0)
+                }
+                view.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            send(MotionEvent.ACTION_DOWN, downTime, 125f)
+            send(MotionEvent.ACTION_MOVE, downTime + heldFor, 65f)
+        }
+        compose.mainClock.advanceTimeBy(50)
     }
 
     @Test

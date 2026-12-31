@@ -36,7 +36,6 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
-import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
@@ -47,7 +46,6 @@ import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import androidx.glance.unit.ColorProvider as GlanceColorProvider
 import com.ruuvi.station.dashboard.ui.DashboardActivity
 import com.ruuvi.station.tagdetails.ui.SensorCardActivity
 import com.ruuvi.station.R
@@ -959,102 +957,6 @@ private fun GlanceAQIDisplay(
             }
         }
     }
-}
-
-@Composable
-private fun GlanceProgressBarWithDot(
-    progress: Float,
-    activeColor: GlanceColorProvider,
-    backgroundColor: GlanceColorProvider,
-    modifier: GlanceModifier = GlanceModifier,
-    totalWidth: androidx.compose.ui.unit.Dp = 100.dp,
-    config: SimpleWidgetLayoutConfig
-) {
-    val geometry = calculateAqiProgressGeometry(
-        requestedWidth = totalWidth,
-        glowSize = config.glowSize,
-        progress = progress
-    )
-
-    Box(
-        modifier = modifier
-            .width(geometry.totalWidth)
-            .height(config.glowSize),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        // Progress track
-        Row(
-            modifier = GlanceModifier.fillMaxWidth().height(config.barHeight),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = GlanceModifier
-                    .width(geometry.activeWidth)
-                    .fillMaxHeight()
-                    .background(activeColor)
-            ) {}
-            Box(
-                modifier = GlanceModifier
-                    .width(geometry.inactiveWidth)
-                    .fillMaxHeight()
-                    .background(backgroundColor)
-            ) {}
-        }
-
-        // Indicator Dot and Glow
-        Row(
-            modifier = GlanceModifier.fillMaxWidth().height(config.glowSize),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Spacer(modifier = GlanceModifier.width(geometry.dotOffset))
-
-            Box(
-                modifier = GlanceModifier.size(config.glowSize),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    provider = ImageProvider(R.drawable.ic_glow_circle),
-                    contentDescription = null,
-                    modifier = GlanceModifier.fillMaxSize(),
-                    colorFilter = ColorFilter.tint(activeColor)
-                )
-                Image(
-                    provider = ImageProvider(R.drawable.ic_white_circle),
-                    contentDescription = null,
-                    modifier = GlanceModifier.size(config.dotSize),
-                    colorFilter = ColorFilter.tint(activeColor)
-                )
-            }
-        }
-    }
-}
-
-internal data class AqiProgressGeometry(
-    val totalWidth: Dp,
-    val activeWidth: Dp,
-    val inactiveWidth: Dp,
-    val dotOffset: Dp
-)
-
-internal fun calculateAqiProgressGeometry(
-    requestedWidth: Dp,
-    glowSize: Dp,
-    progress: Float
-): AqiProgressGeometry {
-    val safeGlow = glowSize.value.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
-    val requested = requestedWidth.value.takeIf { it.isFinite() } ?: safeGlow
-    val total = requested.coerceIn(safeGlow, maxOf(100f, safeGlow))
-    val normalizedProgress = progress.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
-    val active = total * normalizedProgress
-    val maxDotOffset = (total - safeGlow).coerceAtLeast(0f)
-    val dotOffset = (active - (safeGlow / 2f)).coerceIn(0f, maxDotOffset)
-
-    return AqiProgressGeometry(
-        totalWidth = total.dp,
-        activeWidth = active.dp,
-        inactiveWidth = (total - active).dp,
-        dotOffset = dotOffset.dp
-    )
 }
 
 private fun positiveDp(value: Dp): Dp = value.value.coerceAtLeast(1f).dp

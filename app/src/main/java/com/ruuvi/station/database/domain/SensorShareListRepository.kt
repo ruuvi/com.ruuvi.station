@@ -26,15 +26,6 @@ class SensorShareListRepository {
             .where(SensorsShareList_Table.sensorId.eq(sensorId))
             .queryList()
 
-    fun clearShareList(sensorId: String) {
-        SQLite
-            .delete()
-            .from(SensorsShareList::class.java)
-            .where(SensorsShareList_Table.sensorId.eq(sensorId))
-            .execute()
-        _shareListUpdates.tryEmit(sensorId)
-    }
-
     fun deleteFromShareList(sensorId: String, userEmail: String, notify: Boolean = true) {
         val normalizedEmail = userEmail.trim().lowercase(Locale.ROOT)
         SQLite

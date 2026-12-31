@@ -1,7 +1,5 @@
 package com.ruuvi.station.util.extensions
 
-import android.app.Activity
-import android.content.Context
 import android.graphics.Color
 import android.os.Build
 import androidx.activity.ComponentActivity
@@ -13,9 +11,6 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import android.view.inputmethod.InputMethodManager
-import com.google.android.material.internal.NavigationMenuView
-import com.google.android.material.navigation.NavigationView
 
 fun ComponentActivity.enableRuuviEdgeToEdge() {
     val darkTheme = isDarkMode()
@@ -53,21 +48,4 @@ fun View.applyRuuviEdgeToEdgeInsets(scrollingContent: ViewGroup? = null) {
         insets
     }
     ViewCompat.requestApplyInsets(this)
-}
-
-fun Activity.hideKeyboard() {
-    val imm: InputMethodManager = this.getSystemService(Activity.INPUT_METHOD_SERVICE) as InputMethodManager
-    imm.hideSoftInputFromWindow(window.decorView.windowToken, 0)
-}
-
-fun Activity.showKeyboard(view: View) {
-    val inputManager = this.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-    inputManager.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
-}
-
-fun Activity.disableNavigationViewScrollbars(navigationView: NavigationView) {
-    val navigationMenuView = navigationView.getChildAt(0) as NavigationMenuView
-    if (navigationMenuView != null) {
-        navigationMenuView.isVerticalScrollBarEnabled = false
-    }
 }

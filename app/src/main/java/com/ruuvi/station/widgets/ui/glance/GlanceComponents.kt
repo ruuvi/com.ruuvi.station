@@ -74,8 +74,6 @@ internal fun TextUnit.scaledBy(scale: Float): TextUnit {
     return (value * safeScale).sp
 }
 
-fun Dp.toWidgetDp(context: Context): Dp = this / getZoomFactor(context)
-
 internal object WidgetRefreshButtonDefaults {
     val touchTargetSize: Dp = 40.dp
     val iconSize: Dp = 16.dp
