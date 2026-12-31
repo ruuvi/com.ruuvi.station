@@ -1,6 +1,8 @@
 package com.ruuvi.station.dashboard.ui
 
 import android.app.Application
+import android.os.SystemClock
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
@@ -604,6 +606,75 @@ class ItemStaggeredGridDragAndDropStateTest {
 
         assertEquals(0, gridState.firstVisibleItemIndex)
         assertEquals(0, gridState.firstVisibleItemScrollOffset)
+    }
+
+    @Test
+    fun `a long first move after the long press drags the card instead of scrolling`() {
+        setContent()
+        compose.onNodeWithTag(GRID).performTouchInput {
+            down(Offset(50f, 25f))
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, 60f))
+        }
+        compose.waitForIdle()
+        assertTrue(state.isDragInProgress)
+        assertFalse(gridState.isScrollInProgress)
+
+        compose.onNodeWithTag(GRID).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf(0 to 1), moves)
+        assertEquals(1, doneCount)
+    }
+
+    @Test
+    fun `a long first move up after the long press does not scroll the grid`() {
+        setContent(count = 30)
+        compose.onNodeWithTag(GRID).performTouchInput {
+            down(Offset(50f, 125f))
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(0f, -60f))
+        }
+        compose.waitForIdle()
+        assertTrue(state.isDragInProgress)
+        assertEquals(0, gridState.firstVisibleItemScrollOffset)
+
+        compose.onNodeWithTag(GRID).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf(2 to 1), moves)
+    }
+
+    @Test
+    fun `a move past the long press time starts the drag when the timeout fires late`() {
+        setContent()
+        dispatchWhileTimersAreStalled(heldFor = 600)
+        assertTrue(state.isDragInProgress)
+        assertFalse(gridState.isScrollInProgress)
+    }
+
+    @Test
+    fun `a move before the long press time still scrolls`() {
+        setContent(count = 30)
+        dispatchWhileTimersAreStalled(heldFor = 50)
+        assertFalse(state.isDragInProgress)
+        assertTrue(gridState.isScrollInProgress)
+    }
+
+    /** Sends a press and one long move, [heldFor] ms apart, without letting any timer run. */
+    private fun dispatchWhileTimersAreStalled(heldFor: Long) {
+        compose.mainClock.autoAdvance = false
+        val bounds = compose.onNodeWithTag(GRID).fetchSemanticsNode().positionInWindow
+        compose.runOnUiThread {
+            val view = compose.activity.window.decorView
+            val downTime = SystemClock.uptimeMillis()
+            fun send(action: Int, time: Long, y: Float) {
+                val event = MotionEvent.obtain(downTime, time, action, bounds.x + 50f, bounds.y + y, 0)
+                view.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            send(MotionEvent.ACTION_DOWN, downTime, 125f)
+            send(MotionEvent.ACTION_MOVE, downTime + heldFor, 65f)
+        }
+        compose.mainClock.advanceTimeBy(50)
     }
 
     @Test
